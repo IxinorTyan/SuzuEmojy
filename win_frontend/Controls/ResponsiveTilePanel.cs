@@ -14,6 +14,8 @@ internal sealed class ResponsiveTilePanel(double preferredSize, ScrollViewer scr
     private Zoom? pendingZoom;
     private Gesture? gesture;
     private (double Tile, TileColumns Columns)? arrangedGrid;
+    internal (int Columns, double RowStride)? InsertionGrid => arrangedGrid is { } grid
+        ? (grid.Columns.Count, grid.Tile) : null;
 
     internal void SetPreferredSize(double size, Point? pointer)
     {
@@ -55,7 +57,7 @@ internal sealed class ResponsiveTilePanel(double preferredSize, ScrollViewer scr
         var before = animate ? new Rect[InternalChildren.Count] : null;
         if (before is not null)
             for (int i = 0; i < before.Length; i++)
-                before[i] = TileMotion.VisualBounds(InternalChildren[i], Bounds(InternalChildren[i]));
+                before[i] = TileMotion.VisualBounds(InternalChildren[i], TileMotion.LayoutBounds(InternalChildren[i]));
 
         for (int i = 0; i < InternalChildren.Count; i++)
             InternalChildren[i].Arrange(new Rect(i % columns.Count * columns.Stride, i / columns.Count * tile, tile, tile));
@@ -66,7 +68,7 @@ internal sealed class ResponsiveTilePanel(double preferredSize, ScrollViewer scr
             var target = offset;
             if (request.Anchor is { } anchor && anchor.Index < InternalChildren.Count)
             {
-                var bounds = Bounds(InternalChildren[anchor.Index]);
+                var bounds = TileMotion.LayoutBounds(InternalChildren[anchor.Index]);
                 if (!bounds.IsEmpty)
                     target = request.Top + bounds.Y + anchor.Fraction * bounds.Height - anchor.ViewY;
             }
@@ -80,9 +82,9 @@ internal sealed class ResponsiveTilePanel(double preferredSize, ScrollViewer scr
             for (int i = 0; i < InternalChildren.Count; i++)
             {
                 var child = InternalChildren[i];
-                var bounds = Bounds(child);
+                var bounds = TileMotion.LayoutBounds(child);
                 if (before is not null && (before[i].IntersectsWith(previousViewport) || bounds.IntersectsWith(targetViewport)))
-                    TileMotion.Reflow(child, before[i], bounds, target - offset);
+                    TileMotion.Reflow(child, before[i], bounds, target - offset, zoom: true);
                 else if (child.RenderTransform != Transform.Identity) child.RenderTransform = Transform.Identity;
             }
         }
@@ -106,7 +108,7 @@ internal sealed class ResponsiveTilePanel(double preferredSize, ScrollViewer scr
         for (int i = 0; i < InternalChildren.Count; i++)
         {
             var child = InternalChildren[i];
-            var visual = TileMotion.VisualBounds(child, Bounds(child));
+            var visual = TileMotion.VisualBounds(child, TileMotion.LayoutBounds(child));
             if (visual.IsEmpty) continue;
             var x = local.X - RuntimePrimitives.Clamp(local.X, visual.Left, visual.Right);
             var y = local.Y - RuntimePrimitives.Clamp(local.Y, visual.Top, visual.Bottom);
@@ -116,13 +118,6 @@ internal sealed class ResponsiveTilePanel(double preferredSize, ScrollViewer scr
             (nearest, distance, bounds) = (i, squared, visual);
         }
         return nearest < 0 ? null : new(nearest, RuntimePrimitives.Clamp((local.Y - bounds.Top) / bounds.Height, 0, 1), pointer.Y);
-    }
-
-    private static Rect Bounds(UIElement child)
-    {
-        if (child.RenderSize.Width <= 0 || child.RenderSize.Height <= 0) return Rect.Empty;
-        var position = VisualTreeHelper.GetOffset(child);
-        return new Rect(new Point(position.X, position.Y), child.RenderSize);
     }
 
     private double WidthOrDefault(double width) => RuntimePrimitives.IsFinite(width) ? width : preferredSize;

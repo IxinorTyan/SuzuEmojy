@@ -57,11 +57,12 @@ public partial class App : Application
                 }
                 else throw new ArgumentException("Expected [--autostart] [--data <directory>].");
             }
-            var library = await System.Threading.Tasks.Task.Run(() =>
+            var (library, misplaced) = await System.Threading.Tasks.Task.Run(() =>
             {
                 StartupLibraryRefurbish.Recover(data);
                 LanSyncWindowsLibrary.RecoverPending(data, CancellationToken.None);
-                return LibrarySnapshotReader.Read(data, CancellationToken.None);
+                var snapshot = LibrarySnapshotReader.Read(data, CancellationToken.None);
+                return (snapshot, StartupLibraryMigration.FindMisplaced(install, snapshot, autostart, customData));
             });
             var commands = new LibraryCommands(root, data);
             var window = new MainWindow(library, commands: commands);
@@ -69,7 +70,7 @@ public partial class App : Application
             MainWindow = window;
             desktop = new DesktopSession(window, library, data, commands,
                 UpdateInstallation.For(install, data, customData));
-            desktop.Start(autostart, StartupLibraryRefurbish.NeedsRun(data));
+            desktop.Start(autostart, StartupLibraryRefurbish.NeedsRun(data), misplaced);
         }
         catch (Exception error)
         {

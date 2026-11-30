@@ -7,6 +7,7 @@ namespace SuzuEmojy.Windows;
 public partial class MainWindow
 {
     internal bool OnGalleryPage => Pages.Page is null;
+    private bool CanPlayGalleryMotion => OnGalleryPage && (IsVisible || offscreen);
     private PageMotion pageTransition = null!;
 
     private void SetupPageTransitions()

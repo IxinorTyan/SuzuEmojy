@@ -40,17 +40,49 @@ internal sealed class WindowsInput : IPastePlatform
     {
         if (!IsWindowVisible(window) || IsIconic(window)) return false;
         var name = new StringBuilder(256);
-        return GetClassNameW(window, name, name.Capacity) != 0 && !ShellClasses.Contains(name.ToString());
+        return GetClassNameW(window, name, name.Capacity) != 0 && AllowsPasteClass(name.ToString());
     }
+
+    internal static bool AllowsPasteClass(string name) => !ShellClasses.Contains(name);
 
     public nint FocusedControl(PasteTarget target)
     {
-        var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
-        if (!GetGUIThreadInfo(target.Identity.Thread, ref info) || info.Focus == target.Handle) return 0;
-        return IsChild(target.Handle, info.Focus) ? info.Focus : 0;
+        if (!ReadThreadInfo(target.Identity.Thread, out var info)) return 0;
+        return info.Focus == target.Handle || IsChild(target.Handle, info.Focus) ? info.Focus : 0;
+    }
+
+    private static bool ReadThreadInfo(uint thread, out GuiThreadInfo info)
+    {
+        info = new() { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+        return GetGUIThreadInfo(thread, ref info);
     }
 
     public void RestoreForeground(nint window) => SetForegroundWindow(window);
+
+    public void RestoreControlFocus(PasteTarget target, uint sequence)
+    {
+        uint current = GetCurrentThreadId(), destination = target.Identity.Thread;
+        if (!CanRestore() || !AttachThreadInput(current, destination, true)) return;
+        try
+        {
+            // SetFocus requires a shared input queue. Detach before AutoPaste
+            // checks the actual focus again and considers injecting any keys.
+            if (CanRestore()) SetFocus(target.FocusedControl);
+        }
+        finally { AttachThreadInput(current, destination, false); }
+
+        bool CanRestore()
+        {
+            var child = target.FocusedControl;
+            const uint menuOrMove = 0x02 | 0x04 | 0x08 | 0x10;
+            return sequence == ClipboardSequence && !ModifiersDown && Identify(target.Handle) == target.Identity &&
+                IsPasteTarget(target.Handle) && !IsHungAppWindow(target.Handle) &&
+                Identify(child) == target.Identity && IsChild(target.Handle, child) &&
+                IsWindowVisible(child) && IsWindowEnabled(child) && ReadThreadInfo(destination, out var info) &&
+                (info.Flags & menuOrMove) == 0 && info.Active == target.Handle &&
+                (info.Focus == 0 || info.Focus == target.Handle) && Foreground == target.Handle;
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct GuiThreadInfo
@@ -97,11 +129,16 @@ internal sealed class WindowsInput : IPastePlatform
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);
+    [DllImport("user32.dll")] private static extern bool IsHungAppWindow(nint window);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint window);
     [DllImport("user32.dll")] private static extern bool IsChild(nint parent, nint window);
     [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
     [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
     private static extern int GetClassNameW(nint window, StringBuilder name, int capacity);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [DllImport("user32.dll")] private static extern nint SetFocus(nint window);
     [DllImport("user32.dll")] private static extern uint SendInput(uint count, Input[] inputs, int size);
 }

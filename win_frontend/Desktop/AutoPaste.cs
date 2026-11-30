@@ -15,6 +15,7 @@ internal interface IPastePlatform
     bool IsPasteTarget(nint window);
     nint FocusedControl(PasteTarget target);
     void RestoreForeground(nint window);
+    void RestoreControlFocus(PasteTarget target, uint sequence);
     bool SendPaste();
 }
 
@@ -23,10 +24,13 @@ internal enum PasteStatus { Idle, Waiting, Pasted, Skipped }
 // Owns one bounded paste request; its caller supplies scheduling and presentation.
 internal sealed class AutoPaste(IPastePlatform platform, TimeProvider clock)
 {
-    private static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(100);
-    private static readonly TimeSpan Deadline = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(60);
+    private static readonly TimeSpan Deadline = TimeSpan.FromMilliseconds(800);
+    private enum ControlFocus { Expected, Pending, Changed }
     private readonly record struct Request(PasteTarget Target, nint Source, uint Sequence, long Started);
     private Request? pending;
+    private long? focusedSince, missingSince;
+    private bool focusRestoreTried;
 
     internal PasteTarget? CaptureForeground()
     {
@@ -56,38 +60,77 @@ internal sealed class AutoPaste(IPastePlatform platform, TimeProvider clock)
 
         // Activation may complete after the source panel hides. Wait without sending or
         // forcing focus again; passing through an unrelated foreground cancels the handoff.
-        if (!IsHandoffWindow(platform.Foreground, request)) return false;
+        foreground = platform.Foreground;
+        if (!IsHandoffWindow(foreground, request)) return false;
         pending = request;
+        if (foreground == target.Handle && FocusOf(target) == ControlFocus.Expected)
+            focusedSince = clock.GetTimestamp();
         return true;
     }
 
-    internal void Cancel() => pending = null;
+    internal void Cancel()
+    {
+        pending = null;
+        focusedSince = missingSince = null;
+        focusRestoreTried = false;
+    }
 
     internal PasteStatus Tick()
     {
         if (pending is not { } request) return PasteStatus.Idle;
-        var elapsed = clock.GetElapsedTime(request.Started);
-        var foreground = platform.Foreground;
-        if (elapsed >= Deadline || !IsCurrent(request) || !IsHandoffWindow(foreground, request))
-            return Finish(PasteStatus.Skipped);
-        if (foreground != request.Target.Handle || elapsed < Settle || platform.ModifiersDown) return PasteStatus.Waiting;
-        if (!IsExpectedControl(request.Target)) return Finish(PasteStatus.Skipped);
-
-        // These are deliberately sampled again right before the one input batch.
-        if (platform.ModifiersDown) return PasteStatus.Waiting;
-        if (clock.GetElapsedTime(request.Started) >= Deadline || !IsCurrent(request) || !IsExpectedControl(request.Target) ||
-            platform.Foreground != request.Target.Handle)
-            return Finish(PasteStatus.Skipped);
+        if (Check(request) is { } status) return status;
+        // Revalidate immediately before the one input batch. A transient null
+        // foreground is still a handoff in progress, not a different destination.
+        if (Check(request) is { } changed) return changed;
 
         Cancel();
         return platform.SendPaste() ? PasteStatus.Pasted : PasteStatus.Skipped;
     }
 
+    private PasteStatus? Check(Request request)
+    {
+        bool modifiersDown = platform.ModifiersDown;
+        if (clock.GetElapsedTime(request.Started) >= Deadline || !IsCurrent(request))
+            return Finish(PasteStatus.Skipped);
+        var focus = FocusOf(request.Target);
+        var foreground = platform.Foreground;
+        if (!IsHandoffWindow(foreground, request) || (foreground == request.Target.Handle && focus == ControlFocus.Changed))
+            return Finish(PasteStatus.Skipped);
+        if (foreground != request.Target.Handle)
+        {
+            focusedSince = missingSince = null;
+            return PasteStatus.Waiting;
+        }
+        if (focus == ControlFocus.Pending)
+        {
+            focusedSince = null;
+            missingSince ??= clock.GetTimestamp();
+            // Let the receiving application restore focus itself first. Only a
+            // captured native child can be restored; never route to a new control.
+            if (!focusRestoreTried && !modifiersDown && request.Target.FocusedControl != 0 &&
+                request.Target.FocusedControl != request.Target.Handle && clock.GetElapsedTime(missingSince.Value) >= Settle)
+            {
+                focusRestoreTried = true;
+                platform.RestoreControlFocus(request.Target, request.Sequence);
+            }
+            return PasteStatus.Waiting;
+        }
+        missingSince = null;
+        focusedSince ??= clock.GetTimestamp();
+        return modifiersDown || clock.GetElapsedTime(focusedSince.Value) < Settle ? PasteStatus.Waiting : null;
+    }
+
     private static bool IsHandoffWindow(nint window, Request request) =>
         window == 0 || window == request.Source || window == request.Target.Handle;
 
-    private bool IsExpectedControl(PasteTarget target) =>
-        target.FocusedControl == 0 || target.FocusedControl == platform.FocusedControl(target);
+    private ControlFocus FocusOf(PasteTarget target)
+    {
+        var actual = platform.FocusedControl(target);
+        if (actual == 0) return ControlFocus.Pending;
+        if (target.FocusedControl == 0 || actual == target.FocusedControl) return ControlFocus.Expected;
+        // A restored top-level window can temporarily own focus before its edit control does.
+        return actual == target.Handle ? ControlFocus.Pending : ControlFocus.Changed;
+    }
 
     private bool IsCurrent(Request request) => request.Sequence != 0 &&
         platform.Identify(request.Target.Handle) == request.Target.Identity &&

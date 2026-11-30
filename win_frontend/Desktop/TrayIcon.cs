@@ -106,6 +106,9 @@ internal sealed class TrayIcon : IDisposable
     internal void NotifyHotkeysUnavailable(string message) =>
         icon.ShowBalloonTip(5000, "快捷键不可用", message, Forms.ToolTipIcon.Warning);
 
+    internal void NotifyLibraryMaintenance(string title, string message, bool failed) =>
+        icon.ShowBalloonTip(5000, title, message, failed ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info);
+
     public void Dispose()
     {
         icon.Dispose();

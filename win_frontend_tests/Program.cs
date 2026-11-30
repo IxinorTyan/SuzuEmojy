@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -83,7 +84,7 @@ internal static class Program
         if (args is ["--hold-instance", var instanceName]) return WindowsInstanceTests.Hold(instanceName);
         if (args is ["--library-refurbish-tests", var refurbishOutput])
         {
-            try { LibraryRefurbishTests.Run(Path.GetFullPath(refurbishOutput)); Console.WriteLine("Library refurbish tests passed."); return 0; }
+            try { LibraryRefurbishTests.Run(Path.GetFullPath(refurbishOutput)).GetAwaiter().GetResult(); Console.WriteLine("Library refurbish tests passed."); return 0; }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }
         if (args is ["--crash-refurbish-fixture", var crashLibrary, var crashSlot])
@@ -214,7 +215,21 @@ internal static class Program
                 else if (galleryInteractions)
                 {
                     await CheckPageLifecycle();
-                    await CheckCategoryDrops(await LibrarySnapshot.ReadAsync(args[1]), args[0], args[2]);
+                    await NativeEditTests.Run(args[2]);
+                    var fixture = await LibrarySnapshot.ReadAsync(args[1]);
+                    DesktopTests.Run();
+                    await CheckStickerCopyDuringFocusChange(fixture, args[0], args[2]);
+                    await CheckCategoryDrops(fixture, args[0], args[2]);
+                    await CheckQuietReordering(args[0], args[2]);
+                    await CheckLibraryEditMotion(args[0], args[2]);
+                    var motionFixture = Path.Combine(args[2], $"layout-motion-{Guid.NewGuid():N}");
+                    NativeGalleryFixture.Create(motionFixture, 120, dark: false);
+                    var motionLibrary = await LibrarySnapshot.ReadAsync(Path.Combine(motionFixture, "data"));
+                    await CheckGalleryScrollContinuity(motionLibrary);
+                    await CheckGalleryMotion(motionLibrary);
+                    await CheckSidebarZoomMotion(motionLibrary);
+                    await HoverPreviewTests.Run(fixture);
+                    DragPreviewTests.Run(fixture);
                     Console.WriteLine("Gallery interactions passed.");
                 }
                 else await Check(args);
@@ -252,7 +267,7 @@ internal static class Program
         await NativeIdentityTests.CheckWarmup(args[2], reference);
         await NativeExchangeTests.Run(args[2], reference);
         await NativeMediaTests.Run(args[2]);
-        LibraryRefurbishTests.Run(args[2]);
+        await LibraryRefurbishTests.Run(args[2]);
         await NativeImportTests.Run(args[2], reference);
         await NativeDeletionTests.Run(args[2]);
         await NativeSimilarityTests.Run(args[2], reference);
@@ -263,7 +278,12 @@ internal static class Program
         await NativeGalleryTests.Run(reference, args[1], args[2]);
         CheckPreferenceState(library);
         await CheckPageLifecycle();
+        await CheckStickerCopyDuringFocusChange(library, args[0], args[2]);
         await CheckCategoryDrops(library, args[0], args[2]);
+        await CheckQuietReordering(args[0], args[2]);
+        await CheckLibraryEditMotion(args[0], args[2]);
+        await HoverPreviewTests.Run(library);
+        DragPreviewTests.Run(library);
         var window = new MainWindow(library, offscreen: true, commands: new LibraryCommands(args[0], args[1]));
         try
         {
@@ -482,23 +502,141 @@ internal static class Program
         }
     }
 
+    private static async Task CheckStickerCopyDuringFocusChange(LibrarySnapshot snapshot, string repository, string output)
+    {
+        snapshot = snapshot with { Settings = new(snapshot.Settings) { ["convert_static_to_gif"] = JsonSerializer.SerializeToElement(false) } };
+        var window = new MainWindow(snapshot, offscreen: true);
+        var platform = new StartupPastePlatform();
+        var session = new DesktopSession(window, snapshot, output, new LibraryCommands(repository, output),
+            input: platform, writeClipboard: platform.Copy);
+        try
+        {
+            await WaitForCards(window, snapshot.Images.Length);
+            var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+            var buttons = window.Cards.Children.OfType<Button>().Take(2).ToArray();
+            void Click(int index = 0) => buttons[index].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            void PanelEvent(string name) => typeof(Window).GetMethod(name, privateInstance)!.Invoke(window, [EventArgs.Empty]);
+            void OpenFromFakeHotkey(bool notifyActivation = true)
+            {
+                var target = new PasteTarget(StartupPastePlatform.Target, new(1, 2), 0);
+                typeof(DesktopSession).GetMethod("BeginActivation", privateInstance)!.Invoke(session, [window, handle, target]);
+                platform.Foreground = handle;
+                if (notifyActivation) PanelEvent("OnActivated");
+            }
+
+            platform.Foreground = StartupPastePlatform.Target;
+            Click();
+            await Until(() => platform.Media.Count == 1);
+            Require(platform.Pastes == 0, "A click without a foreground handoff must still copy, but not send input.");
+
+            platform.Foreground = handle;
+            platform.ClipboardBusy = true;
+            int attempts = platform.CopyAttempts;
+            Click();
+            await Until(() => platform.CopyAttempts > attempts);
+            platform.Foreground = StartupPastePlatform.Target;
+            PanelEvent("OnDeactivated");
+            platform.ClipboardBusy = false;
+            await Until(() => platform.Media.Count == 2);
+            Require(platform.Foreground == StartupPastePlatform.Target && platform.Pastes == 0,
+                "Losing focus during a clipboard retry must not discard the copy or steal focus.");
+
+            platform.Foreground = handle;
+            platform.ClipboardBusy = true;
+            attempts = platform.CopyAttempts;
+            Click();
+            await Until(() => platform.CopyAttempts > attempts);
+            var newer = platform.ReplaceClipboard();
+            platform.ClipboardBusy = false;
+            await Until(() => platform.SupersededCopies == 1);
+            Require(platform.ClipboardSequence == newer && platform.Media.Count == 2 && platform.Pastes == 0,
+                "The pending sticker must not replace newer clipboard contents or trigger a paste.");
+
+            OpenFromFakeHotkey();
+            platform.ClipboardBusy = true;
+            attempts = platform.CopyAttempts;
+            Click();
+            await Until(() => platform.CopyAttempts > attempts);
+            platform.Foreground = StartupPastePlatform.Target;
+            PanelEvent("OnDeactivated");
+            platform.Foreground = handle;
+            PanelEvent("OnActivated");
+            platform.ClipboardBusy = false;
+            await Until(() => platform.Media.Count == 3);
+            Require(platform.Foreground == handle && platform.Pastes == 0,
+                "Returning to the panel must not re-arm a paste from an earlier activation.");
+
+            OpenFromFakeHotkey();
+            platform.ClipboardBusy = true;
+            attempts = platform.CopyAttempts;
+            Click();
+            await Until(() => platform.CopyAttempts > attempts);
+            Click(index: 1);
+            platform.ClipboardBusy = false;
+            await Until(() => platform.Pastes == 1);
+            Require(platform.Media.Count == 4 && platform.Media[3].Path == window.Gallery.Items[1].Path &&
+                platform.Foreground == StartupPastePlatform.Target,
+                "Only the replacement click should copy and paste to the original target.");
+
+            OpenFromFakeHotkey(notifyActivation: false);
+            platform.ClipboardBusy = true;
+            attempts = platform.CopyAttempts;
+            Click();
+            await Until(() => platform.CopyAttempts > attempts);
+            PanelEvent("OnActivated");
+            platform.ClipboardBusy = false;
+            await Until(() => platform.Pastes == 2);
+            Require(platform.Media.Count == 5 && platform.Foreground == StartupPastePlatform.Target,
+                "A delayed Activated event for the same wake must not turn the first click into clipboard-only.");
+        }
+        finally
+        {
+            session.Dispose();
+            window.Close();
+        }
+
+        static async Task Until(Func<bool> reached)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!reached())
+            {
+                Require(clock.Elapsed < TimeSpan.FromSeconds(5), "Timed out waiting for a test clipboard operation.");
+                await Task.Delay(5);
+            }
+        }
+    }
+
     private sealed class StartupPastePlatform : IPastePlatform
     {
         internal static readonly nint Target = (nint)42;
         internal readonly List<ClipboardMedia> Media = [];
         internal int Pastes;
+        internal int CopyAttempts, SupersededCopies;
+        internal bool ClipboardBusy;
         public nint Foreground { get; set; }
         public uint ClipboardSequence { get; private set; } = 1;
         public bool ModifiersDown => false;
         public uint OwnProcess => 1;
         public WindowIdentity? Identify(nint window) => window == 0 ? null : new(1, window == Target ? 2u : OwnProcess);
         public bool IsPasteTarget(nint window) => window == Target;
-        public nint FocusedControl(PasteTarget target) => 0;
+        public nint FocusedControl(PasteTarget target) => Foreground == target.Handle ? target.Handle : 0;
         public void RestoreForeground(nint window) => Foreground = window;
+        public void RestoreControlFocus(PasteTarget target, uint sequence) =>
+            throw new InvalidOperationException("A self-focused window must not enter native child recovery.");
         public bool SendPaste() { Pastes++; return true; }
+        internal uint ReplaceClipboard() => ++ClipboardSequence;
         internal FileClipboard.CopyResult Copy(nint owner, ClipboardMedia media, uint expectedSequence, out uint sequence)
         {
-            Require(expectedSequence == ClipboardSequence && File.Exists(media.Path), "Sticker clipboard payload is stale.");
+            CopyAttempts++;
+            sequence = 0;
+            if (ClipboardBusy) return FileClipboard.CopyResult.Busy;
+            if (expectedSequence != ClipboardSequence)
+            {
+                SupersededCopies++;
+                return FileClipboard.CopyResult.Superseded;
+            }
+            Require(File.Exists(media.Path), "Sticker clipboard payload is stale.");
             Media.Add(media);
             sequence = ++ClipboardSequence;
             return FileClipboard.CopyResult.Copied;
@@ -641,6 +779,27 @@ internal static class Program
             clock.Restart();
             await WaitForCards(window, library.Images.Length);
             var firstScreenMs = clock.ElapsedMilliseconds;
+#if !NETFRAMEWORK
+            // Alternate a one-image removal with restoration in a large view. Prepare the
+            // snapshots outside the sample so it measures the gallery's UI-thread work.
+            var edited = library.Images.Skip(1).ToArray();
+            var editAllocations = new long[5];
+            for (int trial = 0; trial <= editAllocations.Length; trial++)
+            {
+                var allocated = GC.GetAllocatedBytesForCurrentThread();
+                window.Gallery.SetItems(edited, preserveScroll: true, animateEdit: true);
+                await window.Dispatcher.InvokeAsync(() => Layout(window), DispatcherPriority.ApplicationIdle);
+                if (trial > 0) editAllocations[trial - 1] = GC.GetAllocatedBytesForCurrentThread() - allocated;
+                window.Gallery.SetItems(library.Images, preserveScroll: true);
+                await WaitForCards(window, library.Images.Length);
+            }
+            Array.Sort(editAllocations);
+            var singleEditUiAllocatedBytes = editAllocations[editAllocations.Length / 2];
+            Require(singleEditUiAllocatedBytes < 800_000,
+                $"A one-image edit should allocate for the viewport, not the library ({singleEditUiAllocatedBytes:N0} bytes).");
+#else
+            long? singleEditUiAllocatedBytes = null;
+#endif
             using var process = Process.GetCurrentProcess();
             (long Working, long Private) Memory()
             {
@@ -685,7 +844,7 @@ internal static class Program
             double MiB(long bytes) => Math.Round(bytes / 1048576.0, 1);
             Console.WriteLine(JsonSerializer.Serialize(new
             {
-                images = library.Images.Length, snapshotMs, firstScreenMs,
+                images = library.Images.Length, snapshotMs, firstScreenMs, singleEditUiAllocatedBytes,
                 extent = window.GalleryScroll.ExtentHeight, maxRealizedCards = maxCards,
                 incrementalLayoutP95Ms = P95(moves), longJumpLayoutP95Ms = P95(jumps), tailThumbnailsMs,
                 initialWorkingSetMiB = MiB(initial.Working), sampledPeakWorkingSetMiB = MiB(peak.Working),
@@ -1185,6 +1344,301 @@ internal static class Program
                     element.RaiseEvent(args);
                     Require(args.Handled, "The intended drop target must handle the routed event.");
                     return args.Effects;
+                }
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    private static async Task CheckQuietReordering(string repo, string output)
+    {
+        var testTile = new Border();
+        var start = new Rect(10, 20, 40, 40);
+        var finish = new Rect(90, 80, 80, 80);
+        TileMotion.Reflow(testTile, start, finish, 0);
+        Require(TileMotion.VisualBounds(testTile, finish) == start,
+            "Before the first animation tick the card must still paint in its original pose.");
+        Rect Tile(int i) => new(i * 50, 0, 42, 42);
+        Require(InsertionSlot.Near(new Point(-3, 20), 0, 3, true, Tile) is { Index: 0 } &&
+            InsertionSlot.Near(new Point(145, 20), 0, 3, true, Tile) is { Index: 3 } &&
+            InsertionSlot.Near(new Point(160, 20), 0, 3, true, Tile) is null,
+            "Leading and trailing gaps must work without advertising a drop deep in the blank area.");
+        Rect SidebarTile(int i) => new(i % 3 * 50 + 3, i / 3 * 50 + 3, 44, 44);
+        Require(InsertionSlot.NearGrid(new Point(53, 22), 1, 4, 3, 50, 0, SidebarTile) is { Index: 1 } &&
+            InsertionSlot.NearGrid(new Point(3, 72), 1, 4, 3, 50, 0, SidebarTile) is { Index: 3 } &&
+            InsertionSlot.NearGrid(new Point(90, 72), 1, 4, 3, 50, 0, SidebarTile) is { Index: 5 } &&
+            InsertionSlot.NearGrid(new Point(130, 72), 1, 4, 3, 50, 0, SidebarTile) is null,
+            "Grid insertion must handle the fixed first button, a row boundary, and the partial final row.");
+        var constructor = typeof(DragEventArgs).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic,
+            null, [typeof(IDataObject), typeof(DragDropKeyStates), typeof(DragDropEffects), typeof(DependencyObject), typeof(Point)], null)!;
+        foreach (var (grid, reduceMotion) in new[] { (false, false), (true, false), (true, true) })
+        {
+            var fixture = Path.Combine(output, $"quiet-reorder-{Guid.NewGuid():N}");
+            NativeGalleryFixture.Create(fixture, 80, dark: grid);
+            var data = Path.Combine(fixture, "data");
+            File.WriteAllText(Path.Combine(data, "config.json"), JsonSerializer.Serialize(new
+            { sidebar_is_grid_mode = grid, appearance_mode = grid ? "dark" : "light", always_on_top = false,
+                disable_animations = reduceMotion }));
+            var library = await LibrarySnapshot.ReadAsync(data);
+            var window = new MainWindow(library, offscreen: true, commands: new LibraryCommands(repo, data));
+            try
+            {
+                const string category = "静态";
+                Panel Sidebar() => grid ? window.Categories.Children.OfType<ResponsiveTilePanel>().Single() : window.Categories;
+                Button CategoryButton(string name) => Sidebar().Children.OfType<Button>().Single(button => Equals(button.ToolTip, name));
+                var categoryCount = library.Images.Count(image => image.Categories.Contains(category));
+                CategoryButton(category).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitForCards(window, categoryCount);
+                window.GalleryScroll.ScrollToVerticalOffset(400);
+                await WaitForCards(window, categoryCount);
+                var offset = window.GalleryScroll.VerticalOffset;
+                Require(offset > 0, "The reorder fixture must have a scrolled viewport.");
+                var cards = window.Cards.Children.OfType<Button>()
+                    .Where(button => Canvas.GetTop(button) >= offset).OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).Take(3).ToArray();
+                var source = window.Gallery.Items.Single(image => image.Name == AutomationProperties.GetName(cards[0]));
+                var target = window.Gallery.Items.Single(image => image.Name == AutomationProperties.GetName(cards[1]));
+                var bitmap = ((Grid)((Border)cards[0].Content).Child).Children.OfType<Image>().Single().Source;
+                var order = window.Gallery.Items.Select(image => image.Name).ToList();
+                int index = order.IndexOf(target.Name);
+                order.Remove(source.Name);
+                order.Insert(index, source.Name);
+
+                var photoDrag = new DataObject(VirtualGallery.InternalDragFormat, source.Path);
+                Point Gap(Button button) => button.TranslatePoint(new Point(button.ActualWidth + 2, button.ActualHeight / 2), window.GalleryScroll);
+                var line = window.GalleryInsertionLayer.Children.OfType<Border>().Single();
+                double lastX = double.NegativeInfinity;
+                foreach (var card in cards)
+                {
+                    var point = Gap(card);
+                    var rootPoint = window.GalleryScroll.TranslatePoint(point, window.Root);
+                    var hit = VisualTreeHelper.HitTest(window.Root, rootPoint)?.VisualHit as UIElement;
+                    Require(ReferenceEquals(hit, window.Cards),
+                        $"Empty space between the cards must route through the gallery: {rootPoint}, hit {hit?.GetType().Name}.");
+                    var local = window.GalleryScroll.TranslatePoint(point, hit!);
+                    var hover = Raise(hit!, DragDrop.DragOverEvent, local, photoDrag, DragDropEffects.Copy, handled: true);
+                    Require(hover.Effects == DragDropEffects.Copy && line.Visibility == Visibility.Visible && Canvas.GetLeft(line) > lastX,
+                        "The same drag must track each hovered gap, including events handled by a child.");
+                    lastX = Canvas.GetLeft(line);
+                }
+                var sourceGap = Gap(cards[0]);
+                Require(Raise(window.GalleryScroll, DragDrop.DropEvent, sourceGap, photoDrag, DragDropEffects.Copy).Effects == DragDropEffects.Copy &&
+                    !window.LibraryBusy && line.Visibility == Visibility.Collapsed,
+                    "The original gap may be shown but dropping there must not start a write.");
+                await Drop(window.GalleryScroll, Gap(cards[1]), photoDrag, DragDropEffects.Copy, window.GalleryInsertionLayer, vertical: true,
+                    () => window.Gallery.Items.Select(image => image.Name).SequenceEqual(order));
+                CheckMotion(cards[0]);
+                Require(window.Gallery.Items.Select(image => image.Name).SequenceEqual(order) &&
+                    (await LibrarySnapshot.ReadAsync(data)).Images.Where(image => image.Categories.Contains(category))
+                        .Select(image => image.Name).SequenceEqual(order), "A quiet image reorder must reach the gallery and disk.");
+
+                var movingFolder = CategoryButton("收藏");
+                var folderTarget = CategoryButton("动图");
+                var folderDrag = new DataObject("SuzuEmojy.Windows.Category", "收藏");
+                var pinned = CategoryButton("全部表情");
+                var pinnedPoint = pinned.TranslatePoint(new Point(pinned.ActualWidth / 2, pinned.ActualHeight / 2), window.SidebarScroll);
+                Require(Raise(window.SidebarScroll, DragDrop.DragOverEvent, pinnedPoint, folderDrag, DragDropEffects.Move).Effects ==
+                    DragDropEffects.None, "Fixed shortcuts must never become reorder targets.");
+                var edge = grid ? new Point(folderTarget.ActualWidth + 2, folderTarget.ActualHeight / 2) :
+                    new Point(folderTarget.ActualWidth / 2, folderTarget.ActualHeight + 1);
+                var folderGap = folderTarget.TranslatePoint(edge, window.SidebarScroll);
+                await Drop(window.SidebarScroll, folderGap, folderDrag,
+                    DragDropEffects.Move, window.SidebarInsertionLayer, vertical: grid,
+                    () => Sidebar().Children.OfType<Button>().Select(button => button.ToolTip).SequenceEqual(
+                        new object[] { "全部表情", category, "动图", "收藏", "新建分类" }));
+                CheckMotion(movingFolder);
+                Require(Sidebar().Children.OfType<Button>().Select(button => button.ToolTip).SequenceEqual(
+                        new object[] { "全部表情", category, "动图", "收藏", "新建分类" }) &&
+                    (await LibrarySnapshot.ReadAsync(data)).Categories.Select(item => item.Name).SequenceEqual([category, "动图", "收藏"]) &&
+                    Selector.GetIsSelected(CategoryButton(category)) && ReferenceEquals(movingFolder, CategoryButton("收藏")),
+                    "A quiet folder reorder must persist, retain the selected folder, and reuse its controls.");
+
+                void CheckMotion(UIElement tile) => Require((tile.RenderTransform is TransformGroup pose &&
+                        pose.Children.OfType<TranslateTransform>().Any(offset => offset.HasAnimatedProperties)) ==
+                    (!reduceMotion && SystemParameters.ClientAreaAnimation),
+                    "Reordered tiles must use the shared position animation only when motion is enabled.");
+
+                DragEventArgs Raise(UIElement area, RoutedEvent routed, Point point, IDataObject payload, DragDropEffects effects,
+                    bool handled = false)
+                {
+                    var args = (DragEventArgs)constructor.Invoke([payload, DragDropKeyStates.LeftMouseButton, effects, area, point]);
+                    args.RoutedEvent = routed;
+                    args.Handled = handled;
+                    area.RaiseEvent(args);
+                    return args;
+                }
+
+                async Task Drop(UIElement area, Point point, IDataObject payload, DragDropEffects effects, Canvas layer,
+                    bool vertical, Func<bool> movedInView)
+                {
+                    var changed = new TaskCompletionSource<LibrarySnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void Changed(LibrarySnapshot snapshot) => changed.TrySetResult(snapshot);
+                    window.LibraryChanged += Changed;
+                    try
+                    {
+                        var hover = Raise(area, DragDrop.DragOverEvent, point, payload, effects);
+                        var cue = layer.Children.OfType<Border>().Single();
+                        Require(hover.Handled && hover.Effects == effects && cue.Visibility == Visibility.Visible &&
+                            (cue.Width < cue.Height) == vertical && ReferenceEquals(cue.Background, window.FindResource("Accent")),
+                            "Hovering an actual gap must display a themed insertion line in the right direction.");
+                        Layout(window);
+                        SavePng(window.Root, 860, 640, Path.Combine(fixture,
+                            ReferenceEquals(layer, window.GalleryInsertionLayer) ? "image-insertion.png" : "folder-insertion.png"));
+                        Raise(area, DragDrop.DragLeaveEvent, point, payload, effects);
+                        await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                        Require(cue.Visibility == Visibility.Collapsed, "Leaving the reorder area must clear the insertion line.");
+                        Raise(area, DragDrop.DragOverEvent, point, payload, effects);
+                        var args = Raise(area, DragDrop.DropEvent, point, payload, effects);
+                        Require(args.Handled && args.Effects == effects && cue.Visibility == Visibility.Collapsed &&
+                            window.LibraryBusy && area.IsEnabled && window.PageArea.IsEnabled &&
+                            window.BusyProgress.Visibility == Visibility.Collapsed && movedInView() && !changed.Task.IsCompleted,
+                            "A drop must update the view immediately, without waiting for or announcing a save.");
+                        await changed.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                        await WaitForCards(window, categoryCount);
+                        Require(Math.Abs(window.GalleryScroll.VerticalOffset - offset) < 1 && window.Cards.Children.Contains(cards[0]) &&
+                            ReferenceEquals(((Grid)((Border)cards[0].Content).Child).Children.OfType<Image>().Single().Source, bitmap),
+                            "Reordering must keep the scrolled viewport, card, and decoded thumbnail.");
+                    }
+                    finally { window.LibraryChanged -= Changed; }
+                }
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    private static async Task CheckLibraryEditMotion(string repo, string output)
+    {
+        foreach (var (dark, reduced) in new[] { (false, false), (true, false), (true, true) })
+        {
+            var temp = Path.GetFullPath(Path.Combine(output, $"edit-motion-{Guid.NewGuid():N}"));
+            NativeGalleryFixture.Create(temp, 12, dark);
+            var data = Path.Combine(temp, "data");
+            File.WriteAllText(Path.Combine(data, "config.json"), JsonSerializer.Serialize(new
+            { disable_animations = reduced, appearance_mode = dark ? "dark" : "light", sidebar_is_grid_mode = dark }));
+            var commands = new LibraryCommands(repo, data);
+            var initial = await LibrarySnapshot.ReadAsync(data);
+            var window = new MainWindow(initial, offscreen: true, commands: commands);
+            bool motion = !reduced && SystemParameters.ClientAreaAnimation;
+            try
+            {
+                var sidebar = dark ? window.Categories.Children.OfType<ResponsiveTilePanel>().Single() : (Panel)window.Categories;
+                Button Folder(string name) => sidebar.Children.OfType<Button>().Single(button => Equals(button.ToolTip, name));
+                Button Card(string name) => window.Cards.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == name);
+                Image Picture(string name) => ((Grid)((Border)Card(name).Content).Child).Children.OfType<Image>().Single();
+                async Task Frame() { Layout(window); await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); }
+                async Task Apply(LibraryCommand command)
+                {
+                    var result = await commands.Run(command, reload: true);
+                    Require(result.Snapshot is not null && result.Result.Error is null, $"Fixture edit failed: {command.Action}");
+                    window.AcceptSnapshot(result.Snapshot!, null, updateSettings: false, animateEdit: true);
+                    await Frame();
+                }
+                var steady = Folder("静态");
+                await WaitForCards(window, initial.Images.Length);
+                await Apply(new("create_category", Value: "新增"));
+                Require(Folder("新增").HasAnimatedProperties == motion && ReferenceEquals(steady, Folder("静态")),
+                    "Only the new folder should fade in; existing controls must be reused.");
+                await Apply(new("remove_category", Category: "新增"));
+                Require(window.SidebarMotionLayer.Children.Count == (motion ? 1 : 0) && ReferenceEquals(steady, Folder("静态")),
+                    "Deleting a folder must leave only one short-lived, non-interactive ghost.");
+                if (motion)
+                {
+                    var capture = (BitmapSource)((Image)window.SidebarMotionLayer.Children[0]).Source;
+                    Require(Pixels(capture).Where((_, index) => index % 4 == 3).Any(pixel => pixel > 0),
+                        "The folder exit ghost must contain the actual rendered folder.");
+                }
+
+                var importPath = Path.Combine(temp, "added.png");
+                var artwork = new DrawingVisual();
+                using (var drawing = artwork.RenderOpen()) drawing.DrawEllipse(Brushes.SteelBlue, null, new Point(32, 32), 26, 26);
+                SavePng(artwork, 64, 64, importPath);
+                var existing = Card(initial.Images[0].Name);
+                await window.ImportFiles([importPath], null);
+                await WaitForCards(window, initial.Images.Length + 1);
+                var added = window.Gallery.Items.Single(item => initial.Images.All(old => item.Path != old.Path));
+                Require(Picture(added.Name).HasAnimatedProperties == motion && !Picture(initial.Images[0].Name).HasAnimatedProperties &&
+                    ReferenceEquals(existing, Card(initial.Images[0].Name)),
+                    "New images should enter without replacing or fading existing cards.");
+                await Apply(new("delete", [added.Path]));
+                Require(window.GalleryMotion.Children.Count == (motion ? 1 : 0), "A deleted image must leave a short-lived visible ghost.");
+
+                steady.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitForCards(window, initial.Images.Count(item => item.Categories.Contains("静态")));
+                await Task.Delay(240); // Finish the unrelated view switch before testing edits.
+                await Move(1);
+                await Task.Delay(240);
+                await Move(2);
+                await Task.Delay(240);
+                Require(window.GalleryMotion.Children.Count == 0 && window.SidebarMotionLayer.Children.Count == 0,
+                    "Completed feedback must leave no overlays behind.");
+                await RollbackRejectedMove();
+
+                async Task RollbackRejectedMove()
+                {
+                    // The open window still has the destination, but it is gone on disk.
+                    await commands.Run(new("remove_category", Category: "动图"), reload: false);
+                    var before = window.Gallery.Items.Select(item => item.Path).ToArray();
+                    int commits = 0;
+                    void Changed(LibrarySnapshot _) => commits++;
+                    window.LibraryChanged += Changed;
+                    try
+                    {
+                        var menu = window.Gallery.ContextMenuFor!(window.Gallery.Items[0])!;
+                        CategorySubmenu(menu, "移动到分类").Items.OfType<MenuItem>().Single(item => Equals(item.Header, "动图"))
+                            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        Require(window.LibraryBusy && window.Gallery.Items.Count == before.Length - 1,
+                            "A pending move must start optimistically even if the writer later rejects it.");
+                        var timeout = Stopwatch.StartNew();
+                        while (window.LibraryBusy && timeout.Elapsed < TimeSpan.FromSeconds(8)) await Task.Delay(20);
+                        Require(!window.LibraryBusy && commits == 0 && window.Gallery.Items.Select(item => item.Path).SequenceEqual(before),
+                            "A rejected move must restore the previous order without publishing the preview.");
+                    }
+                    finally { window.LibraryChanged -= Changed; }
+                }
+
+                async Task Move(int count)
+                {
+                    var moved = window.Gallery.Items.Take(count).ToArray();
+                    var remaining = window.Gallery.Items.Count - count;
+                    Require(remaining > 0, "Move fixture must leave a tile that can reflow.");
+                    var survivorName = window.Gallery.Items[count].Name;
+                    var survivor = Card(survivorName);
+                    if (count > 1)
+                    {
+                        var batch = steady.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "批量选择"));
+                        batch.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        foreach (var item in moved) Card(item.Name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }
+                    var changed = new TaskCompletionSource<LibrarySnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void Changed(LibrarySnapshot snapshot) => changed.TrySetResult(snapshot);
+                    window.LibraryChanged += Changed;
+                    try
+                    {
+                        using var writerLock = WindowsSqlite.OpenForWrite(Path.Combine(data, "categories.db"));
+                        writerLock.Execute("BEGIN IMMEDIATE", CancellationToken.None);
+                        var menu = window.Gallery.ContextMenuFor!(moved[0])!;
+                        CategorySubmenu(menu, "移动到分类").Items.OfType<MenuItem>().Single(item => Equals(item.Header, "动图"))
+                            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        var glow = (Border)Folder("动图").Template.FindName("CategoryArrival", Folder("动图"));
+                        Require(window.PageArea.IsEnabled && window.BusyProgress.Visibility == Visibility.Collapsed &&
+                            window.Gallery.Items.Count == remaining && !changed.Task.IsCompleted && glow.HasAnimatedProperties == motion,
+                            "Move feedback must begin before disk acknowledgement, without dimming the gallery.");
+                        await Frame();
+                        var ghosts = window.GalleryMotion.Children.Cast<UIElement>().ToArray();
+                        Require(!changed.Task.IsCompleted && ghosts.Length == (motion ? count : 0) && ReferenceEquals(survivor, Card(survivorName)) &&
+                            (survivor.RenderTransform is TransformGroup reflow &&
+                                reflow.Children.OfType<TranslateTransform>().Any(offset => offset.HasAnimatedProperties)) == motion,
+                            "Exit and reflow must already be rendered while the library write is blocked.");
+                        if (motion && count == 2)
+                            SavePng(window.Root, 860, 640, Path.Combine(output, $"wpf-edit-motion-{(dark ? "dark" : "light")}.png"));
+                        writerLock.Execute("ROLLBACK", CancellationToken.None);
+                        var snapshot = await changed.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                        await Frame();
+                        Require(window.GalleryMotion.Children.Cast<UIElement>().All(ghosts.Contains) &&
+                            snapshot.Images.Where(item => moved.Any(entry => entry.Name == item.Name))
+                                .All(item => item.Categories.Contains("动图") && !item.Categories.Contains("静态")),
+                            "Acknowledgement must persist the projected move without replaying the exit animation.");
+                    }
+                    finally { window.LibraryChanged -= Changed; }
                 }
             }
             finally { window.Close(); }
@@ -2646,6 +3100,40 @@ internal static class Program
                     Equals(((Border)all.Template.FindName("Surface", all)).Background, Brushes.Transparent),
                     "Only the active category should have a subtle neutral fill, with no blue or dark outline.");
             }
+        }
+        finally { window.Close(); }
+    }
+
+    private static async Task CheckGalleryScrollContinuity(LibrarySnapshot library)
+    {
+        var window = new MainWindow(library, offscreen: true);
+        var scroll = window.GalleryScroll;
+        try
+        {
+            await WaitForCards(window, library.Images.Length);
+            double start = scroll.VerticalOffset;
+            var card = window.Cards.Children.OfType<Button>().First();
+            scroll.ScrollWheel(-120, 3, animate: true);
+            scroll.AdvanceMotion(.05);
+            Layout(window);
+            var refreshed = (Sticker[])library.Images.Clone();
+            refreshed[0] = refreshed[0] with { Keywords = "changed while scrolling" };
+            window.AcceptSnapshot(library with { Images = refreshed }, null, updateSettings: false, preserveSelection: true,
+                orderAction: "order", animateEdit: true);
+            Require(scroll.IsContinuousScrolling && window.Cards.Children.Contains(card) &&
+                ReferenceEquals(window.Gallery.Items[0], refreshed[0]),
+                "Accepting the saved snapshot must keep the card and scroll motion while updating its metadata.");
+            scroll.AdvanceMotion(.35);
+            Layout(window);
+            Require(Math.Abs(scroll.VerticalOffset - (start + 48)) < .01,
+                "Saving must not lose the remaining wheel distance.");
+
+            scroll.ScrollWheel(-120, 3, animate: true);
+            window.Categories.Children.OfType<Button>().Single(button => Equals(button.ToolTip, "静态"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Layout(window);
+            Require(!scroll.IsContinuousScrolling && scroll.VerticalOffset == 0,
+                "Switching to a different category must still reset its viewport.");
         }
         finally { window.Close(); }
     }

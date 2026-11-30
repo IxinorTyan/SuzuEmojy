@@ -17,6 +17,7 @@
   ],
   "sidebar_is_grid_mode": true,
   "sidebar_width_grid": 193,
-  "category_grid_icon_size": 34,
-  "global_hotkey": "alt\u002B1"
+  "category_grid_icon_size": 54,
+  "global_hotkey": "alt\u002B1",
+  "thumbnail_size": 80
 }

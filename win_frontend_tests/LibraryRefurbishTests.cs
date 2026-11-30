@@ -5,13 +5,14 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SuzuEmojy.Windows;
 
 internal static class LibraryRefurbishTests
 {
-    internal static void Run(string output)
+    internal static async Task Run(string output)
     {
         var work = Path.Combine(output, "rf-" + Guid.NewGuid().ToString("N").Substring(0, 8));
         var source = Path.Combine(work, "source");
@@ -110,11 +111,11 @@ internal static class LibraryRefurbishTests
         Require(savedReport.RootElement.GetProperty("Resized").GetInt32() == report.Resized,
             "The verified report must be present in the published output.");
         Require(File.Exists(Path.Combine(destination, StartupLibraryRefurbish.Receipt)), "A standalone output must not be refurbished again at startup.");
-        CheckStartup(source, wide, work, original);
+        await CheckStartup(source, wide, work, original);
         CheckSyncedStartup(work);
     }
 
-    private static void CheckStartup(string source, string wide, string work, Dictionary<string, byte[]> original)
+    private static async Task CheckStartup(string source, string wide, string work, Dictionary<string, byte[]> original)
     {
         var token = CancellationToken.None;
         var receipt = Path.Combine(source, StartupLibraryRefurbish.Receipt);
@@ -151,12 +152,12 @@ internal static class LibraryRefurbishTests
         var commands = new LibraryCommands(work, source);
         var oldName = Path.Combine(source, "images", "tall.gif");
         var sendPath = commands.CaptureRefurbishingImage(oldName, token);
-        Require(commands.RefurbishOnStartup(token).GetAwaiter().GetResult() is not null,
+        Require(await commands.RefurbishOnStartup(token) is not null,
             "The normal startup path must publish the migrated gallery.");
         Require(!File.Exists(oldName) && original["tall.gif"].SequenceEqual(File.ReadAllBytes(sendPath)) &&
             commands.CaptureRefurbishingImage(oldName, token) == sendPath,
             "An already sent or selected original must remain usable even after its live filename changes.");
-        var recent = commands.Run(new("recent", [oldName]), reload: false).GetAwaiter().GetResult().Result.Recent;
+        var recent = (await commands.Run(new("recent", [oldName]), reload: false)).Result.Recent;
         Require(recent?.FirstOrDefault() == "tall_2.png", "A sticker sent during cleanup must record the renamed live entry.");
         var backup = Path.Combine(Directory.GetDirectories(backups, "refurbish-v1-*").Single(), "original");
         Require(File.Exists(receipt) && original.All(item => item.Value.SequenceEqual(File.ReadAllBytes(Path.Combine(backup, "images", item.Key)))) &&

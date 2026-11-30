@@ -1,23 +1,30 @@
 using System;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using SuzuEmojy.Windows.Controls;
+using Forms = System.Windows.Forms;
 
 namespace SuzuEmojy.Windows;
 
 internal sealed class PreviewPopup : IDisposable
 {
+    private const int ExtendedStyle = -20, TransparentStyle = 0x20;
     private readonly Window owner;
     private readonly DispatcherTimer delay;
     private readonly GifPlayback playback;
+    private readonly ThumbnailDecoder thumbnails = new(1);
     private readonly Popup popup;
     private readonly StickerPreview content = new();
     private Sticker? candidate;
     private Button? target;
+    private CancellationTokenSource? stillRequest;
 
     internal PreviewPopup(Window owner, LibrarySnapshot library, LibraryCommands? commands = null)
     {
@@ -28,10 +35,15 @@ internal sealed class PreviewPopup : IDisposable
         content.FontFamily = owner.FontFamily;
         content.Configure(library, owner.Resources);
         popup = new Popup {
-            AllowsTransparency = true, Placement = PlacementMode.MousePoint,
-            HorizontalOffset = 15, VerticalOffset = 15, IsHitTestVisible = false,
+            AllowsTransparency = true, Placement = PlacementMode.Custom, IsHitTestVisible = false,
             Focusable = false, StaysOpen = true, PopupAnimation = PopupAnimation.None,
             Child = content, PlacementTarget = owner,
+        };
+        popup.Opened += (_, _) =>
+        {
+            // IsHitTestVisible only applies to the WPF tree, not the layered popup HWND.
+            var hwnd = ((HwndSource)PresentationSource.FromVisual(content)!).Handle;
+            SetWindowLongW(hwnd, ExtendedStyle, GetWindowLongW(hwnd, ExtendedStyle) | TransparentStyle);
         };
         owner.LocationChanged += OwnerMoved;
         owner.StateChanged += OwnerMoved;
@@ -57,7 +69,7 @@ internal sealed class PreviewPopup : IDisposable
         delay.Start();
     }
 
-    private void Open(object? sender, EventArgs e)
+    private async void Open(object? sender, EventArgs e)
     {
         delay.Stop();
         if (candidate is not Sticker item || target is not { } card || !CanShow(card))
@@ -66,19 +78,51 @@ internal sealed class PreviewPopup : IDisposable
             return;
         }
         int pixels = (int)Math.Ceiling(content.PictureSide * VisualTreeHelper.GetDpi(owner).PixelsPerDip);
-        if (MediaThumbnail.Load(item.Path, pixels) is { } source) Show(item, source);
-        playback.Play(content.Picture, item.Path, pixels, () =>
+        using var request = new CancellationTokenSource();
+        stillRequest = request;
+        try
         {
-            if (!ReferenceEquals(candidate, item) || !ReferenceEquals(target, card)) return;
+            var source = await thumbnails.LoadAsync(item.Path, pixels, request.Token);
+            if (request.IsCancellationRequested) return;
             if (!CanShow(card)) { Hide(); return; }
-            if (content.Picture.Source is { } decoded) Show(item, decoded);
-        });
+            if (source is not null) Show(item, source);
+            playback.Play(content.Picture, item.Path, pixels, () =>
+            {
+                if (!ReferenceEquals(candidate, item) || !ReferenceEquals(target, card)) return;
+                if (!CanShow(card)) { Hide(); return; }
+                if (content.Picture.Source is { } decoded) Show(item, decoded);
+            });
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        finally { if (ReferenceEquals(stillRequest, request)) stillRequest = null; }
     }
 
     private void Show(Sticker item, ImageSource source)
     {
+        if (popup.IsOpen) return; // Animated frames update the image without repositioning its window.
+        var cursor = Forms.Cursor.Position;
+        var work = Forms.Screen.FromPoint(cursor).WorkingArea;
+        ShowAt(item, source, new Point(cursor.X, cursor.Y), new Rect(work.X, work.Y, work.Width, work.Height));
+    }
+
+    internal void ShowAt(Sticker item, ImageSource source, Point cursor, Rect work)
+    {
         content.ShowSticker(item, source);
-        if (!popup.IsOpen) popup.IsOpen = true;
+        var dpi = VisualTreeHelper.GetDpi(owner);
+        var placement = new HoverPreviewPlacement(cursor, work, Math.Ceiling(15 * dpi.DpiScaleX));
+        content.LayoutTransform = Transform.Identity;
+        content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var desired = new Size(Math.Ceiling(content.DesiredSize.Width * dpi.DpiScaleX),
+            Math.Ceiling(content.DesiredSize.Height * dpi.DpiScaleY));
+        var scale = placement.FitScale(desired);
+        if (scale < 1) content.LayoutTransform = new ScaleTransform(scale, scale);
+        // A fast move between cards can reopen the same HWND before WPF destroys it.
+        content.UpdateLayout();
+
+        // Keep one anchor for the lifetime of this hover, on the pointer's monitor.
+        popup.PlacementRectangle = new Rect(owner.PointFromScreen(cursor), new Size(0, 0));
+        popup.CustomPopupPlacementCallback = (size, _, _) => [new(placement.Offset(size), PopupPrimaryAxis.None)];
+        popup.IsOpen = true;
     }
 
     private bool CanShow(Button card) => CanOpen(owner.IsVisible && owner.IsEnabled, owner.WindowState,
@@ -94,6 +138,8 @@ internal sealed class PreviewPopup : IDisposable
     {
         if (candidate is null && !popup.IsOpen) return;
         delay.Stop();
+        stillRequest?.Cancel();
+        stillRequest = null;
         playback.Stop(restoreStill: false);
         candidate = null;
         target = null;
@@ -115,4 +161,10 @@ internal sealed class PreviewPopup : IDisposable
         owner.IsEnabledChanged -= OwnerAvailabilityChanged;
         Hide();
     }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetWindowLongW(nint window, int index);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int SetWindowLongW(nint window, int index, int value);
 }

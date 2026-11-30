@@ -15,6 +15,7 @@ namespace SuzuEmojy.Windows;
 
 public partial class MainWindow : Window
 {
+    private readonly TileExitLayer sidebarExits;
     private LibrarySnapshot library;
     private readonly PreferenceState preferences;
     private readonly LibraryCommands? commands;
@@ -44,9 +45,22 @@ public partial class MainWindow : Window
         this.offscreen = offscreen;
         imports = new(RunImport, UpdateImportQueueCount);
         InitializeComponent();
+        sidebarExits = new(SidebarMotionLayer);
         SetupPageTransitions();
         layoutSave.Tick += (_, _) => FlushLayoutSettings();
         FluentTheme.Apply(this, library);
+        FluentMotion.Observe(Categories, () =>
+        {
+            if (FluentMotion.Enabled(Categories)) return;
+            sidebarExits.Clear();
+            foreach (var (button, _) in categoryButtons)
+            {
+                button.RenderTransform = Transform.Identity;
+                button.BeginAnimation(OpacityProperty, null);
+                if (button.Template?.FindName("CategoryArrival", button) is Border glow) glow.BeginAnimation(OpacityProperty, null);
+            }
+        });
+        SidebarScroll.ScrollChanged += (_, e) => { if (e.VerticalChange != 0) sidebarExits.Clear(); };
         Wallpaper.ImageVisibilityChanged += UpdateWallpaperSettings;
         RefreshWallpaper();
         Topmost = library.Flag("always_on_top", true);
@@ -246,59 +260,132 @@ public partial class MainWindow : Window
 
     private void BuildCategories()
     {
+        sidebarInsertion?.Reset();
+        sidebarExits.Clear();
         Categories.Children.Clear();
         categoryButtons.Clear();
-        int size = gridCategories ? CategoryGridSize(library) : library.Number("sidebar_icon_size", 20, 12, 40);
         Panel target = Categories;
         if (gridCategories)
         {
-            target = new ResponsiveTilePanel(size + 20, SidebarScroll);
+            target = new ResponsiveTilePanel(CategoryGridSize(library) + 20, SidebarScroll);
             Categories.Children.Add(target);
         }
         foreach (var category in new[] { CategoryIcon.All }.Concat(library.Categories).Append(CategoryIcon.CreateCategory))
         {
-            var button = new Button {
-                Style = (Style)FindResource("FluentCategoryButton"), Height = gridCategories ? double.NaN : 52,
-                Width = double.NaN, Margin = gridCategories ? new Thickness(3) : new Thickness(0, 2, 0, 2),
-                HorizontalAlignment = HorizontalAlignment.Stretch, ToolTip = category.Name,
-                IsEnabled = category.Name != "新建分类" || commands is not null
-            };
-            System.Windows.Automation.AutomationProperties.SetName(button, category.Name);
-            ToolTipService.SetIsEnabled(button, iconsOnly && library.Flag("show_sidebar_tooltip", true));
-            // Align rows to the left without interfering with the button hit region.
-            var row = new StackPanel { Orientation = Orientation.Horizontal,
-                HorizontalAlignment = iconsOnly ? HorizontalAlignment.Center : HorizontalAlignment.Left };
-            if (!iconsOnly) row.Margin = new Thickness(11, 0, 0, 0);
-            row.Children.Add(CategoryIcon.Create(category, size, button, gridCategories ? 200 : size));
-            if (!iconsOnly)
-            {
-                var label = new TextBlock { Text = category.Name, FontSize = 12, Margin = new Thickness(6, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-                row.Children.Add(label);
-                row.SetBinding(FrameworkElement.WidthProperty, new Binding(nameof(ActualWidth)) { Source = button });
-            }
-            button.Content = gridCategories ? new Viewbox
-            {
-                Child = row, StretchDirection = StretchDirection.DownOnly,
-                MaxWidth = size, MaxHeight = size, Margin = new Thickness(5), IsHitTestVisible = false,
-            } : row;
-            button.Click += (_, _) => {
-                if (category.Name == "新建分类") { CreateCategory(); return; }
-                ShowCategory(category.Name == "全部表情" ? null : category, batch: false);
-            };
-            if (commands is not null && category.Name is not ("全部表情" or "新建分类"))
-                ConfigureCategoryButton(button, category);
-            if (category.Name == "全部表情")
-                button.MouseDoubleClick += (_, e) =>
-                {
-                    if (e.ChangedButton != MouseButton.Left) return;
-                    e.Handled = true;
-                    ToggleCategoryGrid();
-                };
+            var button = CreateCategoryButton(category);
             categoryButtons.Add((button, category));
             target.Children.Add(button);
         }
         MarkCategory();
+    }
+
+    private Button CreateCategoryButton(Category category)
+    {
+        int size = gridCategories ? CategoryGridSize(library) : library.Number("sidebar_icon_size", 20, 12, 40);
+        var button = new Button {
+            Style = (Style)FindResource("FluentCategoryButton"), Height = gridCategories ? double.NaN : 52,
+            Width = double.NaN, Margin = gridCategories ? new Thickness(3) : new Thickness(0, 2, 0, 2),
+            HorizontalAlignment = HorizontalAlignment.Stretch, ToolTip = category.Name,
+            IsEnabled = category.Name != "新建分类" || commands is not null
+        };
+        System.Windows.Automation.AutomationProperties.SetName(button, category.Name);
+        ToolTipService.SetIsEnabled(button, iconsOnly && library.Flag("show_sidebar_tooltip", true));
+        // Align rows to the left without interfering with the button hit region.
+        var row = new StackPanel { Orientation = Orientation.Horizontal,
+            HorizontalAlignment = iconsOnly ? HorizontalAlignment.Center : HorizontalAlignment.Left };
+        if (!iconsOnly) row.Margin = new Thickness(11, 0, 0, 0);
+        row.Children.Add(CategoryIcon.Create(category, size, button, gridCategories ? 200 : size));
+        if (!iconsOnly)
+        {
+            var label = new TextBlock { Text = category.Name, FontSize = 12, Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            row.Children.Add(label);
+            row.SetBinding(FrameworkElement.WidthProperty, new Binding(nameof(ActualWidth)) { Source = button });
+        }
+        button.Content = gridCategories ? new Viewbox
+        {
+            Child = row, StretchDirection = StretchDirection.DownOnly,
+            MaxWidth = size, MaxHeight = size, Margin = new Thickness(5), IsHitTestVisible = false,
+        } : row;
+        button.Click += (_, _) => {
+            if (category.Name == "新建分类") { CreateCategory(); return; }
+            ShowCategory(category.Name == "全部表情" ? null : category, batch: false);
+        };
+        if (commands is not null && category.Name is not ("全部表情" or "新建分类"))
+            ConfigureCategoryButton(button, category);
+        if (category.Name == "全部表情")
+            button.MouseDoubleClick += (_, e) =>
+            {
+                if (e.ChangedButton != MouseButton.Left) return;
+                e.Handled = true;
+                ToggleCategoryGrid();
+            };
+        return button;
+    }
+
+    private void UpdateCategoryButtons(bool animateEdit)
+    {
+        sidebarInsertion?.Reset();
+        var panel = (Panel)categoryButtons[0].Button.Parent;
+        var existing = categoryButtons.ToDictionary(item => item.Category, item => item.Button);
+        var order = new[] { categoryButtons[0] }.Concat(library.Categories.Select(item =>
+            (Button: existing.TryGetValue(item, out var button) ? button : CreateCategoryButton(item), Category: item)))
+            .Append(categoryButtons[categoryButtons.Count - 1]).ToArray();
+        var before = CanPlayGalleryMotion && FluentMotion.Enabled(panel) ? categoryButtons.ToDictionary(item => item.Button,
+            item => TileMotion.VisualBounds(item.Button, TileMotion.LayoutBounds(item.Button))) : null;
+        var kept = order.Select(item => item.Button).ToHashSet();
+        var keptNames = order.Select(item => item.Category.Name).ToHashSet(StringComparer.Ordinal);
+        var previousNames = categoryButtons.Select(item => item.Category.Name).ToHashSet(StringComparer.Ordinal);
+        var viewport = new Rect(SidebarMotionLayer.RenderSize);
+        foreach (var (button, category) in categoryButtons)
+        {
+            if (kept.Contains(button)) continue;
+            if (animateEdit && before is not null && !before[button].IsEmpty && !keptNames.Contains(category.Name))
+            {
+                var bounds = before[button];
+                bounds.Location = panel.TranslatePoint(bounds.Location, SidebarMotionLayer);
+                if (bounds.IntersectsWith(viewport))
+                {
+                    var ghost = new Image { Source = TileMotion.Capture(button), Stretch = Stretch.Fill };
+                    sidebarExits.Add(ghost, bounds);
+                }
+            }
+            panel.Children.Remove(button);
+        }
+        for (int i = 1; i < order.Length - 1; i++)
+        {
+            var button = order[i].Button;
+            if (i < panel.Children.Count && panel.Children[i] == button) continue;
+            if (button.Parent == panel) panel.Children.Remove(button);
+            panel.Children.Insert(i, button);
+        }
+        categoryButtons.Clear();
+        categoryButtons.AddRange(order);
+        MarkCategory();
+        if (before is null) return;
+        panel.UpdateLayout();
+        foreach (var (button, category) in order)
+        {
+            var bounds = TileMotion.LayoutBounds(button);
+            Rect InViewport(Rect rect)
+            {
+                if (!rect.IsEmpty) rect.Location = panel.TranslatePoint(rect.Location, SidebarMotionLayer);
+                return rect;
+            }
+            bool visible = InViewport(bounds).IntersectsWith(viewport);
+            if (before.TryGetValue(button, out var earlier))
+                TileMotion.Reflow(button, visible || InViewport(earlier).IntersectsWith(viewport) ? earlier : Rect.Empty, bounds, 0);
+            else if (animateEdit && visible && !previousNames.Contains(category.Name)) TileMotion.Enter(button);
+        }
+    }
+
+    private void PulseCategory(string? name)
+    {
+        if (name is null || !FluentMotion.Enabled(Categories)) return;
+        if (categoryButtons.FirstOrDefault(item => item.Category.Name == name).Button is not { } button) return;
+        button.ApplyTemplate();
+        if (button.Template.FindName("CategoryArrival", button) is Border glow)
+            TileMotion.Arrive(glow);
     }
 
     private void RefreshCategoryToolTips()
@@ -324,23 +411,22 @@ public partial class MainWindow : Window
 
     private void FilterGallery() => FilterGallery(categoryChange: false);
 
-    private void FilterGallery(bool categoryChange, bool preserveScroll = false)
+    private void FilterGallery(bool categoryChange, bool preserveScroll = false, bool animateOrder = false, bool animateEdit = false)
     {
         var query = Search.Text.Trim();
         bool noTags = filters[0].IsChecked, unclassified = filters[1].IsChecked;
         bool animated = filters[2].IsChecked, still = filters[3].IsChecked;
-        if (!preserveScroll)
-        {
-            GalleryScroll.StopMiddleScroll();
-            preview.Hide();
-        }
-        gallery.SetItems(library.Images.Where(item =>
-            (current is null || item.Categories.Contains(current.Name)) &&
+        if (!preserveScroll) preview.Hide();
+        var category = current?.Name;
+        bool showAll = category is null && query.Length == 0 && !noTags && !unclassified && animated == still;
+        var view = showAll ? library.Images : library.Images.Where(item =>
+            (category is null || item.Categories.Contains(category)) &&
             (query.Length == 0 || item.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
              item.Keywords.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) &&
             (!noTags || string.IsNullOrWhiteSpace(item.Keywords)) &&
             (!unclassified || item.Categories.Length == 0) &&
-            (animated == still || item.Animated == animated)).ToArray(), categoryChange, preserveScroll);
+            (animated == still || item.Animated == animated)).ToArray();
+        gallery.SetItems(view, categoryChange, preserveScroll, animateOrder, animateEdit);
         RefreshSelection();
     }
 
@@ -368,8 +454,8 @@ public partial class MainWindow : Window
         if (selecting || range || Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
         {
             if (!selecting) SetSelection(true);
-            var first = gallery.Items.FindIndex(image => image.Path == anchor);
-            int last = gallery.Items.IndexOf(item);
+            var first = gallery.IndexOfPath(anchor);
+            int last = gallery.IndexOfPath(item.Path);
             if (range && first >= 0 && last >= 0)
             {
                 for (int i = Math.Min(first, last); i <= Math.Max(first, last); i++)

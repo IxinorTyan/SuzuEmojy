@@ -37,7 +37,7 @@ internal sealed class StickerSendMedia(string cache, bool convertStatic)
         {
             try
             {
-                var decoded = MediaThumbnail.Load(path, 2048);
+                var decoded = MediaThumbnail.Load(path, 2048, cancellation);
                 return decoded is null ? null : DibPayload(decoded);
             }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException or

@@ -39,6 +39,7 @@
           <Grid>
             <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="5"/>
             <Border x:Name="HoverSurface" Background="{DynamicResource Hover}" CornerRadius="5" Visibility="Hidden" IsHitTestVisible="False"/>
+            <Border x:Name="CategoryArrival" Background="{DynamicResource Accent}" CornerRadius="5" Opacity="0" IsHitTestVisible="False"/>
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Grid>
           <ControlTemplate.Triggers>

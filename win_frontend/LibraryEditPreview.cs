@@ -1,0 +1,95 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace SuzuEmojy.Windows;
+
+// A pending edit changes the displayed snapshot only. The writer's snapshot is
+// still authoritative, including any other changes discovered during the save.
+internal sealed class LibraryEditPreview
+{
+    private readonly LibraryCommand command;
+    private readonly HashSet<string>? paths;
+    private Category[]? previousCategories;
+    private Sticker[]? previousImages;
+    private Category[] categories = [];
+    private Sticker[] images = [];
+    internal string? Arrival { get; private set; }
+
+    private LibraryEditPreview(LibraryCommand command)
+    {
+        this.command = command;
+        if (command.Paths is { } requested) paths = new(requested, LibraryImagePaths.Comparer);
+    }
+
+    internal static LibraryEditPreview? For(LibraryCommand command) => command.Action is
+        "order" or "category_order" or "add" or "move" or "remove" ? new(command) : null;
+
+    internal LibrarySnapshot Apply(LibrarySnapshot snapshot)
+    {
+        if (previousCategories != snapshot.Categories || previousImages != snapshot.Images)
+        {
+            previousCategories = categories = snapshot.Categories;
+            previousImages = images = snapshot.Images;
+            Arrival = null;
+            switch (command.Action)
+            {
+                case "order":
+                    var picked = new Dictionary<string, Sticker>(paths!.Count, paths.Comparer);
+                    foreach (var item in images)
+                        if (paths.Contains(item.Path)) picked.Add(item.Path, item);
+                    if (picked.Count == command.Paths!.Length)
+                        images = LibraryOrder.ApplySubset(images, Array.ConvertAll(command.Paths, path => picked[path]), paths, item => item.Path);
+                    break;
+                case "category_order":
+                    var byName = categories.ToDictionary(category => category.Name, StringComparer.Ordinal);
+                    var order = command.Categories!;
+                    if (order.Length == categories.Length && order.All(byName.ContainsKey))
+                        categories = Array.ConvertAll(order, name => byName[name]);
+                    break;
+                default:
+                    ApplyMembership();
+                    break;
+            }
+        }
+        return snapshot with { Categories = categories, Images = images };
+    }
+
+    private void ApplyMembership()
+    {
+        var from = command.Action == "add" ? null : command.Category;
+        var to = command.Action == "remove" ? null : command.Value;
+        if (to is not null && !categories.Any(category => category.Name == to)) return;
+        var original = images;
+        for (int i = 0; i < original.Length; ++i)
+        {
+            var item = original[i];
+            if (!paths!.Contains(item.Path)) continue;
+            bool leaving = from is not null && item.Categories.Contains(from);
+            bool joining = to is not null && !item.Categories.Contains(to);
+            if (!leaving && !joining) continue;
+            var membership = leaving ? item.Categories.Where(name => name != from).ToArray() : item.Categories;
+            if (joining) membership = [.. membership, to!];
+            if (ReferenceEquals(images, original)) images = (Sticker[])original.Clone();
+            images[i] = item with { Categories = membership };
+            Arrival = to;
+        }
+    }
+}
+
+internal static class LibraryOrder
+{
+    // Keep unselected slots fixed when sorting a category or filtered view.
+    internal static T[] ApplySubset<T>(T[] current, T[] requested, HashSet<string> selected, Func<T, string> key)
+    {
+        if (current.Length == requested.Length) return requested;
+        var ordered = new T[current.Length];
+        int next = 0;
+        for (int i = 0; i < current.Length; i++)
+        {
+            var item = current[i];
+            ordered[i] = selected.Contains(key(item)) ? requested[next++] : item;
+        }
+        return ordered;
+    }
+}

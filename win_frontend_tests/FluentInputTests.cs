@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using SuzuEmojy.Windows;
 using SuzuEmojy.Windows.Controls;
 
 internal static class FluentInputTests
@@ -54,6 +55,29 @@ internal static class FluentInputTests
         scroll.ScrollToVerticalOffset(1000);
         At(1000);
         scroll.AdvanceMotion(.15);
+        At(1000);
+
+        scroll.ScrollWheel(-120, 3, animate: true);
+        scroll.AdvanceMotion(.05);
+        Layout(scroll);
+        double beforeAppend = scroll.VerticalOffset;
+        content.Height += 200;
+        Layout(scroll);
+        Require(scroll.IsContinuousScrolling && Math.Abs(scroll.VerticalOffset - beforeAppend) < .01,
+            "A virtualized extent update must not interrupt an active wheel gesture.");
+        scroll.AdvanceMotion(.35);
+        At(1048);
+
+        scroll.ScrollWheel(-120, 300, animate: true);
+        scroll.AdvanceMotion(.03);
+        Layout(scroll);
+        content.Height = 1475;
+        Layout(scroll);
+        scroll.AdvanceMotion(.4);
+        At(1175);
+        content.Height = 2500;
+        Layout(scroll);
+        scroll.ScrollToVerticalOffset(1000);
         At(1000);
 
         scroll.ScrollWheel(-30, 3, animate: false);
@@ -194,7 +218,10 @@ internal static class FluentInputTests
     {
         var surface = new Canvas();
         var scroll = CreateScroll(surface);
-        var masonry = new VirtualMasonry<int>(scroll, surface, index => .6 + index % 3 * .7, _ => new Border());
+        var fields = (ResourceDictionary)Application.LoadComponent(new Uri("/SuzuEmojy.Windows;component/Controls/FluentFields.xaml", UriKind.Relative));
+        scroll.Resources.MergedDictionaries.Add(fields);
+        var masonry = new VirtualMasonry<int>(scroll, surface, index => .6 + index % 3 * .7,
+            index => new StickerResultTile(new ExternalSticker(index.ToString(), index, ""), selected: false));
         int changes = 0;
         masonry.ViewportChanged += _ => changes++;
         masonry.Attach();
@@ -204,6 +231,8 @@ internal static class FluentInputTests
             masonry.SetItems(items);
             await Render();
             Require(masonry.Realized.Count is > 0 and < 35 && changes > 0, "Masonry must realize only the viewport and its buffer.");
+            Require(masonry.Realized.Values.Cast<StickerResultTile>().All(tile => ReferenceEquals(tile.Toggle.Style, fields["FluentCheckBox"])),
+                "Realized stickers must share the page's checkbox style and keep their original appearance.");
             int initialChanges = changes;
             var first = masonry.Realized[0];
             scroll.ScrollWheel(-1, 3, animate: false);
@@ -219,6 +248,11 @@ internal static class FluentInputTests
                 $"A smooth scroll frame must realize the new viewport without retaining distant cards " +
                 $"(offset {scroll.VerticalOffset}, {masonry.Realized.Count} cards, {changes} viewport updates).");
             scroll.ScrollWheel(-120, 60, animate: true);
+            var continued = scroll.VerticalOffset;
+            masonry.SetItems(items.Take(900).ToArray(), resetScroll: false);
+            await Render();
+            Require(scroll.IsContinuousScrolling && scroll.VerticalOffset >= continued,
+                "An in-place masonry update must not restart the scroll gesture.");
             masonry.SetItems(items);
             await Render();
             scroll.AdvanceMotion(.15);

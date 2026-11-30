@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +10,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using SuzuEmojy.Windows.Controls;
+using SuzuEmojy.Windows.Desktop;
 
 namespace SuzuEmojy.Windows;
 
@@ -30,10 +30,15 @@ internal sealed class VirtualGallery : IDisposable
     private readonly Action<Sticker, Button> hover;
     private readonly Action unhover;
     private readonly bool offscreen;
-    private readonly Canvas? motionLayer;
-    private readonly Dictionary<string, Card> live = new(StringComparer.OrdinalIgnoreCase);
+    private readonly TileExitLayer? exits;
+    private readonly Dictionary<string, Card> live = new(LibraryImagePaths.Comparer);
+    private readonly HashSet<string> realizedPaths = new(LibraryImagePaths.Comparer);
+    private readonly HashSet<string> enteringPaths = new(LibraryImagePaths.Comparer);
+    private readonly HashSet<string> exitingPaths = new(LibraryImagePaths.Comparer);
+    private readonly List<Card> departing = new();
+    private readonly List<Card> leadingBuffer = new();
     private readonly GalleryThumbnailCache thumbnails = new();
-    private readonly SemaphoreSlim decoders = new(2);
+    private readonly ThumbnailDecoder decoders = new(2);
     private readonly DispatcherTimer exitHold = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(100) };
     private DispatcherOperation? render;
     private HashSet<Sticker> selection = new();
@@ -42,10 +47,13 @@ internal sealed class VirtualGallery : IDisposable
     private int realizedPixels;
     private ViewAnchor? zoomAnchor;
     private (Point Point, long Time, ViewAnchor Anchor)? wheelGesture;
-    private bool resetScroll, switchingCategory, waitingToFade;
+    private bool resetScroll, switchingCategory, animatingOrder;
+    private Sticker[] items = [], editBaseline = [];
+    private bool animatingEdit;
+    private InsertionCue? insertionCue;
     private bool disposed;
     private int size;
-    internal List<Sticker> Items { get; } = new();
+    internal IReadOnlyList<Sticker> Items => items;
     internal event Action? SizeChanged;
     internal event Action<int>? ZoomChanged;
     internal int CardSize => size;
@@ -63,6 +71,7 @@ internal sealed class VirtualGallery : IDisposable
         internal int RequestedPixels;
         internal CancellationTokenSource? Request;
         internal bool FadeOnLoad;
+        internal bool? Picked;
     }
 
     private readonly record struct GridGeometry(int Columns, double ColumnStride, double RowStride, double Left, double Offset, int Size);
@@ -79,13 +88,14 @@ internal sealed class VirtualGallery : IDisposable
         this.hover = hover;
         this.unhover = unhover;
         this.offscreen = offscreen;
-        this.motionLayer = motionLayer;
+        if (motionLayer is not null) exits = new(motionLayer);
         exitHold.Tick += (_, _) => StartExit();
         scroll.SizeChanged += (_, _) => { SizeChanged?.Invoke(); Schedule(); };
         scroll.ScrollChanged += (_, e) => {
             if (e.VerticalChange != 0)
             {
                 unhover();
+                insertionCue?.Hide();
                 if (placedGrid is { } grid && Math.Abs(e.VerticalOffset - grid.Offset) > .5) wheelGesture = null;
             }
             if (e.VerticalChange != 0 || e.ViewportWidthChange != 0 || e.ViewportHeightChange != 0) Schedule();
@@ -96,6 +106,7 @@ internal sealed class VirtualGallery : IDisposable
         {
             if (FluentMotion.Enabled(surface)) return;
             switchingCategory = false;
+            ClearEdit();
             ClearExits();
             foreach (var card in live.Values)
             {
@@ -105,16 +116,57 @@ internal sealed class VirtualGallery : IDisposable
         });
     }
 
-    internal void SetItems(IEnumerable<Sticker> items, bool categoryChange = false, bool preserveScroll = false)
+    // Callers publish immutable view snapshots. Keep the previous one only until the next layout.
+    internal void SetItems(Sticker[] next, bool categoryChange = false, bool preserveScroll = false,
+        bool animateOrder = false, bool animateEdit = false)
     {
-        scroll.CancelScrollMotion();
-        Items.Clear();
-        Items.AddRange(items);
+        if (preserveScroll && !categoryChange && SameOrder(items, next))
+        {
+            // A write acknowledgement can change the records without changing
+            // anything on screen. Keep the wheel, zoom and in-flight reflow.
+            items = next;
+            if (realizedRange is { } range && placedGrid is not null)
+                for (int i = range.First; i < range.End; i++) UpdateCard(live[next[i].Path], next[i]);
+            return;
+        }
+        if (!preserveScroll) scroll.ResetViewport();
+        insertionCue?.Reset();
+        if (animateEdit && exits is not null && FluentMotion.Enabled(surface))
+        {
+            if (!animatingEdit) editBaseline = items;
+            animatingEdit = true;
+        }
+        else ClearEdit();
+        items = next;
         realizedRange = null;
         resetScroll = !preserveScroll;
-        switchingCategory = categoryChange && motionLayer is not null && FluentMotion.Enabled(surface);
+        switchingCategory = categoryChange && exits is not null && FluentMotion.Enabled(surface);
+        animatingOrder = animateOrder;
         ResetZoom();
         Schedule();
+    }
+
+    private static bool SameOrder(Sticker[] previous, Sticker[] next)
+    {
+        if (ReferenceEquals(previous, next)) return true;
+        if (previous.Length != next.Length) return false;
+        for (int i = 0; i < next.Length; i++)
+            if (!LibraryImagePaths.Comparer.Equals(previous[i].Path, next[i].Path)) return false;
+        return true;
+    }
+
+    internal int IndexOfPath(string? path)
+    {
+        if (path is not null)
+            for (int i = 0; i < items.Length; i++)
+                if (LibraryImagePaths.Comparer.Equals(path, items[i].Path)) return i;
+        return -1;
+    }
+
+    internal Sticker? FindByPath(string path)
+    {
+        int index = IndexOfPath(path);
+        return index < 0 ? null : items[index];
     }
 
     internal void SetSize(int requested, Point? pointer = null)
@@ -141,9 +193,27 @@ internal sealed class VirtualGallery : IDisposable
 
     internal Func<Sticker, ContextMenu?>? ContextMenuFor { get; set; }
     internal const string InternalDragFormat = "SuzuEmojy.Windows.GalleryItem";
-    internal Func<bool>? CanReorder { get; set; }
     internal Func<Sticker, string?>? DragFilePath { get; set; }
-    internal event Action<Sticker, Sticker>? ReorderRequested;
+
+    internal void EnableReorder(Canvas layer, Func<bool> allowed, Action<int, int> reorder)
+    {
+        var cue = insertionCue = new InsertionCue(layer);
+        Func<int, Rect> bounds = ReorderBounds;
+        cue.Bind(scroll, InternalDragFormat, DragDropEffects.Copy, IndexOfPath, e =>
+        {
+            if (!allowed() || placedGrid is not { } grid) return null;
+            var pointer = e.GetPosition(surface);
+            return InsertionSlot.NearGrid(pointer, 0, items.Length, grid.Columns, grid.RowStride, layout.Top - layout.Gap / 2, bounds)
+                is { } slot ? new(surface, slot) : null;
+        }, reorder);
+    }
+
+    private Rect ReorderBounds(int index)
+    {
+        var grid = placedGrid!.Value;
+        return new(grid.Left + index % grid.Columns * grid.ColumnStride,
+            layout.Top + index / grid.Columns * grid.RowStride, grid.Size, grid.Size);
+    }
 
     internal void ApplySelection(HashSet<Sticker> selected)
     {
@@ -181,11 +251,13 @@ internal sealed class VirtualGallery : IDisposable
             scroll.ScrollToVerticalOffset(offset);
         // Apply the extent and scroll request before the next paint. A render
         // scheduled by the resulting ScrollChanged will see this same offset.
-        bool animateLayout = FluentMotion.Enabled(surface) &&
-            (switchingCategory || (!resetScroll && previous is { } old && old.Size != size));
+        bool zooming = !resetScroll && previous is { } old && old.Size != size;
+        bool animateLayout = FluentMotion.Enabled(surface) && (switchingCategory || animatingOrder || animatingEdit || zooming);
         // Only realized rows need controls or decoded bitmaps, even for large libraries.
-        int first = Math.Min(Items.Count, Math.Max(0, (int)((offset - layout.Top) / stride) - 1) * cols);
-        int end = Math.Min(Items.Count, ((int)Math.Ceiling((offset + height - layout.Top) / stride) + 1) * cols);
+        int firstRow = Math.Max(0, (int)Math.Floor((offset - layout.Top) / stride));
+        int endRow = (int)Math.Ceiling((offset + height - layout.Top) / stride);
+        int first = Math.Min(items.Length, Math.Max(0, firstRow - 1) * cols);
+        int end = Math.Min(items.Length, (endRow + 1) * cols);
         var left = layout.CenterColumns ? Math.Max(layout.Side, (width - (cols * stride - layout.Gap)) / 2) : layout.Side;
         var nextGrid = new GridGeometry(cols, columns.Stride, stride, left, offset, size);
         var pixels = (int)Math.Ceiling((size - 16) * VisualTreeHelper.GetDpi(surface).PixelsPerDip / 48) * 48;
@@ -196,45 +268,89 @@ internal sealed class VirtualGallery : IDisposable
             return;
         }
         if (resetScroll) ClearExits();
-        var visible = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (int index = first; index < end; index++) visible.Add(Items[index].Path);
-        HashSet<string>? kept = switchingCategory ? new(Items.Select(item => item.Path), StringComparer.OrdinalIgnoreCase) : null;
-        foreach (var path in live.Keys.Where(path => !visible.Contains(path)).ToArray())
-        {
-            if (kept is not null && !kept.Contains(path)) AddExit(live[path], oldOffset, width, height);
-            Remove(path);
-        }
         for (int index = first; index < end; index++)
         {
-            var item = Items[index];
+            var path = items[index].Path;
+            realizedPaths.Add(path);
+            if (animatingEdit && !live.ContainsKey(path))
+            {
+                var bounds = Bounds(index);
+                if (bounds.Bottom > offset && bounds.Top < offset + height) enteringPaths.Add(path);
+            }
+        }
+        foreach (var card in live.Values)
+        {
+            if (realizedPaths.Contains(card.Item.Path)) continue;
+            departing.Add(card);
+            if ((switchingCategory || animatingEdit) && card.Thumbnail.Source is not null && !ExitBounds(card).IsEmpty)
+                exitingPaths.Add(card.Item.Path);
+        }
+        // Probe only paths which can be animated, not a copy of the entire library.
+        KeepAbsent(enteringPaths, editBaseline);
+        KeepAbsent(exitingPaths, items);
+        foreach (var card in departing)
+        {
+            if (exitingPaths.Contains(card.Item.Path)) AddExit(card, ExitBounds(card), switchingCategory);
+            Remove(card);
+        }
+        int visibleFirst = Math.Min(end, firstRow * cols);
+        for (int index = first; index < end; index++)
+        {
+            var item = items[index];
             if (!live.TryGetValue(item.Path, out var card))
             {
                 card = MakeCard(item);
-                card.FadeOnLoad = switchingCategory;
+                card.FadeOnLoad = switchingCategory || enteringPaths.Contains(item.Path);
                 live.Add(item.Path, card);
                 surface.Children.Add(card.Button);
             }
-            else if (!ReferenceEquals(card.Item, item))
-            {
-                card.Item = item;
-                System.Windows.Automation.AutomationProperties.SetName(card.Button, item.Name);
-                Paint(card, item);
-            }
-            var bounds = new Rect(left + index % cols * columns.Stride, layout.Top + index / cols * stride, size, size);
-            Place(card, bounds, offset - oldOffset, animateLayout);
-            EnsureThumbnail(card, pixels);
+            else UpdateCard(card, item);
+            Place(card, Bounds(index), offset - oldOffset, animateLayout, zooming);
+            if (index < visibleFirst) leadingBuffer.Add(card);
+            else EnsureThumbnail(card, pixels);
         }
+        // Fill what is already on screen before spending a decode slot above it.
+        foreach (var card in leadingBuffer) EnsureThumbnail(card, pixels);
+        leadingBuffer.Clear();
+        realizedPaths.Clear();
+        enteringPaths.Clear();
+        exitingPaths.Clear();
+        departing.Clear();
         placedGrid = nextGrid;
         realizedRange = (first, end);
         realizedPixels = pixels;
-        if (switchingCategory && motionLayer!.Children.Count != 0)
+        if (switchingCategory && exits!.HasHeld)
         {
-            waitingToFade = true;
             if (Items.Count == 0 || LoadedThumbnails > 0) StartExit();
             else exitHold.Start(); // Briefly hold the old scene if the new category is cold.
         }
-        resetScroll = switchingCategory = false;
+        resetScroll = switchingCategory = animatingOrder = false;
+        ClearEdit();
         zoomAnchor = null;
+
+        Rect Bounds(int index) => new(left + index % cols * columns.Stride, layout.Top + index / cols * stride, size, size);
+        Rect ExitBounds(Card card)
+        {
+            var bounds = TileMotion.VisualBounds(card.Button, card.Bounds);
+            if (bounds.IsEmpty) return Rect.Empty;
+            bounds.Offset(0, -oldOffset);
+            return bounds.IntersectsWith(new Rect(0, 0, width, height)) ? bounds : Rect.Empty;
+        }
+    }
+
+    private static void KeepAbsent(HashSet<string> paths, Sticker[] view)
+    {
+        if (paths.Count == 0) return;
+        foreach (var sticker in view)
+            if (paths.Remove(sticker.Path) && paths.Count == 0) break;
+    }
+
+    private void UpdateCard(Card card, Sticker item)
+    {
+        if (ReferenceEquals(card.Item, item)) return;
+        if (card.Item.Name != item.Name) System.Windows.Automation.AutomationProperties.SetName(card.Button, item.Name);
+        card.Item = item;
+        Paint(card, item);
     }
 
     private ViewAnchor FindAnchor(GridGeometry grid, Point? pointer)
@@ -249,7 +365,7 @@ internal sealed class VirtualGallery : IDisposable
         return new(index, fraction, viewY);
     }
 
-    private static void Place(Card card, Rect bounds, double offsetDelta, bool animate)
+    private static void Place(Card card, Rect bounds, double offsetDelta, bool animate, bool zoom)
     {
         if (card.Bounds == bounds && (!animate || Math.Abs(offsetDelta) < .01)) return;
         var previous = animate ? TileMotion.VisualBounds(card.Button, card.Bounds) : Rect.Empty;
@@ -258,50 +374,28 @@ internal sealed class VirtualGallery : IDisposable
         Canvas.SetLeft(card.Button, bounds.X);
         Canvas.SetTop(card.Button, bounds.Y);
         card.Bounds = bounds;
-        TileMotion.Reflow(card.Button, previous, bounds, offsetDelta);
+        TileMotion.Reflow(card.Button, previous, bounds, offsetDelta, zoom);
     }
 
-    private void AddExit(Card card, double offset, double width, double height)
+    private void AddExit(Card card, Rect bounds, bool hold)
     {
-        if (card.Thumbnail.Source is not { } source) return;
-        var bounds = TileMotion.VisualBounds(card.Button, card.Bounds);
-        if (bounds.IsEmpty) return;
-        bounds.Offset(0, -offset);
-        if (!bounds.IntersectsWith(new Rect(0, 0, width, height))) return;
         var ghost = new Border
         {
-            Width = bounds.Width, Height = bounds.Height, Padding = new Thickness(8),
-            Child = new Image { Source = source, Stretch = Stretch.Uniform },
-            RenderTransform = new ScaleTransform(), RenderTransformOrigin = new(.5, .5)
+            Padding = new Thickness(8), Child = new Image { Source = card.Thumbnail.Source, Stretch = Stretch.Uniform }
         };
-        Canvas.SetLeft(ghost, bounds.X);
-        Canvas.SetTop(ghost, bounds.Y);
-        motionLayer!.Children.Add(ghost);
+        exits!.Add(ghost, bounds, hold);
     }
 
     private void StartExit()
     {
         exitHold.Stop();
-        if (!waitingToFade) return;
-        waitingToFade = false;
-        foreach (var ghost in motionLayer!.Children.OfType<Border>().ToArray())
-        {
-            var fade = FluentMotion.Ease(1, 0, 160);
-            ghost.Opacity = 0;
-            fade.Completed += (_, _) => motionLayer.Children.Remove(ghost);
-            ghost.BeginAnimation(UIElement.OpacityProperty, fade);
-            var scale = (ScaleTransform)ghost.RenderTransform;
-            scale.ScaleX = scale.ScaleY = .90;
-            TileMotion.Move(scale, ScaleTransform.ScaleXProperty, 1, .90, 160);
-            TileMotion.Move(scale, ScaleTransform.ScaleYProperty, 1, .90, 160);
-        }
+        exits?.ReleaseHeld();
     }
 
     private void ClearExits()
     {
         exitHold.Stop();
-        waitingToFade = false;
-        motionLayer?.Children.Clear();
+        exits?.Clear();
     }
 
     private Card MakeCard(Sticker item)
@@ -327,7 +421,6 @@ internal sealed class VirtualGallery : IDisposable
         button.SetResourceReference(FrameworkElement.StyleProperty, "FluentGalleryCardButton");
         System.Windows.Automation.AutomationProperties.SetName(button, item.Name);
         var card = new Card(item, button, frame, mark, image);
-        Point? dragOrigin = null;
         button.MouseEnter += (_, _) => { if (!scroll.IsContinuousScrolling) hover(card.Item, button); };
         button.MouseLeave += (_, _) => unhover();
         button.Click += (_, _) => { unhover(); activate(card.Item); };
@@ -339,46 +432,15 @@ internal sealed class VirtualGallery : IDisposable
             menu.PlacementTarget = button;
             menu.IsOpen = true;
         };
-        button.AllowDrop = true;
-        void ReorderEffect(object sender, DragEventArgs e)
+        DragPreview.Attach(button, () =>
         {
-            if (ReorderRequested is null || CanReorder?.Invoke() != true ||
-                !e.Data.GetDataPresent(InternalDragFormat, autoConvert: false)) return;
-            e.Effects = e.AllowedEffects & DragDropEffects.Copy;
-            e.Handled = true;
-        }
-        button.DragEnter += ReorderEffect;
-        button.DragOver += ReorderEffect;
-        button.Drop += (_, e) =>
-        {
-            if (ReorderRequested is null || CanReorder?.Invoke() != true ||
-                (e.AllowedEffects & DragDropEffects.Copy) == 0 ||
-                e.Data.GetData(InternalDragFormat, autoConvert: false) is not string path) return;
-            var source = Items.Find(sticker => sticker.Path == path);
-            if (source is null || source == card.Item) return;
-            e.Effects = DragDropEffects.Copy;
-            e.Handled = true;
-            ReorderRequested?.Invoke(source, card.Item);
-        };
-        button.PreviewMouseLeftButtonDown += (_, e) => { unhover(); dragOrigin = e.GetPosition(button); };
-        button.PreviewMouseLeftButtonUp += (_, _) => dragOrigin = null;
-        button.PreviewMouseMove += (_, e) => {
-            if (dragOrigin is not Point start || e.LeftButton != MouseButtonState.Pressed)
-                return;
-            var pos = e.GetPosition(button);
-            if (Math.Abs(start.X - pos.X) < SystemParameters.MinimumHorizontalDragDistance &&
-                Math.Abs(start.Y - pos.Y) < SystemParameters.MinimumVerticalDragDistance)
-                return;
-            dragOrigin = null;
             unhover();
-            e.Handled = true;
-            button.ReleaseMouseCapture();
             var path = DragFilePath is null ? card.Item.Path : DragFilePath(card.Item);
-            if (path is null) return;
+            if (path is null) return null;
             var data = new DataObject(DataFormats.FileDrop, new[] { path });
-            if (ReorderRequested is not null) data.SetData(InternalDragFormat, card.Item.Path);
-            DragDrop.DoDragDrop(button, data, DragDropEffects.Copy);
-        };
+            if (insertionCue is not null) data.SetData(InternalDragFormat, card.Item.Path);
+            return new(data, DragDropEffects.Copy, DragPreview.ForSticker(button, card.Thumbnail.Source, card.Item.Name));
+        }, pressed: unhover, finished: () => insertionCue?.Reset());
         Paint(card, item);
         return card;
     }
@@ -386,6 +448,8 @@ internal sealed class VirtualGallery : IDisposable
     private void Paint(Card card, Sticker item)
     {
         var picked = selection.Contains(item);
+        if (card.Picked == picked) return;
+        card.Picked = picked;
         if (picked) card.Surface.SetResourceReference(Border.BackgroundProperty, "SelectionSurface");
         else card.Surface.Background = Brushes.Transparent;
         card.Surface.BorderThickness = new Thickness(picked ? 2 : 1);
@@ -415,9 +479,9 @@ internal sealed class VirtualGallery : IDisposable
         if (card.FadeOnLoad)
         {
             card.FadeOnLoad = false;
-            if (FluentMotion.Enabled(surface)) card.Thumbnail.BeginAnimation(UIElement.OpacityProperty, FluentMotion.Ease(0, 1, 125));
+            if (FluentMotion.Enabled(surface)) TileMotion.Enter(card.Thumbnail);
         }
-        if (waitingToFade) StartExit();
+        if (exitHold.IsEnabled) StartExit();
     }
 
     private async Task Decode(Card card, int pixels, CancellationTokenSource request)
@@ -426,17 +490,12 @@ internal sealed class VirtualGallery : IDisposable
         var token = request.Token;
         try
         {
-            await decoders.WaitAsync(token);
-            try
+            var source = await decoders.LoadAsync(path, pixels, token);
+            if (!token.IsCancellationRequested && source is not null)
             {
-                var source = await Task.Run(() => MediaThumbnail.Load(path, pixels), token);
-                if (!token.IsCancellationRequested && source is not null)
-                {
-                    thumbnails.Put(path, source, pixels);
-                    SetThumbnail(card, source);
-                }
+                thumbnails.Put(path, source, pixels);
+                SetThumbnail(card, source);
             }
-            finally { decoders.Release(); }
         }
         catch (OperationCanceledException) { }
         finally
@@ -446,20 +505,29 @@ internal sealed class VirtualGallery : IDisposable
         }
     }
 
-    private void Remove(string path)
+    private void Remove(Card card)
     {
-        var card = live[path];
         card.Request?.Cancel();
         surface.Children.Remove(card.Button);
-        live.Remove(path);
+        live.Remove(card.Item.Path);
     }
 
     private void Clear()
     {
-        foreach (var path in live.Keys.ToArray()) Remove(path);
+        insertionCue?.Reset();
+        foreach (var card in live.Values) card.Request?.Cancel();
+        surface.Children.Clear();
+        live.Clear();
         ClearExits();
         placedGrid = null;
+        ClearEdit();
         ResetZoom();
+    }
+
+    private void ClearEdit()
+    {
+        animatingEdit = false;
+        editBaseline = [];
     }
 
     internal void InvalidateThumbnails()
@@ -539,37 +607,5 @@ internal sealed class GalleryThumbnailCache
         byPath.Clear();
         recency.Clear();
         used = 0;
-    }
-}
-
-internal static class MediaThumbnail
-{
-    internal static BitmapSource? Load(string path, int size)
-    {
-        try
-        {
-            using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (NativeWebp.Available && NativeWebp.IsWebp(stream))
-                return NativeWebp.ResizeStill(NativeWebp.Still(NativeWebp.Read(stream, CancellationToken.None), CancellationToken.None), size);
-            var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
-            var frame = decoder.Frames[0];
-            var width = frame.PixelWidth;
-            var height = frame.PixelHeight;
-            stream.Position = 0;
-            var bitmap = new BitmapImage();
-            bitmap.BeginInit();
-            bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.StreamSource = stream;
-            if (width >= height) bitmap.DecodePixelWidth = Math.Min(size, width);
-            else bitmap.DecodePixelHeight = Math.Min(size, height);
-            bitmap.EndInit();
-            bitmap.Freeze();
-            return bitmap;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or
-            ArgumentException or NotSupportedException or InvalidOperationException or FormatException or System.Runtime.InteropServices.COMException)
-        {
-            return null;
-        }
     }
 }

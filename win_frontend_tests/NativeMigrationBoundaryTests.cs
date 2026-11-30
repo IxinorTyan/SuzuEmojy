@@ -38,6 +38,7 @@ internal static class NativeMigrationBoundaryTests
         var backend = Path.Combine(folder, "no-python");
         var png = Convert.FromBase64String(NativeIdentityTests.Rgba);
         using var token = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        CheckMisplacedLibrary(folder, png, token.Token);
         if (install is not null) await CheckDropIn(install, folder, png, token.Token);
         if (LegacyAnimatedGif.Available)
         {
@@ -116,9 +117,15 @@ internal static class NativeMigrationBoundaryTests
                 .SequenceEqual(new[] { "live.png", "old-bytes", "old-phash" }), "maintenance preserves old hash columns and removes dead rows");
         Require((await new LibraryCommands(backend, oldRoot).Run(new("warm_indexes"), false, token.Token)).Result.Count == 0,
             "maintenance leaves a durable startup receipt");
+        var oldSnapshot = LibrarySnapshotReader.Read(oldRoot, token.Token);
+        Require(StartupLibraryMigration.ShouldReportMaintenance(oldRoot, oldSnapshot, refurbish: false),
+            "A populated library without a maintenance receipt needs feedback.");
         Require(NativeLibraryMaintenance.RunOnce(oldRoot, token.Token) is { Error: null, LibraryChanged: true } &&
             NativeLibraryMaintenance.RunOnce(oldRoot, token.Token) is { Error: null, LibraryChanged: false, Destination: null },
             "The versioned startup migration is not idempotent");
+        Require(!StartupLibraryMigration.ShouldReportMaintenance(oldRoot, oldSnapshot, refurbish: false) &&
+            StartupLibraryMigration.ShouldReportMaintenance(oldRoot, oldSnapshot, refurbish: true),
+            "Feedback should not repeat after both kinds of maintenance have finished.");
 
         if (NativeWebp.Available)
         {
@@ -225,6 +232,47 @@ internal static class NativeMigrationBoundaryTests
         }), Defaults)) await client!.Check(token);
         using var unsafeDefault = TelegramStickerClient.Create(request with { ApiProxy = "https://untrusted.test" }, out var error, readDefaults: Defaults);
         Require(unsafeDefault is null && error is not null, "A hidden token must not be sent to an override proxy.");
+    }
+
+    private static void CheckMisplacedLibrary(string folder, byte[] png, CancellationToken token)
+    {
+        var root = Path.Combine(folder, "portable");
+        var bin = Path.Combine(root, "bin");
+        var data = Path.Combine(root, "data");
+        var nested = Path.Combine(bin, "data");
+        var nestedImages = Directory.CreateDirectory(Path.Combine(nested, "images")).FullName;
+        var install = new WindowsInstall(bin, data, Path.Combine(root, PortableLayout.Launcher));
+        var empty = LibrarySnapshotReader.Read(data, token);
+
+        File.WriteAllText(Path.Combine(nestedImages, "readme.txt"), "not a sticker");
+        Require(StartupLibraryMigration.FindMisplaced(install, empty, false, false) is null,
+            "An empty or unrelated bin/data should not trigger a warning.");
+
+        var misplacedImage = Path.Combine(nestedImages, "legacy.png");
+        File.WriteAllBytes(misplacedImage, png);
+        Require(StartupLibraryMigration.FindMisplaced(install, empty, false, false) == new MisplacedLibrary(nested, data) &&
+            File.ReadAllBytes(misplacedImage).SequenceEqual(png) && !Directory.Exists(data),
+            "A misplaced library must be reported without moving it or creating outer data.");
+
+        var outerImages = Directory.CreateDirectory(Path.Combine(data, "images")).FullName;
+        File.WriteAllText(Path.Combine(data, "config.json"), "{}");
+        StartupLibraryRefurbish.WriteReceipt(data, token);
+        var initialized = LibrarySnapshotReader.Read(data, token);
+        Require(StartupLibraryMigration.FindMisplaced(install, initialized, false, false) == new MisplacedLibrary(nested, data) &&
+            !StartupLibraryMigration.ShouldReportMaintenance(data, initialized, refurbish: true),
+            "Generated settings and receipts do not make a fresh library nonempty.");
+        Require(StartupLibraryMigration.FindMisplaced(install, initialized, autostart: true, customData: false) is null &&
+            StartupLibraryMigration.FindMisplaced(install, initialized, autostart: false, customData: true) is null &&
+            StartupLibraryMigration.FindMisplaced(install with { Launcher = null }, initialized, false, false) is null,
+            "Autostart, explicit data, and flat or developer installs should not warn.");
+
+        File.WriteAllText(Path.Combine(data, "categories.json"), "{\"My empty category\":[]}");
+        Require(StartupLibraryMigration.FindMisplaced(install, LibrarySnapshotReader.Read(data, token), false, false) is null,
+            "An outer library with user categories is not empty.");
+        File.Delete(Path.Combine(data, "categories.json"));
+        File.WriteAllBytes(Path.Combine(outerImages, "current.png"), png);
+        Require(StartupLibraryMigration.FindMisplaced(install, LibrarySnapshotReader.Read(data, token), false, false) is null,
+            "A populated outer library should not warn even if bin/data also exists.");
     }
 
     private static async Task CheckDropIn(WindowsInstall install, string folder, byte[] png, CancellationToken token)

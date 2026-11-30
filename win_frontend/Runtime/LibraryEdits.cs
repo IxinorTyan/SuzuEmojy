@@ -34,6 +34,7 @@ internal static class LibraryEdits
             : [];
         Directory.CreateDirectory(root);
         string[]? recent = null;
+        int changed = 0;
         switch (command.Action)
         {
             case "tags": case "add_tags": case "remove_tags":
@@ -47,10 +48,10 @@ internal static class LibraryEdits
                 recent = AddRecent(root, names[0], command.Limit, token);
                 break;
             default:
-                EditCategories(root, command, names, token);
+                changed = EditCategories(root, command, names, token);
                 break;
         }
-        return new(0, 0, 0, null, null, null, null, Recent: recent);
+        return new(changed, 0, 0, null, null, null, null, Recent: recent);
     }
 
     internal const string CreateCategories = "CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY AUTOINCREMENT, " +
@@ -87,7 +88,7 @@ internal static class LibraryEdits
 
     private sealed record CategoryRow(string Name, string? Icon, List<string> Members);
 
-    private static void EditCategories(string root, LibraryCommand request, string[] names, CancellationToken token)
+    private static int EditCategories(string root, LibraryCommand request, string[] names, CancellationToken token)
     {
         using var db = Open(root, "categories.db", token, CreateCategories, CreateMembership);
         // The old service also removes these virtual views from historical DBs.
@@ -124,6 +125,7 @@ internal static class LibraryEdits
         CategoryRow? Find(string? name) => rows.Find(row => row.Name == name);
         CategoryRow Require(string? name) => Find(name) ?? throw new ArgumentException("分类不存在");
         var value = request.Value ?? "";
+        int changed = 0;
         switch (request.Action)
         {
             case "create_category":
@@ -170,12 +172,18 @@ internal static class LibraryEdits
             case "add": case "remove": case "move":
                 var source = request.Action == "add" ? null : Require(request.Category);
                 var destination = request.Action == "remove" ? null : Require(value);
+                var affected = new HashSet<string>(FileNames);
                 if (source is not null)
                 {
                     var selected = new HashSet<string>(names, FileNames);
-                    foreach (var member in source.Members.Where(member => selected.Contains(Name(member))).ToArray())
+                    source.Members.RemoveAll(member =>
+                    {
+                        var name = Name(member);
+                        if (!selected.Contains(name)) return false;
                         db.Execute("DELETE FROM category_images WHERE category_name = ? AND image_path = ?", token, source.Name, member);
-                    source.Members.RemoveAll(member => selected.Contains(Name(member)));
+                        affected.Add(name);
+                        return true;
+                    });
                 }
                 if (destination is not null)
                 {
@@ -185,8 +193,10 @@ internal static class LibraryEdits
                         if (!present.Add(member)) continue;
                         db.Execute("INSERT OR IGNORE INTO category_images VALUES (?, ?)", token, destination.Name, member);
                         destination.Members.Add(member);
+                        affected.Add(member);
                     }
                 }
+                changed = affected.Count;
                 break;
             default:
                 throw new ArgumentException("Unsupported operation");
@@ -199,6 +209,7 @@ internal static class LibraryEdits
                 .ToDictionary(row => row.Name, row => row.Icon, StringComparer.Ordinal)),
             ("categories.json", rows.ToDictionary(row => row.Name,
                 row => row.Members.Select(Name).Where(x => x.Length > 0).Distinct(FileNames).ToArray(), StringComparer.Ordinal)));
+        return changed;
     }
 
     private static void EditTags(string root, LibraryCommand request, string[] names, CancellationToken token)
@@ -251,8 +262,7 @@ internal static class LibraryEdits
         var known = new HashSet<string>(current, FileNames);
         var selected = new HashSet<string>(names, FileNames);
         if (!selected.IsSubsetOf(known)) throw new ArgumentException("图片不存在或不在当前图库");
-        int index = 0;
-        var ordered = current.Select(name => selected.Contains(name) ? names[index++] : name).ToArray();
+        var ordered = LibraryOrder.ApplySubset(current, names, selected, name => name);
         db.Execute("DELETE FROM item_orders", token);
         for (int i = 0; i < ordered.Length; i++)
             db.Execute("INSERT INTO item_orders(image_path, sort_order) VALUES (?, ?)", token, ordered[i], i);

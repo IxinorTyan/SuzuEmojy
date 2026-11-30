@@ -18,6 +18,8 @@ internal static class NativeLibraryMaintenance
     private static readonly LibraryResult Empty = new(0, 0, 0, null, [], null, null);
     private const string StartupReceipt = ".windows-library-maintenance-v1";
 
+    internal static bool HasRun(string data) => File.Exists(Path.Combine(data, StartupReceipt));
+
     internal static LibraryResult? RunOnce(string data, CancellationToken token)
     {
         if (!Directory.Exists(data)) return Empty;

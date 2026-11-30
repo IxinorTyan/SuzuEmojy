@@ -131,8 +131,8 @@
 ### 📥 下载与安装
 
 1. 从 [GitHub Releases](https://github.com/IxinorTyan/SuzuEmojy/releases) 下载 Windows 2.x 的 `system-runtime.zip`，尚无 2.x 版本时可按下文自行封包。
-2. 解压后运行外层的 `SuzuEmojy.exe`。新版不自动下载运行库。
-3. 换电脑或从旧版迁移时，退出软件后复制完整的 `data` 文件夹。详见 [图库迁移说明](docs/windows-packaging.md#使用已经封好的-zip)。
+2. 解压到新目录。**从 Windows 1.x 便携版迁移：**退出新旧版本，把旧版 `bin\data` 整个复制到新版外层（与 `SuzuEmojy.exe` 同级）；如果外层已有 `data`，先改名备份，不要合并；放好后启动新版，等首次后台维护完成。
+3. 全新安装直接运行外层的 `SuzuEmojy.exe`，不自动下载运行库。换电脑或使用自定义图库路径，见 [图库迁移说明](docs/windows-packaging.md#使用已经封好的-zip)。
 
 ---
 
@@ -307,8 +307,8 @@ Most importantly, the developer constantly switches between multiple accounts, b
 ### 📥 Download & Getting Started
 
 1. Download the Windows 2.x `system-runtime.zip` from [GitHub Releases](https://github.com/IxinorTyan/SuzuEmojy/releases), or build it below if a 2.x release is not available.
-2. Extract the archive and run the outer `SuzuEmojy.exe`. It does not download a runtime.
-3. Close the application before copying the full `data/` folder to another PC or upgrading. Legacy 1.x source is available from its Git tags.
+2. Extract the archive into a new folder. **Migrating from Windows 1.x portable:** Close both versions and copy the entire old `bin\data` folder next to the new `SuzuEmojy.exe`; if an outer `data` folder already exists, rename it as a backup and don't merge the folders; then start 2.x and wait for the first background maintenance to finish.
+3. For a fresh install, run the outer `SuzuEmojy.exe`. It does not download a runtime. For moving to another PC or using a custom library location, see the [library migration guide](docs/windows-packaging.md#使用已经封好的-zip).
 
 ---
 

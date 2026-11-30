@@ -28,6 +28,10 @@ internal static class WindowPlacementNative
         SetWindowPos(window, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height,
             0x0004 | 0x0010 | 0x0200); // SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER
 
+    internal static void ShowAt(nint window, Point location) =>
+        SetWindowPos(window, 0, location.X, location.Y, 0, 0,
+            0x0001 | 0x0004 | 0x0010 | 0x0040); // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW
+
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect
     {

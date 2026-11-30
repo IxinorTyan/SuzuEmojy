@@ -12,7 +12,11 @@
 - `desktop-runtime`：用于对照，需要预装 .NET 8 Desktop Runtime x64。
 - `self-contained`：用于对照，自带 .NET 8 Desktop Runtime，ZIP 更大。
 
-默认图库 `data/` 和外层的 `SuzuEmojy.exe`、`bin/` 同级，压缩包不包含 `data/`。退出旧版后，把完整旧 `data/`（旧独立版一般在 `bin/data`）复制到新版外层，再双击 `SuzuEmojy.exe`。如果新版已经有 `data/`，先把它改名留作备份再放入旧文件夹，不要把两份图库逐文件混合；也可用 `SuzuEmojy.exe --data "图库副本的绝对路径"`。不要让两个版本同时写同一个图库，也不要用 1.x 更新器安装本预览包。
+默认图库 `data/` 与外层的 `SuzuEmojy.exe`、`bin/` 同级，压缩包不包含 `data/`。换电脑时，退出软件后复制完整的 `data/` 到同一位置。
+
+**从 Windows 1.x 便携版迁移：**退出新旧版本，把旧版 `bin\data` 整个复制到新版外层（与 `SuzuEmojy.exe` 同级）；如果外层已有 `data`，先改名备份，不要合并；放好后启动新版，等首次后台维护完成。
+
+如果误放到新版的 `bin\data`，按默认路径手动启动时，只要外层图库为空且 `bin\data` 里有表情，程序就会提示正确位置，不会自动移动文件。也可以用 `SuzuEmojy.exe --data "图库副本的绝对路径"` 指定图库。不要让两个版本同时写同一个图库，也不要用 1.x 更新器安装此包。
 
 ## 2.x 就地更新
 
@@ -47,6 +51,8 @@ TG 的 APNG 转 GIF 保留原有播放节奏，最高约 60 fps；GIF 按 10 毫
 版本默认取自 WPF 项目的 `<Version>`；`-Version 2.0.0` 可覆盖这一次构建，同时写入程序版本和封包标记。工具不覆盖已有成果；同版本重打可传 `-OutputDirectory dist/另一个目录`。用 `-DryRun` 可查看命名和路径，不写入、编译或下载。程序 ZIP 不包含个人图库、测试运行器、调试符号或 1.x 更新器。
 
 正式发布时，使用三段数字版本（如 `2.0.0`），创建同版本的稳定版 GitHub Release（如 `v2.0.0`），上传原名 `SuzuEmojy-Windows-2.0.0-win-x64-system-runtime.zip` 和对应 FFmpeg 源码包。确认 GitHub API 中该 ZIP 已有 `sha256:` 摘要，并将稳定版设为 Latest。每次发布递增版本，不复用已发布的版本号。
+
+发布说明请保留[中英文图库迁移提示](https://github.com/IxinorTyan/SuzuEmojy/blob/main/docs/windows-release-notes.md)。
 
 发布前可以用离屏测试工具演练真实 ZIP 升级和启动探测：
 

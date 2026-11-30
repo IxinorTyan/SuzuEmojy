@@ -170,10 +170,21 @@ public sealed class FluentScrollViewer : ScrollViewer
 
     protected override void OnScrollChanged(ScrollChangedEventArgs e)
     {
-        // A resize, thumb drag or other scroll command owns the new position.
-        if (motion != Motion.None && (e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0 ||
-            (e.VerticalChange != 0 && Math.Abs(e.VerticalOffset - requested) > .01)))
-            CancelScrollMotion();
+        if (motion != Motion.None)
+        {
+            // Virtualized content can grow or shrink without taking over the
+            // gesture. Rebase only the part that no longer fits the extent.
+            bool extentChanged = e.ExtentHeightChange != 0;
+            double expected = extentChanged ? ClampOffset(requested) : requested;
+            if (e.ViewportHeightChange != 0 || (e.VerticalChange != 0 && Math.Abs(e.VerticalOffset - expected) > .01))
+                CancelScrollMotion(); // A resize or independent scroll command owns the position.
+            else if (extentChanged)
+            {
+                if (requested != expected) velocity = 0;
+                requested = expected;
+                target = ClampOffset(target);
+            }
+        }
         base.OnScrollChanged(e);
     }
 
@@ -194,6 +205,12 @@ public sealed class FluentScrollViewer : ScrollViewer
     {
         StopMiddleScroll();
         End();
+    }
+
+    internal void ResetViewport()
+    {
+        CancelScrollMotion();
+        ScrollToTop();
     }
 
     internal void CancelMiddleMotion()

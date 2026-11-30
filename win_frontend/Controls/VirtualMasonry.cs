@@ -34,14 +34,13 @@ internal sealed class VirtualMasonry<T>(FluentScrollViewer scroll, Canvas surfac
 
     internal void SetItems(IReadOnlyList<T> value, bool resetScroll = true)
     {
-        scroll.CancelScrollMotion();
+        if (resetScroll) scroll.ResetViewport();
         items = value;
         surface.Children.Clear();
         live.Clear();
         lastViewport = [];
         lastWidth = -1;
         if (items.Count == 0) surface.Height = 0;
-        if (resetScroll) scroll.ScrollToTop();
         Schedule();
     }
 

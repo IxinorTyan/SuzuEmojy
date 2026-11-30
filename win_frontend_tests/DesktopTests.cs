@@ -156,6 +156,11 @@ internal static class DesktopTests
         foreach (string value in new[] { "", "e", "shift+e", "ctrl++e", "ctrl+ctrl+e", "ctrl+shift", "ctrl+f12", "ctrl+unknown" })
             Require(!HotkeyChord.TryParse(value, out _), $"Invalid or unsafe chord was accepted: {value}");
         Require(WindowsInput.InputSize == (IntPtr.Size == 8 ? 40 : 28), "Win32 INPUT layout is incorrect.");
+        foreach (string shellClass in new[] { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+            "CabinetWClass", "ExploreWClass", "Windows.UI.Core.CoreWindow", "Windows.UI.Composition.DesktopWindowContentBridge" })
+            Require(!WindowsInput.AllowsPasteClass(shellClass), $"Automatic paste must not target {shellClass}.");
+        Require(!WindowsInput.AllowsPasteClass("cabinetwclass") && WindowsInput.AllowsPasteClass("Chrome_WidgetWin_1"),
+            "Explorer class filtering must be case-insensitive without blocking Chromium app windows.");
         const string path = "D:\\表情\\动图.gif";
         byte[] drop = FileClipboard.DropFilesPayload(path);
         Require(BinaryPrimitives.ReadUInt32LittleEndian(drop.AsSpan(0, 4)) == 20 &&
@@ -194,15 +199,17 @@ internal static class DesktopTests
         var wake = new PanelWake();
         foreach (nint panel in new nint[] { 1, 4 })
         {
-            Require(wake.Consume(panel, panel) is null, "Normal opening must be clipboard-only.");
+            Require(wake.Destination(panel, panel) is null, "Normal opening must be clipboard-only.");
             wake.Begin(panel, target);
-            Require(!wake.Confirm(panel, 2) && !wake.Activated && wake.Consume(panel, 3) is null,
+            Require(!wake.Confirm(panel, 2) && !wake.Activated && wake.Destination(panel, 3) is null,
                 "Capture must survive delayed foreground activation without becoming sendable prematurely.");
-            Require(wake.Confirm(panel, panel) && wake.Activated && wake.Consume(panel, panel) == target &&
-                wake.Consume(panel, panel) is null, "Both panel hotkeys must keep their input target until the first successful handoff.");
+            Require(wake.Confirm(panel, panel) && wake.Activated && wake.Destination(panel, panel) == target &&
+                wake.Destination(panel, panel) == target, "A replacement click must retain the input target until copying succeeds.");
+            wake.Clear();
+            Require(wake.Destination(panel, panel) is null, "Completing the handoff must release its destination.");
         }
         wake.Begin(4, target);
-        Require(wake.Consume(1, 1) is null, "One panel must never use another panel's target.");
+        Require(wake.Destination(1, 1) is null, "One panel must never use another panel's target.");
         wake.Clear();
 
         foreach (nint panel in new nint[] { 1, 4 })
@@ -215,7 +222,8 @@ internal static class DesktopTests
             Require(!sessionWake.Confirm(panel, sessionPlatform.Foreground), "Showing a panel is not yet foreground activation.");
             sessionPlatform.Foreground = panel;
             sessionPlatform.ClipboardSequence++; // Copy selected sticker.
-            var destination = sessionWake.Consume(panel, sessionPlatform.Foreground);
+            var destination = sessionWake.Destination(panel, sessionPlatform.Foreground);
+            sessionWake.Clear();
             Require(destination is { } captured && captured == target && sessionPaste.Begin(captured, panel, sessionPlatform.ClipboardSequence),
                 "Both hotkey panels must hand their selected sticker back to the original input.");
             sessionClock.Now = 100;
@@ -226,9 +234,9 @@ internal static class DesktopTests
 
         platform.Foreground = 1;
         Require(paste.Begin(target, 1, 11) && platform.Restores == 1, "A valid request must restore the original window once.");
-        clock.Now = 99;
+        clock.Now = 59;
         Require(paste.Tick() == PasteStatus.Waiting && platform.Pastes == 0, "Paste fired before the settle delay.");
-        clock.Now = 100;
+        clock.Now = 60;
         platform.ModifiersDown = true;
         Require(paste.Tick() == PasteStatus.Waiting && platform.Pastes == 0, "Paste fired with a modifier held.");
         platform.ModifiersDown = false;
@@ -264,7 +272,7 @@ internal static class DesktopTests
         Require(paste.Tick() == PasteStatus.Skipped, "Don't paste if the focused child HWND changed.");
         platform.FocusHandle = 22;
         Begin();
-        clock.Now += 300;
+        clock.Now += 800;
         Require(paste.Tick() == PasteStatus.Skipped, "An expired request must never paste.");
 
         Begin();
@@ -278,23 +286,90 @@ internal static class DesktopTests
             "Wait briefly for the operating system to restore focus when the panel hides.");
         platform.Foreground = 0;
         Require(paste.Tick() == PasteStatus.Waiting && platform.Pastes == 1, "A transient null foreground cannot receive input.");
+        clock.Now += 350;
+        Require(paste.Tick() == PasteStatus.Waiting, "A handoff can outlive the original 300ms deadline.");
         platform.Foreground = 2;
-        clock.Now += 100;
+        Require(paste.Tick() == PasteStatus.Waiting && platform.Pastes == 1,
+            "The settle delay must start when the original input returns, not when activation was requested.");
+        clock.Now += 60;
         Require(paste.Tick() == PasteStatus.Pasted && platform.Pastes == 2,
             "Delayed restoration to the original input must still paste exactly once.");
         platform.Foreground = 1;
         Require(paste.Begin(target, 1, 11), "A failed activation attempt must start a bounded handoff.");
-        clock.Now += 300;
+        clock.Now += 800;
         Require(paste.Tick() == PasteStatus.Skipped && platform.Pastes == 2,
             "A window that never regained focus must leave clipboard-only fallback.");
 
         platform.RestoreAllowed = true;
         Begin();
         clock.Now += 100;
+        platform.FocusHandle = 0;
+        Require(paste.Tick() == PasteStatus.Waiting && platform.Pastes == 2,
+            "The foreground window can return before its original input control regains focus.");
+        platform.FocusHandle = target.Handle;
+        Require(paste.Tick() == PasteStatus.Waiting && platform.Pastes == 2,
+            "A temporarily focused top-level window must not stand in for the captured child input.");
+        platform.FocusHandle = 22;
+        Require(paste.Tick() == PasteStatus.Waiting && platform.Pastes == 2, "The restored child must settle before injection.");
+        clock.Now += 60;
+        Require(paste.Tick() == PasteStatus.Pasted && platform.Pastes == 3 && paste.Tick() == PasteStatus.Idle,
+            "A temporarily missing input control should still paste once after the original control returns.");
+
+        Begin();
+        clock.Now += 100;
         var modifierReads = 0;
         platform.ModifierRead = () => { if (++modifierReads == 2) platform.Foreground = 3; return false; };
-        Require(paste.Tick() == PasteStatus.Skipped && platform.Pastes == 2,
+        Require(paste.Tick() == PasteStatus.Skipped && platform.Pastes == 3,
             "Foreground must be rechecked immediately before injection.");
+
+        Begin();
+        clock.Now += 100;
+        modifierReads = 0;
+        platform.ModifierRead = () => { if (++modifierReads == 2) platform.Foreground = 0; return false; };
+        Require(paste.Tick() == PasteStatus.Waiting && platform.Pastes == 3,
+            "A transient null foreground on the final check must wait, not discard the handoff or send keys.");
+        platform.ModifierRead = null;
+        platform.Foreground = target.Handle;
+        Require(paste.Tick() == PasteStatus.Waiting, "A transient focus gap must restart settling.");
+        clock.Now += 60;
+        Require(paste.Tick() == PasteStatus.Pasted && platform.Pastes == 4 && paste.Tick() == PasteStatus.Idle,
+            "The original control can still receive exactly one paste after a transient focus gap.");
+
+        platform.FocusHandle = target.Handle;
+        var rootTarget = paste.CaptureForeground();
+        Require(rootTarget is { } root && root.FocusedControl == root.Handle && paste.Begin(root, 1, 11),
+            "A window that handles its own input without a child HWND must be captured as such.");
+        clock.Now += 60;
+        Require(paste.Tick() == PasteStatus.Pasted && platform.Pastes == 5, "A window that owns focus can receive its paste.");
+
+        CheckLostControl(false);
+        CheckLostControl(true);
+
+        void CheckLostControl(bool restorationSucceeds)
+        {
+            // Start with a fresh controller: the first selection has no previous
+            // handoff to leave the editor focused. Win32 returns only the root.
+            var first = new FakePlatform { Foreground = 2, FocusHandle = 22, RestoreControlAllowed = restorationSucceeds };
+            var timer = new FakeClock();
+            var handoff = new AutoPaste(first, timer);
+            var captured = handoff.CaptureForeground()!.Value;
+            first.Foreground = 1;
+            first.FocusHandle = 2;
+            Require(handoff.Begin(captured, 1, 11) && handoff.Tick() == PasteStatus.Waiting && first.ControlRestores == 0,
+                "The recipient should get a chance to restore its own input control.");
+            timer.Now = 60;
+            Require(handoff.Tick() == PasteStatus.Waiting && first.ControlRestores == 1 && first.Pastes == 0,
+                "A cold handoff that restored only the top-level window must try the original child exactly once.");
+            timer.Now = 80;
+            Require(handoff.Tick() == PasteStatus.Waiting, "The actual focus must be verified and settled after recovery.");
+            timer.Now = 140;
+            Require(handoff.Tick() == (restorationSucceeds ? PasteStatus.Pasted : PasteStatus.Waiting) &&
+                first.Pastes == (restorationSucceeds ? 1 : 0) && first.ControlRestores == 1,
+                "A failed focus restoration must not retry or inject keys without confirmation.");
+            timer.Now = 800;
+            Require(handoff.Tick() == (restorationSucceeds ? PasteStatus.Idle : PasteStatus.Skipped),
+                "A confirmed first paste is not replayed, and unconfirmed focus leaves a clipboard-only result.");
+        }
     }
 
     private sealed class FakeClock : TimeProvider
@@ -308,9 +383,9 @@ internal static class DesktopTests
     {
         internal Dictionary<nint, WindowIdentity> Windows = new() { [1] = new(1, 1), [2] = new(2, 2), [3] = new(3, 3), [4] = new(1, 1) };
         internal nint FocusHandle;
-        internal bool Allowed = true, RestoreAllowed = true, ModifiersDown;
+        internal bool Allowed = true, RestoreAllowed = true, ModifiersDown, RestoreControlAllowed;
         internal Func<bool>? ModifierRead;
-        internal int Pastes, Restores;
+        internal int Pastes, Restores, ControlRestores;
         public uint OwnProcess => 1;
         public nint Foreground { get; set; }
         public uint ClipboardSequence { get; set; } = 11;
@@ -322,6 +397,13 @@ internal static class DesktopTests
         {
             Restores++;
             if (RestoreAllowed) Foreground = window;
+        }
+        public void RestoreControlFocus(PasteTarget target, uint sequence)
+        {
+            Require(Foreground == target.Handle && ClipboardSequence == sequence &&
+                (FocusHandle == 0 || FocusHandle == target.Handle), "Focus recovery escaped the original handoff.");
+            ControlRestores++;
+            if (RestoreControlAllowed) FocusHandle = target.FocusedControl;
         }
         public bool SendPaste() { Pastes++; return true; }
     }

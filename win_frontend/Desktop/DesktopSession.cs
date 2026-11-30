@@ -19,6 +19,7 @@ internal sealed class DesktopSession : IDisposable
     private readonly MainWindow window;
     private LibrarySnapshot settings;
     private readonly LibraryCommands commands;
+    private readonly string data;
     private readonly QuickPanelResults results;
     private StickerSendMedia sendMedia;
     private readonly string cache;
@@ -35,16 +36,24 @@ internal sealed class DesktopSession : IDisposable
     private readonly InboxMonitor inbox;
     private readonly CancellationTokenSource maintenance = new();
     private Task warmup = Task.CompletedTask;
-    private readonly HwndSource hotkeyMessages;
+    private readonly HwndSource? hotkeyMessages;
     private readonly TrayIcon? tray;
     private GlobalHotkey? hotkey, quickHotkey;
     private int pendingRecents;
     private QuickPanel? quickPanel;
     private Action<Sticker>? quickActivate;
-    private CancellationTokenSource? preparing;
+    private PendingCopy? preparing;
     private string? mainHotkeyError, quickHotkeyError;
     private bool recordingHotkey;
     private bool disposed, exiting, exitRequested;
+
+    private sealed class PendingCopy(Window panel, CancellationTokenSource cancellation, PasteTarget? target, bool mayHandoff)
+    {
+        internal Window Panel { get; } = panel;
+        internal CancellationTokenSource Cancellation { get; } = cancellation;
+        internal PasteTarget? Target { get; } = target;
+        internal bool MayHandoff { get; set; } = mayHandoff;
+    }
 
     internal DesktopSession(MainWindow window, LibrarySnapshot settings, string data, LibraryCommands commands,
         UpdateInstallation? update = null, IPastePlatform? input = null, FileClipboard.Writer? writeClipboard = null)
@@ -52,6 +61,7 @@ internal sealed class DesktopSession : IDisposable
         this.window = window;
         this.settings = settings;
         this.commands = commands;
+        this.data = data;
         this.input = input ?? new WindowsInput();
         this.writeClipboard = writeClipboard ?? FileClipboard.TryCopy;
         window.Updates = update;
@@ -69,20 +79,24 @@ internal sealed class DesktopSession : IDisposable
         placement = new MainWindowPlacement(window, new WindowPlacementStore(data));
         inbox = new InboxMonitor(data, window.Dispatcher, window.ImportInbox);
         handle = placement.Handle;
-        // A message-only HWND keeps both shortcuts alive even while the main panel is hidden.
-        hotkeyMessages = GlobalHotkey.CreateMessageHost();
-        try { tray = TrayIcon.TryCreate(window.MenuPalette, ShowFromTray, OpenSettings, Exit); }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception)
+        if (input is null)
         {
-            Trace.TraceWarning("Cannot create tray icon: {0}", error.Message);
+            // A message-only HWND keeps both shortcuts alive while the panel is hidden.
+            hotkeyMessages = GlobalHotkey.CreateMessageHost();
+            try { tray = TrayIcon.TryCreate(window.MenuPalette, ShowFromTray, OpenSettings, Exit); }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception)
+            {
+                Trace.TraceWarning("Cannot create tray icon: {0}", error.Message);
+            }
+            BindHotkeys();
         }
-        BindHotkeys();
         window.LibraryChanged += RefreshLibrary;
         window.HotkeyRecordingChanged += SetHotkeyRecording;
         window.StickerActivated += CopyMainSticker;
         window.Gallery.DragFilePath = DragFilePath;
         window.Activated += WindowActivated;
         window.Deactivated += WindowDeactivated;
+        window.IsVisibleChanged += PanelVisibilityChanged;
         window.Closing += WindowClosing;
         SystemEvents.UserPreferenceChanged += SystemPreferenceChanged;
     }
@@ -101,7 +115,7 @@ internal sealed class DesktopSession : IDisposable
 
     private void BindHotkeys()
     {
-        if (recordingHotkey) return;
+        if (recordingHotkey || hotkeyMessages is null) return;
         hotkey?.Dispose();
         quickHotkey?.Dispose();
         hotkey = GlobalHotkey.TryRegister(hotkeyMessages, 1, settings.String("global_hotkey", "ctrl+shift+e"), ToggleFromHotkey,
@@ -144,9 +158,9 @@ internal sealed class DesktopSession : IDisposable
         window.ShowSettings();
     }
 
-    internal void Start(bool autostart, bool refurbish = false)
+    internal void Start(bool autostart, bool refurbish = false, MisplacedLibrary? misplaced = null)
     {
-        window.Refurbishing = refurbish;
+        window.Refurbishing = refurbish && misplaced is null;
         if (!autostart || tray is null)
         {
             placement.BeforeShow();
@@ -154,11 +168,40 @@ internal sealed class DesktopSession : IDisposable
             window.ShowHotkeyStatus(mainHotkeyError, quickHotkeyError, announce: true);
         }
         else if ((mainHotkeyError ?? quickHotkeyError) is { } message) tray.NotifyHotkeysUnavailable(message);
-        warmup = WarmIndexes(maintenance.Token);
+        if (misplaced is not null && OpenInstallFolderForMigration(misplaced))
+        {
+            Exit();
+            return;
+        }
+        window.Refurbishing = refurbish;
+        warmup = WarmIndexes(StartupLibraryMigration.ShouldReportMaintenance(data, settings, refurbish), maintenance.Token);
     }
 
-    private async Task WarmIndexes(CancellationToken cancellation)
+    private bool OpenInstallFolderForMigration(MisplacedLibrary misplaced)
     {
+        var dialog = new FluentDialog(window, settings, "发现放错位置的旧图库", width: 520);
+        dialog.AddMessage($"发现旧图库：\n{misplaced.Source}\n\n新版读取：\n{misplaced.Target}\n\n" +
+            "退出后，先将外层已有的 data 改名备份，再把完整的旧 data 复制到 SuzuEmojy.exe 同级。不要合并目录。" +
+            "放好后重新启动，等待首次后台维护完成。", MessageBoxImage.Warning);
+        dialog.Button("打开安装目录并退出", () =>
+        {
+            try
+            {
+                using var explorer = Process.Start(new ProcessStartInfo(Path.GetDirectoryName(misplaced.Target)!) { UseShellExecute = true });
+                dialog.DialogResult = true;
+            }
+            catch (Win32Exception error)
+            {
+                FluentDialog.ShowMessage(dialog, settings, "无法打开安装目录", error.Message, MessageBoxImage.Error);
+            }
+        }, primary: true);
+        dialog.Button("继续使用当前图库", dialog.Close);
+        return dialog.ShowModal() == true;
+    }
+
+    private async Task WarmIndexes(bool reportMaintenance, CancellationToken cancellation)
+    {
+        string? issue = null;
         try
         {
             if (window.Refurbishing)
@@ -167,6 +210,8 @@ internal sealed class DesktopSession : IDisposable
                 {
                     if (await commands.RefurbishOnStartup(cancellation) is { } refurbished && !disposed)
                         window.AcceptRefurbishedLibrary(refurbished);
+                    if (reportMaintenance && StartupLibraryRefurbish.NeedsRun(data))
+                        issue = "图库翻新未完成，请检查可用磁盘空间及图库访问权限。";
                 }
                 finally { window.Refurbishing = false; }
             }
@@ -174,10 +219,23 @@ internal sealed class DesktopSession : IDisposable
             inbox.Start();
             var repair = await commands.Run(new("startup_maintenance"), reload: true, cancellation);
             if (disposed || cancellation.IsCancellationRequested) return;
-            if (repair.Result.Error is { } error) Trace.TraceWarning("Could not maintain the old library: {0}", error);
+            issue = repair.Result.Error ?? issue;
             if (repair.Snapshot is { } snapshot) window.AcceptSnapshot(snapshot, null, updateSettings: false, preserveSelection: true);
-            await commands.Run(new("warm_indexes"), reload: false, cancellation);
         }
+        catch (OperationCanceledException) { return; }
+        catch (Exception error) { issue = error.Message; }
+        if (disposed || cancellation.IsCancellationRequested || exitRequested) return;
+        if (issue is not null) Trace.TraceWarning("Could not maintain the old library: {0}", issue);
+        if (reportMaintenance)
+        {
+            bool failed = issue is not null;
+            var title = failed ? "图库维护未完成" : "图库维护完成";
+            var message = failed ? $"{issue}\n请保留旧图库备份。" : "首次后台维护已完成。";
+            if ((window.IsVisible && window.WindowState != WindowState.Minimized) || tray is null)
+                window.GalleryNotice.Show(title, message, warning: failed);
+            else tray.NotifyLibraryMaintenance(title, message, failed);
+        }
+        try { await commands.Run(new("warm_indexes"), reload: false, cancellation); }
         catch (OperationCanceledException) { }
         catch (Exception error) { Trace.TraceWarning("Could not warm library indexes: {0}", error.Message); }
     }
@@ -191,7 +249,7 @@ internal sealed class DesktopSession : IDisposable
 
     private void ShowFromTray()
     {
-        CancelSend();
+        CancelHandoff();
         ClearWake(); // A tray click is not a request to send to the previous app.
         quickPanel?.Hide();
         if (!window.ShowGalleryPage()) return;
@@ -201,10 +259,10 @@ internal sealed class DesktopSession : IDisposable
     private void ToggleFromHotkey()
     {
         if (window.RecordingHotkey) return;
-        CancelSend();
-        ClearWake();
-        // Capture before hiding an active quick panel, since hiding may change the foreground.
+        // Snapshot the recipient before any cancellation or window preparation.
         var target = paste.CaptureForeground();
+        CancelHandoff();
+        ClearWake();
         bool hideMain = window.IsVisible && window.WindowState != WindowState.Minimized && input.Foreground == handle;
         quickPanel?.Hide();
         if (hideMain)
@@ -222,11 +280,12 @@ internal sealed class DesktopSession : IDisposable
     internal void ToggleQuickPanel()
     {
         if (window.RecordingHotkey) return;
-        CancelSend();
+        // The first wake constructs the panel. It must not precede focus capture.
+        var target = paste.CaptureForeground();
+        CancelHandoff();
         ClearWake();
         var panel = quickPanel ?? CreateQuickPanel();
         if (panel.IsVisible) { panel.Hide(); return; }
-        var target = paste.CaptureForeground();
         panel.ResetSearch();
         var panelHandle = CursorPlacement.Move(panel, panel.RequestedSize);
         BeginActivation(panel, panelHandle, target);
@@ -244,14 +303,14 @@ internal sealed class DesktopSession : IDisposable
         panel.StickerActivated += quickActivate;
         panel.Activated += WindowActivated;
         panel.Deactivated += WindowDeactivated;
-        panel.IsVisibleChanged += QuickVisibilityChanged;
+        panel.IsVisibleChanged += PanelVisibilityChanged;
         panel.Closing += QuickClosing;
         return panel;
     }
 
-    private void QuickVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    private void PanelVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (e.NewValue is false && sender is QuickPanel hidden && WakeBelongsTo(hidden)) ClearWake();
+        if (e.NewValue is false && sender is Window panel) EndPanelHandoff(panel);
     }
 
     private void QuickClosing(object? sender, CancelEventArgs e)
@@ -313,10 +372,14 @@ internal sealed class DesktopSession : IDisposable
     {
         CancelSend();
         var panelHandle = new WindowInteropHelper(panel).Handle;
-        if (input.Foreground != panelHandle) { ClearWake(); return; }
+        var foreground = input.Foreground;
+        // A click commits the copy. The hotkey target belongs only to this activation,
+        // and losing the panel later revokes the handoff without discarding the copy.
+        var target = wake.Destination(panelHandle, foreground);
+        if (foreground != panelHandle && WakeBelongsTo(panel)) ClearWake();
         uint baseline = input.ClipboardSequence;
         using var request = new CancellationTokenSource();
-        preparing = request;
+        var copy = preparing = new(panel, request, target, foreground == panelHandle);
         FileClipboard.CopyResult copied = FileClipboard.CopyResult.Failed;
         uint sequence = 0;
         try
@@ -327,7 +390,7 @@ internal sealed class DesktopSession : IDisposable
             var media = await sendMedia.Prepare(source, request.Token);
             for (int attempt = 0; attempt < 4; attempt++)
             {
-                if (request.IsCancellationRequested || disposed || input.Foreground != panelHandle) return;
+                if (request.IsCancellationRequested) return;
                 copied = writeClipboard(panelHandle, media, baseline, out sequence);
                 if (copied != FileClipboard.CopyResult.Busy || attempt == 3) break;
                 await Task.Delay(20, request.Token);
@@ -336,25 +399,29 @@ internal sealed class DesktopSession : IDisposable
         catch (OperationCanceledException) { return; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { Trace.TraceWarning("Cannot prepare sticker copy: {0}", error.Message); }
-        finally { if (ReferenceEquals(preparing, request)) preparing = null; }
+        finally { if (ReferenceEquals(preparing, copy)) preparing = null; }
 
+        if (request.IsCancellationRequested) return;
+        bool ownsPanel = copy.MayHandoff && input.Foreground == panelHandle;
         if (copied != FileClipboard.CopyResult.Copied)
         {
             if (copied != FileClipboard.CopyResult.Superseded)
-                MessageBox.Show(panel, "无法复制图片，请检查文件后重试。", "复制失败");
+            {
+                if (ownsPanel) MessageBox.Show(panel, "无法复制图片，请检查文件后重试。", "复制失败");
+                else Trace.TraceWarning("Could not copy the selected sticker: {0}.", copied);
+            }
             return;
         }
-        var target = wake.Consume(panelHandle, input.Foreground);
-        ClearWake();
+        if (ownsPanel) ClearWake();
         results.Record(sticker);
-        bool armed = target is { } destination && paste.Begin(destination, panelHandle, sequence);
-        if (hide)
+        bool armed = ownsPanel && copy.Target is { } destination && paste.Begin(destination, panelHandle, sequence);
+        if (hide && ownsPanel && panel.IsVisible)
         {
             if (ReferenceEquals(panel, window)) placement.Flush();
             panel.Hide();
         }
         if (armed) timer.Start();
-        else if (target is not null) tray?.NotifyPasteSkipped();
+        else if (copy.Target is not null) tray?.NotifyPasteSkipped();
         SaveRecent(sticker);
     }
 
@@ -383,8 +450,14 @@ internal sealed class DesktopSession : IDisposable
 
     private void CancelSend()
     {
-        preparing?.Cancel();
+        preparing?.Cancellation.Cancel();
         preparing = null;
+        CancelHandoff();
+    }
+
+    private void CancelHandoff()
+    {
+        if (preparing is { } copy) copy.MayHandoff = false;
         timer.Stop();
         paste.Cancel();
     }
@@ -400,19 +473,25 @@ internal sealed class DesktopSession : IDisposable
 
     private void WindowActivated(object? sender, EventArgs e)
     {
-        CancelSend();
-        if (sender is Window panel) ConfirmActivation(panel);
+        if (sender is not Window panel) return;
+        // The HWND may already be foreground when the first card is clicked,
+        // before WPF delivers Activated. That event belongs to the same wake.
+        // A real departure clears the wake in WindowDeactivated.
+        if (WakeBelongsTo(panel)) ConfirmActivation(panel);
+        else CancelHandoff();
+    }
+
+    private void EndPanelHandoff(Window panel)
+    {
+        if (preparing is { } copy && ReferenceEquals(copy.Panel, panel)) copy.MayHandoff = false;
+        if (WakeBelongsTo(panel)) ClearWake();
     }
 
     private void WindowDeactivated(object? sender, EventArgs e)
     {
-        preparing?.Cancel();
-        preparing = null;
-        if (sender is Window panelWindow && WakeBelongsTo(panelWindow))
-        {
-            if (!wake.Activated) return; // Transient deactivation before the hotkey show finishes.
-            ClearWake();
-        }
+        if (sender is not Window panelWindow) return;
+        if (WakeBelongsTo(panelWindow) && !wake.Activated) return; // Activation may not have completed yet.
+        EndPanelHandoff(panelWindow);
         if (sender is QuickPanel { IsVisible: true } panel) panel.Hide();
     }
 
@@ -436,7 +515,8 @@ internal sealed class DesktopSession : IDisposable
             return;
         }
         closeTimer.Stop();
-        CancelSend();
+        if (exiting || tray is null) CancelSend();
+        else CancelHandoff();
         ClearWake();
         if (exiting || tray is null) return;
         e.Cancel = true;
@@ -511,13 +591,14 @@ internal sealed class DesktopSession : IDisposable
         window.Gallery.DragFilePath = null;
         window.Activated -= WindowActivated;
         window.Deactivated -= WindowDeactivated;
+        window.IsVisibleChanged -= PanelVisibilityChanged;
         window.Closing -= WindowClosing;
         window.LibraryChanged -= RefreshLibrary;
         window.HotkeyRecordingChanged -= SetHotkeyRecording;
         ReleaseQuickPanel();
         quickHotkey?.Dispose();
         hotkey?.Dispose();
-        hotkeyMessages.Dispose();
+        hotkeyMessages?.Dispose();
         tray?.Dispose();
     }
 
@@ -530,7 +611,7 @@ internal sealed class DesktopSession : IDisposable
             panel.ThumbnailSizeChanged -= window.SetQuickThumbnailSize;
             panel.Activated -= WindowActivated;
             panel.Deactivated -= WindowDeactivated;
-            panel.IsVisibleChanged -= QuickVisibilityChanged;
+            panel.IsVisibleChanged -= PanelVisibilityChanged;
             panel.Closing -= QuickClosing;
             if (!disposed) panel.Close();
             quickPanel = null;

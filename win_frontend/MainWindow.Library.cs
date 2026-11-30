@@ -20,6 +20,8 @@ public partial class MainWindow
     private readonly OperationScope galleryWork = new();
     private readonly OperationScope inboxWork = new();
     private readonly ImportQueue imports;
+    private InsertionCue? sidebarInsertion;
+    private LibraryEditPreview? pendingEdit;
     private bool busy => galleryWork.IsBusy;
     internal bool Refurbishing { get; set; }
     private bool GalleryActionBusy => busy || savingSettings || Pages.HasBlockingOperation;
@@ -37,7 +39,7 @@ public partial class MainWindow
             // Recents used to piggyback on a later settings-triggered gallery reload.
             // Apply their own result without resetting the gallery or its selection.
             preferences.Accept(preferences.Saved with { Recent = recent });
-            library = preferences.Effective;
+            library = DisplayLibrary();
         }
     }
 
@@ -56,16 +58,9 @@ public partial class MainWindow
             menu.Placement = PlacementMode.MousePoint;
             return menu;
         };
-        gallery.ReorderRequested += (source, target) =>
-        {
-            if (LibraryBusy || selecting) return;
-            var ordered = gallery.Items.ToList();
-            var index = ordered.IndexOf(target);
-            ordered.Remove(source);
-            ordered.Insert(index, source);
-            Run(new("order", ordered.Select(item => item.Path).ToArray()), "表情排序");
-        };
-        gallery.CanReorder = () => !LibraryBusy && !selecting;
+        gallery.EnableReorder(GalleryInsertionLayer, () => !LibraryBusy && !selecting, (from, to) =>
+            Run(new("order", InsertionSlot.Move(gallery.Items.Select(item => item.Path), from, to)), "表情排序"));
+        EnableCategoryInsertion();
         ConfigureDrop(GalleryPage, () => current?.Name);
         PreviewKeyDown += (_, e) =>
         {
@@ -97,45 +92,67 @@ public partial class MainWindow
         (string Title, string Detail)? activity = null, bool background = false, bool preserveGallery = false)
     {
         if (LibraryBusy || commands is null || (background && inboxWork.IsBusy)) return null;
+        bool reordering = command.Action is "order" or "category_order";
+        bool animateEdit = command.Action is "create_category" or "remove_category" or "add" or "move" or "remove" or
+            "delete" or "import_zip" or "import_inbox";
+        var orderAction = reordering ? command.Action : null;
+        var optimistic = reload && !background ? LibraryEditPreview.For(command) : null;
+        bool showBusy = !background && !reordering && !animateEdit;
         using var operation = (background ? inboxWork : galleryWork).Begin(LeavePolicy.FinishBeforeLeaving);
-        if (!background)
-        {
-            preview.Hide();
-            PageArea.IsEnabled = false;
-        }
+        if (!background) preview.Hide();
+        if (showBusy) PageArea.IsEnabled = false;
         IProgress<LibraryProgress>? progress = null;
         if (activity is { } display)
         {
             ActivityProgress.Begin(display.Title, display.Detail);
             progress = operation.Progress(ActivityProgress.Report);
         }
-        else if (!background) BusyProgress.Visibility = Visibility.Visible;
+        else if (showBusy) BusyProgress.Visibility = Visibility.Visible;
         try
         {
+            if (optimistic is not null)
+            {
+                pendingEdit = optimistic;
+                ApplyPreferences(nextCategory, updateSettings: false, preserveSelection: true, orderAction, animateEdit,
+                    publish: false, playPendingArrival: true);
+            }
             var response = await commands.Run(command, reload, progress: progress);
             operation.StopReporting();
+            if (optimistic is not null && response.Result.Error is { } rejected) throw new InvalidOperationException(rejected);
+            if (optimistic is not null) pendingEdit = null;
             if (response.Snapshot is { } snapshot)
+            {
+                string? arrival = optimistic is null && command.Action is ("add" or "move") && response.Result.Count > 0 ? command.Value : null;
                 AcceptSnapshot(snapshot, nextCategory, command.Action is "settings" or "set_wallpaper" or "clear_wallpaper",
-                    preserveSelection: background || preserveGallery);
+                    preserveSelection: background || preserveGallery || reordering, orderAction: orderAction,
+                    animateEdit: animateEdit, arrival: arrival);
+            }
+            else if (optimistic is not null)
+                ApplyPreferences(null, updateSettings: false, preserveSelection: true, orderAction, animateEdit, publish: false);
             return response.Result;
         }
         catch (Exception error)
         {
+            if (optimistic is not null)
+            {
+                pendingEdit = null;
+                ApplyPreferences(null, updateSettings: false, preserveSelection: true, orderAction, animateEdit, publish: false);
+            }
             operation.StopReporting();
             var message = error.Message.Split(['\n'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim();
             if (background) Trace.TraceWarning("{0}: {1}", title, message ?? error.Message);
             else
             {
-                ActivityProgress.Dismiss();
-                ReportIssue(title, message ?? error.Message, MessageBoxImage.Error, inlineErrors);
+                if (activity is not null) ActivityProgress.Dismiss();
+                ReportIssue(title, message ?? error.Message, MessageBoxImage.Error, inlineErrors || reordering);
             }
             return null;
         }
         finally
         {
-            if (!background)
+            if (activity is not null) ActivityProgress.Dismiss();
+            if (showBusy)
             {
-                ActivityProgress.Dismiss();
                 PageArea.IsEnabled = true;
                 BusyProgress.Visibility = Visibility.Collapsed;
             }
@@ -156,10 +173,11 @@ public partial class MainWindow
         else Trace.TraceWarning($"{title}: {message}");
     }
 
-    internal void AcceptSnapshot(LibrarySnapshot snapshot, string? nextCategory, bool updateSettings, bool preserveSelection = false)
+    internal void AcceptSnapshot(LibrarySnapshot snapshot, string? nextCategory, bool updateSettings, bool preserveSelection = false,
+        string? orderAction = null, bool animateEdit = false, string? arrival = null)
     {
         preferences.Accept(snapshot);
-        ApplyPreferences(nextCategory, updateSettings, preserveSelection);
+        ApplyPreferences(nextCategory, updateSettings, preserveSelection, orderAction, animateEdit, arrival);
     }
 
     internal void AcceptRefurbishedLibrary(LibrarySnapshot snapshot)
@@ -168,11 +186,14 @@ public partial class MainWindow
         AcceptSnapshot(snapshot, null, updateSettings: false, preserveSelection: true);
     }
 
-    private void ApplyPreferences(string? nextCategory, bool updateSettings, bool preserveSelection = false)
+    private void ApplyPreferences(string? nextCategory, bool updateSettings, bool preserveSelection = false,
+        string? orderAction = null, bool animateEdit = false, string? arrival = null, bool publish = true,
+        bool playPendingArrival = false)
     {
+        var previousCategory = current?.Name;
         var name = nextCategory ?? current?.Name;
         var previous = library;
-        library = preferences.Effective;
+        library = DisplayLibrary();
         current = library.Categories.FirstOrDefault(category => category.Name == name);
         bool rebuildSidebar = !previous.Categories.SequenceEqual(library.Categories);
         if (updateSettings)
@@ -200,12 +221,25 @@ public partial class MainWindow
             selected.Clear();
             selected.UnionWith(library.Images.Where(item => paths.Contains(item.Path)));
         }
-        if (rebuildSidebar) BuildCategories();
+        if (rebuildSidebar && !updateSettings && (animateEdit || orderAction == "category_order"))
+            UpdateCategoryButtons(animateEdit);
+        else if (rebuildSidebar) BuildCategories();
         else MarkCategory();
         if (updateSettings) RefreshCategoryToolTips();
-        if (!updateSettings) FilterGallery(categoryChange: false, preserveScroll: preserveSelection);
+        bool changedView = animateEdit && current?.Name != previousCategory;
+        bool showMotion = CanPlayGalleryMotion;
+        if (!updateSettings) FilterGallery(categoryChange: changedView && showMotion,
+            preserveScroll: !changedView && (preserveSelection || animateEdit),
+            animateOrder: showMotion && orderAction == "order", animateEdit: showMotion && animateEdit && !changedView);
+        if (showMotion) PulseCategory(playPendingArrival ? pendingEdit?.Arrival : arrival);
         if (Pages.Page is ExchangePage exchange) exchange.SetCanExportSelected(library.Categories.Length > 0);
-        LibraryChanged?.Invoke(preferences.Saved);
+        if (publish) LibraryChanged?.Invoke(preferences.Saved);
+    }
+
+    private LibrarySnapshot DisplayLibrary()
+    {
+        var committed = preferences.Effective;
+        return pendingEdit?.Apply(committed) ?? committed;
     }
 
     internal void RefreshAppearance()
@@ -246,7 +280,7 @@ public partial class MainWindow
                 e.Effects = DragDropEffects.None;
                 if ((e.AllowedEffects & DragDropEffects.Copy) == 0 || ClassificationTarget() is not { } destination ||
                     e.Data.GetData(VirtualGallery.InternalDragFormat, autoConvert: false) is not string path ||
-                    gallery.Items.Find(item => StringComparer.OrdinalIgnoreCase.Equals(item.Path, path)) is not { } source)
+                    gallery.FindByPath(path) is not { } source)
                     return;
                 e.Effects = DragDropEffects.Copy;
                 if (!source.Categories.Contains(destination))
@@ -324,42 +358,40 @@ public partial class MainWindow
         });
         button.ContextMenu = menu;
         ConfigureDrop(button, () => name);
-        ConfigureCategoryOrder(button, name);
+        ConfigureCategoryOrder(button, category);
     }
 
     private const string CategoryDrag = "SuzuEmojy.Windows.Category";
 
-    private void ConfigureCategoryOrder(Button button, string name)
+    private void EnableCategoryInsertion()
     {
-        Point? origin = null;
-        button.PreviewMouseLeftButtonDown += (_, e) => origin = e.GetPosition(button);
-        button.PreviewMouseLeftButtonUp += (_, _) => origin = null;
-        button.PreviewMouseMove += (_, e) =>
+        var cue = sidebarInsertion = new InsertionCue(SidebarInsertionLayer);
+        Func<int, Rect> bounds = index => TileMotion.LayoutBounds(categoryButtons[index].Button);
+        cue.Bind(SidebarScroll, CategoryDrag, DragDropEffects.Move,
+            name => Array.FindIndex(library.Categories, item => item.Name == name), e =>
         {
-            if (busy || e.LeftButton != MouseButtonState.Pressed || origin is not { } start) return;
-            var delta = e.GetPosition(button) - start;
-            if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
-                Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-            origin = null;
-            DragDrop.DoDragDrop(button, new DataObject(CategoryDrag, name), DragDropEffects.Move);
-        };
-        button.DragOver += (_, e) =>
-        {
-            if (busy || !e.Data.GetDataPresent(CategoryDrag)) return;
-            e.Effects = DragDropEffects.Move;
-            e.Handled = true;
-        };
-        button.Drop += (_, e) =>
-        {
-            if (busy || e.Data.GetData(CategoryDrag) is not string source || source == name) return;
-            var order = library.Categories.Select(item => item.Name).ToList();
-            var index = order.IndexOf(name);
-            if (index < 0 || !order.Remove(source)) return;
-            e.Handled = true;
-            order.Insert(index, source);
-            Run(new("category_order", Categories: order.ToArray()), "分类排序");
-        };
+            if (LibraryBusy) return null;
+            var panel = (Panel)categoryButtons[0].Button.Parent;
+            var pointer = e.GetPosition(panel);
+            if (bounds(0).Contains(pointer) || bounds(categoryButtons.Count - 1).Contains(pointer)) return null;
+            int count = library.Categories.Length;
+            var slot = panel switch
+            {
+                ResponsiveTilePanel { InsertionGrid: { } grid } =>
+                    InsertionSlot.NearGrid(pointer, 1, count, grid.Columns, grid.RowStride, 0, bounds),
+                ResponsiveTilePanel => null,
+                _ => InsertionSlot.Near(pointer, 1, count, false, bounds),
+            };
+            return slot is { } gap ? new(panel, gap with { Index = gap.Index - 1 }) : null;
+        }, (from, to) => Run(new("category_order", Categories: InsertionSlot.Move(library.Categories.Select(item => item.Name), from, to)),
+            "分类排序"));
+        SidebarScroll.ScrollChanged += (_, e) => { if (e.VerticalChange != 0) cue.Hide(); };
     }
+
+    private void ConfigureCategoryOrder(Button button, Category category) =>
+        DragPreview.Attach(button, () => new(new DataObject(CategoryDrag, category.Name),
+            DragDropEffects.Move, DragPreview.ForCategory(button, category)), finished: () => sidebarInsertion?.Reset(),
+            allowed: () => !LibraryBusy);
 
     private FluentMenu CardMenu(Sticker[] items)
     {
@@ -483,7 +515,7 @@ public partial class MainWindow
                 }) : null);
             operation.StopReporting();
             if (response.Snapshot is { } snapshot)
-                AcceptSnapshot(snapshot, null, updateSettings: false, preserveSelection: true);
+                AcceptSnapshot(snapshot, null, updateSettings: false, preserveSelection: true, animateEdit: true);
             result = response.Result;
             error = result.Error;
         }

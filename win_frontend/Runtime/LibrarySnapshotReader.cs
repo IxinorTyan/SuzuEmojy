@@ -76,14 +76,21 @@ internal static class LibrarySnapshotReader
             foreach (var file in new DirectoryInfo(directory).EnumerateFiles())
             {
                 token.ThrowIfCancellationRequested();
-                if (IsImageName(file.Name) &&
-                    ((file.Attributes & FileAttributes.ReparsePoint) == 0 || File.Exists(file.FullName)))
-                    paths.Add((file.FullName, file.Name));
+                if (IsStoredImage(file)) paths.Add((file.FullName, file.Name));
             }
         }
         paths.Sort((a, b) => CompareNames(b.Name, a.Name));
         return paths;
     }
+
+    internal static bool HasImages(string root)
+    {
+        var directory = new DirectoryInfo(Path.Combine(root, "images"));
+        return directory.Exists && directory.EnumerateFiles().Any(IsStoredImage);
+    }
+
+    private static bool IsStoredImage(FileInfo file) => IsImageName(file.Name) &&
+        ((file.Attributes & FileAttributes.ReparsePoint) == 0 || File.Exists(file.FullName));
 
     internal static List<(string Path, string Name)> OrderedImages(string root, CancellationToken token, WindowsSqlite? db = null)
     {

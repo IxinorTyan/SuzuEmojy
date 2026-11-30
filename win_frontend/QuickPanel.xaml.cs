@@ -84,7 +84,7 @@ public partial class QuickPanel : Window
         ApplySize(library);
         RefreshAppearance(library);
         gallery.SetSize(effectiveThumbnailSize ?? ReadThumbnailSize(library));
-        RefreshResults(preserveIfUnchanged: true);
+        RefreshResults(preserveScroll: true);
     }
 
     private void ApplySize(LibrarySnapshot library)
@@ -118,11 +118,11 @@ public partial class QuickPanel : Window
         Wallpaper.ShowImage(library.Wallpaper);
     }
 
-    private void RefreshResults(bool preserveIfUnchanged = false)
+    private void RefreshResults(bool preserveScroll = false)
     {
         searchTimer.Stop();
         var items = results.Find(Search.Text);
-        if (preserveIfUnchanged && items.Length == gallery.Items.Count &&
+        if (preserveScroll && items.Length == gallery.Items.Count &&
             items.Zip(gallery.Items, (first, second) => ReferenceEquals(first, second) ||
                 (first with { Categories = second.Categories }) == second &&
                 first.Categories.SequenceEqual(second.Categories)).All(equal => equal))
@@ -132,7 +132,7 @@ public partial class QuickPanel : Window
             return;
         }
         preview.Hide();
-        gallery.SetItems(items);
+        gallery.SetItems(items, preserveScroll: preserveScroll);
         UpdateEmpty(items.Length);
     }
 

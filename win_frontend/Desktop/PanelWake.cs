@@ -1,7 +1,7 @@
 namespace SuzuEmojy.Windows.Desktop;
 
 // A hotkey starts the handoff before Show/Activate. Only the requested panel, once
-// actually foreground, can consume the captured target; a normal click cannot arm it.
+// actually foreground, can use the captured target; a normal click cannot arm it.
 internal sealed class PanelWake
 {
     internal nint Panel { get; private set; }
@@ -22,13 +22,7 @@ internal sealed class PanelWake
         return true;
     }
 
-    internal PasteTarget? Consume(nint panel, nint foreground)
-    {
-        if (!Confirm(panel, foreground)) return null;
-        var destination = target;
-        Clear();
-        return destination;
-    }
+    internal PasteTarget? Destination(nint panel, nint foreground) => Confirm(panel, foreground) ? target : null;
 
     internal void Clear()
     {

@@ -39,9 +39,14 @@ internal static class NativeEditTests
         Require(created.Categories.Select(x => x.Name).SequenceEqual(new[] { renamed.Trim(), "另一个", "新收藏" }),
             "New categories must append without replacing older categories.");
         await Fails(() => runtime.Run(new("add", [first, outsider], Value: "新收藏"), true));
-        await runtime.Run(new("add", [first, first], Value: "新收藏"), false);
-        await runtime.Run(new("move", [second], Category: renamed.Trim(), Value: "新收藏"), false);
-        await runtime.Run(new("remove", [first], Category: "新收藏"), false);
+        var added = await runtime.Run(new("add", [first, first], Value: "新收藏"), false);
+        var duplicate = await runtime.Run(new("add", [first], Value: "新收藏"), false);
+        var moved = await runtime.Run(new("move", [second], Category: renamed.Trim(), Value: "新收藏"), false);
+        var removed = await runtime.Run(new("remove", [first], Category: "新收藏"), false);
+        var removedAgain = await runtime.Run(new("remove", [first], Category: "新收藏"), false);
+        Require(added.Result.Count == 1 && duplicate.Result.Count == 0 && moved.Result.Count == 1 &&
+            removed.Result.Count == 1 && removedAgain.Result.Count == 0,
+            "Membership changes should report affected images once and ignore duplicate operations.");
         await runtime.Run(new("category_icon", [second], "新收藏"), false);
         var afterOrder = (await runtime.Run(new("category_order", Categories: ["新收藏", "另一个", renamed.Trim()]), true)).Snapshot!;
         Require(afterOrder.Categories[0].IconPath == second &&
