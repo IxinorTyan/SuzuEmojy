@@ -199,26 +199,30 @@ internal static class FluentInputTests
             ["white"] = new Palette("white", new Colors("#0078D4", "#FFFFFF"),
                 new Colors("#0078D4", "#202020"))
         }, [], [], []);
+        // Exercise the actual shared dialog controls under all restored languages.
         try
         {
-            foreach (var code in new[] { "en", "ja", "zh_TW" })
+            foreach (var (code, expected) in new[] { ("en", "OK"), ("ja", "OK"), ("zh_TW", "確定") })
             {
                 UiLanguage.Initialize(code);
                 const string userCategory = "新建分类";
-                var title = UiLanguage.T("新建分类");
-                var label = UiLanguage.T("请输入分类名称：");
-                var localized = FluentDialog.CreateTextInput(window, library, title, label,
-                    userCategory, false, out var field, out _);
+                var localized = FluentDialog.CreateTextInput(window, library,
+                    UiLanguage.T("重命名"), UiLanguage.T("请输入新的分类名称："), userCategory, false,
+                    out var field, out var ok);
                 try
                 {
-                    Require(title != "新建分类" && label != "请输入分类名称：" &&
-                        localized.Title == title &&
-                        localized.Body.Children.OfType<TextBlock>().First().Text == label,
-                        "The category dialog must use the original 1.x translations.");
+                    Require(Equals(ok.Content, expected) &&
+                        localized.Title == UiLanguage.T("重命名") &&
+                        localized.Body.Children.OfType<TextBlock>().First().Text == UiLanguage.T("请输入新的分类名称："),
+                        "The real category dialog must use the selected language.");
                     Require(field.Text == userCategory && FluentDialog.TextValue(field) == userCategory,
                         "User category names must not be translated.");
-                    Require(UiLanguage.T("重命名") == "重命名",
-                        "The restoration must leave untranslated 1.x labels unchanged.");
+                    var message = UiLanguage.F("即将删除分类：'{0}'\n此操作不可逆。", userCategory);
+                    Require(message.Contains(userCategory) && message != $"即将删除分类：'{userCategory}'\n此操作不可逆。",
+                        "Formatted confirmation must translate its template, not the category name.");
+                    var summary = UiLanguage.F("成功导入 {0} 张，跳过 {1} 张，失败 {2} 张。", 12, 34, 56);
+                    Require(summary.Contains("12") && summary.Contains("34") && summary.Contains("56"),
+                        "Import summaries must preserve all substituted counts.");
                 }
                 finally { localized.Close(); }
             }
