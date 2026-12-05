@@ -23,7 +23,7 @@ internal sealed class LibraryEditPreview
     }
 
     internal static LibraryEditPreview? For(LibraryCommand command) => command.Action is
-        "order" or "category_order" or "add" or "move" or "remove" ? new(command) : null;
+        "order" or "order_anchor" or "category_order" or "add" or "move" or "remove" ? new(command) : null;
 
     internal LibrarySnapshot Apply(LibrarySnapshot snapshot)
     {
@@ -40,6 +40,10 @@ internal sealed class LibraryEditPreview
                         if (paths.Contains(item.Path)) picked.Add(item.Path, item);
                     if (picked.Count == command.Paths!.Length)
                         images = LibraryOrder.ApplySubset(images, Array.ConvertAll(command.Paths, path => picked[path]), paths, item => item.Path);
+                    break;
+                case "order_anchor":
+                    if (command.Paths is { Length: 2 } anchors && anchors.All(path => images.Any(item => paths!.Comparer.Equals(item.Path, path))))
+                        images = LibraryOrder.MoveAnchor(images, anchors[0], anchors[1], command.Kind == "after", item => item.Path, paths!.Comparer);
                     break;
                 case "category_order":
                     var byName = categories.ToDictionary(category => category.Name, StringComparer.Ordinal);
@@ -79,6 +83,35 @@ internal sealed class LibraryEditPreview
 
 internal static class LibraryOrder
 {
+    internal static bool IsAnchorNoOp<T>(IReadOnlyList<T> current, string source, string target, bool after,
+        Func<T, string> key, IEqualityComparer<string> comparer)
+    {
+        if (comparer.Equals(source, target)) return true;
+        for (int i = 0; i < current.Count; i++)
+        {
+            if (!comparer.Equals(key(current[i]), source)) continue;
+            int neighbor = after ? i - 1 : i + 1;
+            return neighbor >= 0 && neighbor < current.Count && comparer.Equals(key(current[neighbor]), target);
+        }
+        return false;
+    }
+
+    // Compute from the latest order, moving only the selected image.
+    internal static T[] MoveAnchor<T>(IEnumerable<T> current, string source, string target, bool after,
+        Func<T, string> key, IEqualityComparer<string> comparer)
+    {
+        var order = current.ToList();
+        if (comparer.Equals(source, target)) return order.ToArray();
+        int from = order.FindIndex(item => comparer.Equals(key(item), source));
+        if (from < 0) throw new ArgumentException("图片不存在或不在当前图库");
+        var moved = order[from];
+        order.RemoveAt(from);
+        int anchor = order.FindIndex(item => comparer.Equals(key(item), target));
+        if (anchor < 0) throw new ArgumentException("图片不存在或不在当前图库");
+        order.Insert(anchor + (after ? 1 : 0), moved);
+        return order.ToArray();
+    }
+
     // Keep unselected slots fixed when sorting a category or filtered view.
     internal static T[] ApplySubset<T>(T[] current, T[] requested, HashSet<string> selected, Func<T, string> key)
     {

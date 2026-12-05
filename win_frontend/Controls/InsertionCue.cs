@@ -7,7 +7,7 @@ using System.Windows.Threading;
 
 namespace SuzuEmojy.Windows.Controls;
 
-internal readonly record struct InsertionSlot(int Index, Rect Mark)
+internal readonly record struct InsertionSlot(int Index, Rect Mark, int TargetIndex, bool InsertAfter)
 {
     internal int Destination(int source) => source < Index ? Index - 1 : Index;
 
@@ -19,6 +19,24 @@ internal readonly record struct InsertionSlot(int Index, Rect Mark)
         else if (source > destination) Array.Copy(order, destination, order, destination + 1, source - destination);
         order[destination] = item;
         return order;
+    }
+
+    // A filtered view is a subsequence of the full order. Move only the
+    // dragged item relative to the target, preserving all other items.
+    internal static T[] MoveInFullOrder<T>(IEnumerable<T> full, IReadOnlyList<T> visible,
+        int source, int targetIndex, bool insertAfter, IEqualityComparer<T> comparer)
+    {
+        var order = full.ToList();
+        if (source == targetIndex) return order.ToArray();
+        var item = visible[source];
+        var target = visible[targetIndex];
+        int from = order.FindIndex(x => comparer.Equals(x, item));
+        int anchor = order.FindIndex(x => comparer.Equals(x, target));
+        if (from < 0 || anchor < 0) throw new ArgumentException("Gallery changed during reorder.");
+        order.RemoveAt(from);
+        anchor = order.FindIndex(x => comparer.Equals(x, target));
+        order.Insert(anchor + (insertAfter ? 1 : 0), item);
+        return order.ToArray();
     }
 
     // The first sortable tile need not be the first child (e.g. the sidebar's Home tile).
@@ -58,7 +76,11 @@ internal readonly record struct InsertionSlot(int Index, Rect Mark)
         var mark = horizontal
             ? new Rect(axis - thickness / 2, span.Top + inset, thickness, span.Height - 2 * inset)
             : new Rect(span.Left + inset, axis - thickness / 2, span.Width - 2 * inset, thickness);
-        return new InsertionSlot(lo, mark);
+        // A single visible gap can mean "after the previous tile" or
+        // "before the next tile". The two anchors differ in the full gallery.
+        double position = horizontal ? pointer.X : pointer.Y;
+        bool insertAfter = after.IsEmpty || (!before.IsEmpty && position <= axis);
+        return new InsertionSlot(lo, mark, insertAfter ? lo - 1 : lo, insertAfter);
     }
 }
 
@@ -79,7 +101,22 @@ internal sealed class InsertionCue
     }
 
     internal void Bind(UIElement area, string format, DragDropEffects effect, Func<string, int> findSource,
-        Func<DragEventArgs, Hit?> locate, Action<int, int> reorder)
+        Func<DragEventArgs, Hit?> locate, Action<int, int> reorder) =>
+        BindCore(area, format, effect, findSource, locate, (source, slot) =>
+        {
+            int destination = slot.Destination(source);
+            if (destination != source) reorder(source, destination);
+        });
+
+    internal void BindAnchored(UIElement area, string format, DragDropEffects effect, Func<string, int> findSource,
+        Func<DragEventArgs, Hit?> locate, Action<int, int, bool> reorder) =>
+        BindCore(area, format, effect, findSource, locate, (source, slot) =>
+        {
+            if (source != slot.TargetIndex) reorder(source, slot.TargetIndex, slot.InsertAfter);
+        });
+
+    private void BindCore(UIElement area, string format, DragDropEffects effect, Func<string, int> findSource,
+        Func<DragEventArgs, Hit?> locate, Action<int, InsertionSlot> reorder)
     {
         area.AllowDrop = true;
         area.AddHandler(DragDrop.DragEnterEvent, new DragEventHandler(Update), handledEventsToo: true);
@@ -103,13 +140,12 @@ internal sealed class InsertionCue
                 int index = source.Value.Index;
                 if (index >= 0 && locate(e) is { } hit)
                 {
-                    int destination = hit.Slot.Destination(index);
                     e.Effects = effect;
                     if (!drop) Show(hit.Space, hit.Slot.Mark);
                     else
                     {
                         Reset();
-                        if (destination != index) reorder(index, destination);
+                        reorder(index, hit.Slot);
                     }
                     return;
                 }
