@@ -70,7 +70,7 @@ internal static class LibraryPreferences
             "quick_panel_width" => n is >= 250 and <= 800,
             "quick_panel_height" => n is >= 150 and <= 1000,
             "quick_panel_thumbnail_size" => n is >= 40 and <= 200,
-            "recent_limit" => n is >= 1 and <= 300,
+            "recent_limit" => n is >= 1 and <= LibrarySnapshot.MaxRecentLimit,
             "wallpaper_blur" => n is >= 0 and <= 40,
             "wallpaper_brightness" => n is >= -100 and <= 100,
             "wallpaper_overlay_opacity" => n is >= 0 and <= 100,

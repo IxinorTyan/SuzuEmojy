@@ -110,7 +110,7 @@ public partial class SettingsPage : UserControl
         Flag(library, "convert_static_to_gif", "发送时将静态图转为GIF",
             "复制或发送 PNG/JPG/WEBP 等静态图时自动转为 1 帧 GIF 格式，避免在 QQ 等聊天软件中显示为超大原图", Send, true);
         Range(library, "preview_delay", "悬停预览延迟", "设置鼠标悬停多久后弹出大图预览", Clock, 500, 0, 5000, 50);
-        Range(library, "recent_limit", "最近使用记录上限", "设置快速面板中显示的最近使用表情数量", Clock, 30, 1, 300, 1);
+        Range(library, "recent_limit", "最近使用记录上限", "设置快速面板中显示的最近使用表情数量", Clock, 30, 1, LibrarySnapshot.MaxRecentLimit, 1);
         Hotkey(library, "global_hotkey", "唤醒快捷键", "设置全局唤醒和隐藏主面板的快捷键", "ctrl+shift+e");
         Hotkey(library, "quick_panel_hotkey", "快速面板快捷键", "设置全局唤醒快速表情调用面板的快捷键", "alt+2");
 
