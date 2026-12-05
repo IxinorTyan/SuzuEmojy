@@ -21,17 +21,17 @@ public partial class ExchangePage : UserControl
         Action lanSync, Action pictures, Action folder, Action qq, Action telegram, bool hasCategories)
     {
         InitializeComponent();
-        Add(Packages, "导入资源包", "导入外部表情包文件（.zip），自动识别表情分类并去重", Import, "导入...", package);
-        Add(Packages, "导出全部资源包", "将本地表情库的所有分类及表情完整导出为一个资源包", Export, "导出全部", exportAll);
-        exportSelectedButton = Add(Packages, "导出指定分类", "自由勾选需要导出的表情分类，单独打包生成资源包", Export, "挑选导出...",
+        Add(Packages, UiLanguage.T("导入资源包"), UiLanguage.T("导入外部表情包文件（.zip），自动识别表情分类并去重"), Import, UiLanguage.T("导入..."), package);
+        Add(Packages, UiLanguage.T("导出全部资源包"), UiLanguage.T("将本地表情库的所有分类及表情完整导出为一个资源包"), Export, UiLanguage.T("导出全部"), exportAll);
+        exportSelectedButton = Add(Packages, UiLanguage.T("导出指定分类"), UiLanguage.T("自由勾选需要导出的表情分类，单独打包生成资源包"), Export, UiLanguage.T("挑选导出..."),
             exportSelected, hasCategories);
-        Add(Packages, "资源包切割分卷", "将已导出的资源包按完整图片分卷，每卷不超过 100 MB；逐卷导入后自动合并分类",
-            Split, "选择资源包...", split);
-        Add(Packages, "局域网同步", "", "M2,5 H14 M10,1 L14,5 10,9 M14,11 H2 M6,7 L2,11 6,15", "连接手机...", lanSync);
-        Add(LocalFiles, "导入图片", "", Picture, "导入...", pictures);
-        Add(LocalFiles, "导入文件夹", "", Folder, "导入...", folder);
-        Add(ExternalSources, "扫描 QQ 聊天表情", "扫描本地 QQ 缓存目录，提取接收到的表情与个人表情", Picture, "扫描...", qq);
-        Add(ExternalSources, "下载 TG 贴纸", "从 Telegram 贴纸包链接下载贴纸", Import, "下载...", telegram);
+        Add(Packages, UiLanguage.T("资源包切割分卷"), UiLanguage.T("将已导出的资源包按完整图片分卷，每卷不超过 100 MB；逐卷导入后自动合并分类"),
+            Split, UiLanguage.T("选择资源包..."), split);
+        Add(Packages, UiLanguage.T("局域网同步"), "", "M2,5 H14 M10,1 L14,5 10,9 M14,11 H2 M6,7 L2,11 6,15", UiLanguage.T("连接手机..."), lanSync);
+        Add(LocalFiles, UiLanguage.T("导入图片"), "", Picture, UiLanguage.T("导入..."), pictures);
+        Add(LocalFiles, UiLanguage.T("导入文件夹"), "", Folder, UiLanguage.T("导入..."), folder);
+        Add(ExternalSources, UiLanguage.T("扫描 QQ 聊天表情"), UiLanguage.T("扫描本地 QQ 缓存目录，提取接收到的表情与个人表情"), Picture, UiLanguage.T("扫描..."), qq);
+        Add(ExternalSources, UiLanguage.T("下载 TG 贴纸"), UiLanguage.T("从 Telegram 贴纸包链接下载贴纸"), Import, UiLanguage.T("下载..."), telegram);
         SizeChanged += (_, e) =>
         {
             foreach (var card in cards) card.SetCompact(e.NewSize.Width < 480);

@@ -34,7 +34,7 @@ public partial class ExternalStickerPage
     private void SetupMediaMotion()
     {
         detailReveal = new(this, InspectorBody);
-        InspectorEmpty.Text = telegram ? "未选中贴纸" : "未选中表情";
+        InspectorEmpty.Text = telegram ? UiLanguage.T("未选中贴纸") : UiLanguage.T("未选中表情");
         FluentMotion.Observe(this, detailReveal.Snap);
         hoverIntent.Tick += (_, _) =>
         {
@@ -183,7 +183,7 @@ public partial class ExternalStickerPage
             return;
         }
         DetailImage.Source = cached.GetValueOrDefault(item.Id);
-        PreviewInfo.Text = Describe(item, "正在加载预览…");
+        PreviewInfo.Text = Describe(item, UiLanguage.T("正在加载预览…"));
         UpdateInspectorLayout(ActualWidth);
         detailReveal.Show(() =>
         {
@@ -218,7 +218,7 @@ public partial class ExternalStickerPage
                     try { playback.Play(DetailImage, Convert.FromBase64String(animation), 380); }
                     catch (FormatException) { }
                 }
-                PreviewInfo.Text = Describe(item, DetailImage.Source is null ? "预览加载失败" : null);
+                PreviewInfo.Text = Describe(item, DetailImage.Source is null ? UiLanguage.T("预览加载失败") : null);
             }
         }
         finally { loadingDetail = false; }

@@ -65,6 +65,8 @@ public partial class SettingsPage : UserControl
         Range(library, "quick_panel_height", "快速面板高度", "设置快速表情调用面板的高度（像素）", Fit, 480, 150, 1000, 10);
 
         Heading("个性化");
+        Card("语言 (Language)", "重启软件后生效", Font,
+            Choice(library, "language", "zh", UiLanguage.Options));
         var mode = Choice(library, "appearance_mode", library.String("theme_mode", "system"),
             [("system", "跟随系统"), ("light", "浅色模式"), ("dark", "深色模式")]);
         Card("外观模式", "更改软件的深浅色模式", Paint, mode);
@@ -73,9 +75,9 @@ public partial class SettingsPage : UserControl
         foreach (var (key, label) in new[] { ("light_theme_key", "浅色模式"), ("dark_theme_key", "深色模式") })
         {
             var choice = Choice(library, key, "white", themes);
-            System.Windows.Automation.AutomationProperties.SetName(choice, label);
+            System.Windows.Automation.AutomationProperties.SetName(choice, UiLanguage.T(label));
             var column = new StackPanel { Margin = new Thickness(6, 0, 0, 3) };
-            column.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 0, 0, 3), FontSize = 11 });
+            column.Children.Add(new TextBlock { Text = UiLanguage.T(label), Margin = new Thickness(0, 0, 0, 3), FontSize = 11 });
             column.Children.Add(choice);
             palettes.Children.Add(column);
         }
@@ -86,8 +88,8 @@ public partial class SettingsPage : UserControl
         Range(library, "sidebar_icon_size", "列表模式下侧边栏图标大小", "设置左侧分类列表图标的尺寸", Folder, 20, 12, 40, 1);
         Flag(library, "show_setting_button", "显示设置入口", "在主面板右上角显示快速进入设置的按钮", Paint, true);
         Flag(library, "show_multi_select_button", "显示多选入口", "在主面板右上角显示多选（批量选择）按钮", Tile, true);
-        var chooseWallpaper = new Button { Content = "选择图片…", Style = (Style)FindResource("FluentPushButton") };
-        removeWallpaper = new Button { Content = "移除", Style = chooseWallpaper.Style, Margin = new Thickness(7, 0, 0, 0) };
+        var chooseWallpaper = new Button { Content = UiLanguage.T("选择图片…"), Style = (Style)FindResource("FluentPushButton") };
+        removeWallpaper = new Button { Content = UiLanguage.T("移除"), Style = chooseWallpaper.Style, Margin = new Thickness(7, 0, 0, 0) };
         chooseWallpaper.Click += (_, _) => WallpaperRequested?.Invoke(true);
         removeWallpaper.Click += (_, _) => WallpaperRequested?.Invoke(false);
         removeWallpaper.IsEnabled = library.Wallpaper is not null;
@@ -114,14 +116,14 @@ public partial class SettingsPage : UserControl
         Hotkey(library, "global_hotkey", "唤醒快捷键", "设置全局唤醒和隐藏主面板的快捷键", "ctrl+shift+e");
         Hotkey(library, "quick_panel_hotkey", "快速面板快捷键", "设置全局唤醒快速表情调用面板的快捷键", "alt+2");
 
-        var maintenance = new Button { Content = "维护…", Style = (Style)FindResource("FluentPushButton") };
+        var maintenance = new Button { Content = UiLanguage.T("维护…"), Style = (Style)FindResource("FluentPushButton") };
         var progress = new OperationProgress { Margin = new Thickness(0, 6, 0, 0) };
         maintenance.Click += (_, _) => MaintenanceRequested?.Invoke(progress);
         Card("旧图库维护", "备份旧数据、迁移到 SQLite、清理失效记录并补全索引", Folder, maintenance);
         group.Children.Add(progress);
 
         Heading("关于软件");
-        var about = new Button { Content = "打开", Style = (Style)FindResource("FluentPushButton") };
+        var about = new Button { Content = UiLanguage.T("打开"), Style = (Style)FindResource("FluentPushButton") };
         about.Click += (_, _) => AboutRequested?.Invoke();
         Card("关于软件", null, Terminal, about);
     }
@@ -159,8 +161,8 @@ public partial class SettingsPage : UserControl
         void SetError(string key, string? error)
         {
             var field = hotkeyFields[key];
-            field.ToolTip = error ?? HotkeyHint;
-            System.Windows.Automation.AutomationProperties.SetHelpText(field, error ?? HotkeyHint);
+            field.ToolTip = error ?? UiLanguage.T(HotkeyHint);
+            System.Windows.Automation.AutomationProperties.SetHelpText(field, error ?? UiLanguage.T(HotkeyHint));
             field.Tag = error is not null ? "True" : null;
         }
     }
@@ -199,7 +201,7 @@ public partial class SettingsPage : UserControl
     private void Heading(string title)
     {
         group = new StackPanel { Margin = new Thickness(0, Groups.Children.Count == 0 ? 0 : 32, 0, 0) };
-        var header = new TextBlock { Text = title, FontSize = 20, Margin = new Thickness(0, 0, 0, 10) };
+        var header = new TextBlock { Text = UiLanguage.T(title), FontSize = 20, Margin = new Thickness(0, 0, 0, 10) };
         header.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         group.Children.Add(header);
         Groups.Children.Add(group);
@@ -207,7 +209,7 @@ public partial class SettingsPage : UserControl
 
     private void Card(string title, string? details, string icon, FrameworkElement input, bool wide = false, Panel? container = null)
     {
-        var card = new SettingCard(title, details ?? "", icon, input);
+        var card = new SettingCard(UiLanguage.T(title), UiLanguage.T(details ?? ""), icon, input);
         (container ?? group).Children.Add(card);
         if (wide) wideCards.Add(card);
     }
@@ -222,7 +224,8 @@ public partial class SettingsPage : UserControl
 
     private FluentChoice Choice(LibrarySnapshot library, string key, string fallback, (string Key, string Label)[] values)
     {
-        var input = new FluentChoice(menuPalette, (Style)FindResource("FluentChoiceButton"), library.String(key, fallback), values);
+        var input = new FluentChoice(menuPalette, (Style)FindResource("FluentChoiceButton"), key == "language" ? UiLanguage.Normalize(library.String(key, fallback)) : library.String(key, fallback),
+            values.Select(v => (v.Key, UiLanguage.T(v.Label))).ToArray());
         input.ValueChanged += () => Queue(key, input.Value);
         return input;
     }
@@ -236,8 +239,8 @@ public partial class SettingsPage : UserControl
         var rail = new Slider { Style = (Style)FindResource("FluentSlider"), Width = 246, Margin = new Thickness(11, 0, 10, 0),
             Minimum = low, Maximum = high, TickFrequency = 1, IsSnapToTickEnabled = true, Value = value,
             LargeChange = step * 2, SmallChange = step };
-        System.Windows.Automation.AutomationProperties.SetName(rail, label);
-        System.Windows.Automation.AutomationProperties.SetName(number, label);
+        System.Windows.Automation.AutomationProperties.SetName(rail, UiLanguage.T(label));
+        System.Windows.Automation.AutomationProperties.SetName(number, UiLanguage.T(label));
         void Set(int next)
         {
             next = RuntimePrimitives.Clamp(next, low, high);
@@ -308,7 +311,7 @@ public partial class SettingsPage : UserControl
         string value = library.String(key, fallback);
         var field = Field(value, 130);
         field.IsReadOnly = true;
-        System.Windows.Automation.AutomationProperties.SetName(field, label);
+        System.Windows.Automation.AutomationProperties.SetName(field, UiLanguage.T(label));
         hotkeyFields[key] = field;
         void Commit()
         {
@@ -328,7 +331,7 @@ public partial class SettingsPage : UserControl
             field.Text = value = next;
             Queue(key, next);
         }
-        var clear = new Button { Style = (Style)FindResource("FluentPushButton"), Content = "清除", Margin = new Thickness(8, 0, 0, 0) };
+        var clear = new Button { Style = (Style)FindResource("FluentPushButton"), Content = UiLanguage.T("清除"), Margin = new Thickness(8, 0, 0, 0) };
         commitInputs.Add(Commit);
         clear.Click += (_, _) => { field.Clear(); Commit(); };
         field.GotKeyboardFocus += (_, _) => HotkeyRecordingChanged?.Invoke(true);

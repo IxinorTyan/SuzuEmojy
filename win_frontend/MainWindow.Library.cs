@@ -59,7 +59,7 @@ public partial class MainWindow
             return menu;
         };
         gallery.EnableReorder(GalleryInsertionLayer, () => !LibraryBusy && !selecting, (from, to) =>
-            Run(new("order", InsertionSlot.Move(gallery.Items.Select(item => item.Path), from, to)), "表情排序"));
+            Run(new("order", InsertionSlot.Move(gallery.Items.Select(item => item.Path), from, to)), UiLanguage.T("表情排序")));
         EnableCategoryInsertion();
         ConfigureDrop(GalleryPage, () => current?.Name);
         PreviewKeyDown += (_, e) =>
@@ -162,8 +162,8 @@ public partial class MainWindow
     private void ReportActionWarnings(LibraryResult result)
     {
         if (result.Warnings is { Length: > 0 } || result.Failed > 0)
-            ReportIssue("部分文件处理失败", string.Join(Environment.NewLine, result.Warnings is { Length: > 0 } warnings
-                ? warnings : [$"失败 {result.Failed} 项"]), MessageBoxImage.Warning, inline: false);
+            ReportIssue(UiLanguage.T("部分文件处理失败"), string.Join(Environment.NewLine, result.Warnings is { Length: > 0 } warnings
+                ? warnings : [UiLanguage.F("失败 {0} 项", result.Failed)]), MessageBoxImage.Warning, inline: false);
     }
 
     private void ReportIssue(string title, string message, MessageBoxImage severity, bool inline)
@@ -284,11 +284,11 @@ public partial class MainWindow
                     return;
                 e.Effects = DragDropEffects.Copy;
                 if (!source.Categories.Contains(destination))
-                    Run(new("add", [source.Path], Value: destination), "添加到分类", preserveGallery: true,
+                    Run(new("add", [source.Path], Value: destination), UiLanguage.T("添加到分类"), preserveGallery: true,
                         completed: result =>
                         {
                             if (result is { Error: null, Failed: 0 })
-                                GalleryNotice.Show("添加成功", $"已快速添加到分类 '{destination}'", slideFromRight: true);
+                                GalleryNotice.Show(UiLanguage.T("添加成功"), UiLanguage.F("已快速添加到分类 '{0}'", destination), slideFromRight: true);
                         });
                 return;
             }
@@ -311,8 +311,8 @@ public partial class MainWindow
 
     private void CreateCategory()
     {
-        if (FluentDialog.AskText(this, library, "新建分类", "请输入分类名称：") is { } name)
-            Run(new("create_category", Value: name), "新建分类");
+        if (FluentDialog.AskText(this, library, UiLanguage.T("新建分类"), UiLanguage.T("请输入分类名称：")) is { } name)
+            Run(new("create_category", Value: name), UiLanguage.T("新建分类"));
     }
 
     private void ConfigureCategoryButton(Button button, Category category)
@@ -323,38 +323,38 @@ public partial class MainWindow
         heading.Margin = new Thickness(18, 2, 16, 6);
         System.Windows.Documents.TextElement.SetFontWeight(heading, FontWeights.SemiBold);
         menu.Heading = heading;
-        menu.AddItem("批量选择", () =>
+        menu.AddItem(UiLanguage.T("批量选择"), () =>
         {
             if (LibraryBusy || !OnGalleryPage) return;
             if (library.Categories.FirstOrDefault(value => value.Name == name) is { } target)
                 ShowCategory(target, batch: true);
         });
         menu.AddSeparator();
-        menu.AddItem("重命名", () =>
+        menu.AddItem(UiLanguage.T("重命名"), () =>
         {
-            if (FluentDialog.AskText(this, library, "重命名", "请输入新的分类名称：", name) is { Length: > 0 } replacement &&
+            if (FluentDialog.AskText(this, library, UiLanguage.T("重命名"), UiLanguage.T("请输入新的分类名称："), name) is { Length: > 0 } replacement &&
                 replacement != name)
-                Run(new("rename_category", Category: name, Value: replacement), "重命名",
+                Run(new("rename_category", Category: name, Value: replacement), UiLanguage.T("重命名"),
                     nextCategory: current?.Name == name ? replacement : null);
         });
-        menu.AddItem("自定义 Emoji 图标", () =>
+        menu.AddItem(UiLanguage.T("自定义 Emoji 图标"), () =>
         {
-            if (FluentDialog.AskText(this, library, "自定义图标", "请输入一个 Emoji 表情：", category.Icon ?? "") is { Length: > 0 } icon)
-                Run(new("category_icon", Category: name, Value: icon), "自定义 Emoji 图标");
+            if (FluentDialog.AskText(this, library, UiLanguage.T("自定义图标"), UiLanguage.T("请输入一个 Emoji 表情："), category.Icon ?? "") is { Length: > 0 } icon)
+                Run(new("category_icon", Category: name, Value: icon), UiLanguage.T("自定义 Emoji 图标"));
         });
-        menu.AddItem("恢复默认图标", () => Run(new("category_icon", Category: name), "恢复默认图标"));
+        menu.AddItem(UiLanguage.T("恢复默认图标"), () => Run(new("category_icon", Category: name), UiLanguage.T("恢复默认图标")));
         menu.AddSeparator();
-        menu.AddItem("导出此分类...", () => ExportFiles(library.Images.Where(item => item.Categories.Contains(name)).ToArray()));
+        menu.AddItem(UiLanguage.T("导出此分类..."), () => ExportFiles(library.Images.Where(item => item.Categories.Contains(name)).ToArray()));
         menu.AddSeparator();
-        menu.AddItem("删除文件夹", () =>
+        menu.AddItem(UiLanguage.T("删除文件夹"), () =>
         {
-            var dialog = new FluentDialog(this, library, "删除确认");
-            dialog.AddMessage($"即将删除分类：'{name}'\n此操作不可逆。");
-            var images = dialog.AddCheckBox("是否同时彻底删除该文件夹内所含的表情？", new Thickness(0, 12, 0, 0));
-            dialog.Button("确定", () => dialog.DialogResult = true);
-            dialog.Button("取消", dialog.Close, primary: true);
+            var dialog = new FluentDialog(this, library, UiLanguage.T("删除确认"));
+            dialog.AddMessage(UiLanguage.F("即将删除分类：'{0}'\n此操作不可逆。", name));
+            var images = dialog.AddCheckBox(UiLanguage.T("是否同时彻底删除该文件夹内所含的表情？"), new Thickness(0, 12, 0, 0));
+            dialog.Button(UiLanguage.T("确定"), () => dialog.DialogResult = true);
+            dialog.Button(UiLanguage.T("取消"), dialog.Close, primary: true);
             if (dialog.ShowModal() == true)
-                Run(new("remove_category", Category: name, DeleteImages: images.IsChecked == true), "删除文件夹");
+                Run(new("remove_category", Category: name, DeleteImages: images.IsChecked == true), UiLanguage.T("删除文件夹"));
         });
         button.ContextMenu = menu;
         ConfigureDrop(button, () => name);
@@ -384,7 +384,7 @@ public partial class MainWindow
             };
             return slot is { } gap ? new(panel, gap with { Index = gap.Index - 1 }) : null;
         }, (from, to) => Run(new("category_order", Categories: InsertionSlot.Move(library.Categories.Select(item => item.Name), from, to)),
-            "分类排序"));
+            UiLanguage.T("分类排序")));
         SidebarScroll.ScrollChanged += (_, e) => { if (e.VerticalChange != 0) cue.Hide(); };
     }
 
@@ -413,14 +413,14 @@ public partial class MainWindow
                     }, category: destination);
             });
         }
-        AddDestinations("add", "添加到分类");
+        AddDestinations("add", UiLanguage.T("添加到分类"));
         if (source is { } category)
         {
-            AddDestinations("move", "移动到分类");
+            AddDestinations("move", UiLanguage.T("移动到分类"));
             if (items.Length == 1)
-                menu.AddItem($"设为 '{category}' 的分类图标",
-                    () => Run(new("category_icon", paths, category), "设置分类图标"), category: current);
-            menu.AddItem($"从分类 '{category}' 移出", () => Run(new("remove", paths, category), "从分类移出"), category: current);
+                menu.AddItem(UiLanguage.F("设为 '{0}' 的分类图标", category),
+                    () => Run(new("category_icon", paths, category), UiLanguage.T("设置分类图标")), category: current);
+            menu.AddItem(UiLanguage.F("从分类 '{0}' 移出", category), () => Run(new("remove", paths, category), UiLanguage.T("从分类移出")), category: current);
         }
         menu.AddSeparator();
         void Tags(string action, string title, string label, string previous = "")
@@ -430,25 +430,25 @@ public partial class MainWindow
         }
         if (items.Length == 1 && !selecting)
         {
-            menu.AddItem("设置/修改关键词...", () => Tags("tags", "设置关键词", "输入关键词 (多个词用空格隔开):", items[0].Keywords));
-            menu.AddItem("批量选择...", () => { SetSelection(true); selected.Add(items[0]); RefreshSelection(); });
+            menu.AddItem(UiLanguage.T("设置/修改关键词..."), () => Tags("tags", UiLanguage.T("设置关键词"), UiLanguage.T("输入关键词 (多个词用空格隔开):"), items[0].Keywords));
+            menu.AddItem(UiLanguage.T("批量选择..."), () => { SetSelection(true); selected.Add(items[0]); RefreshSelection(); });
         }
         else
         {
-            menu.AddItem("批量添加关键词...", () => Tags("add_tags", "批量添加关键词", "请输入关键词："));
-            menu.AddItem("批量移除关键词...", () => Tags("remove_tags", "批量移除关键词", "请输入关键词："));
+            menu.AddItem(UiLanguage.T("批量添加关键词..."), () => Tags("add_tags", UiLanguage.T("批量添加关键词"), UiLanguage.T("请输入关键词：")));
+            menu.AddItem(UiLanguage.T("批量移除关键词..."), () => Tags("remove_tags", UiLanguage.T("批量移除关键词"), UiLanguage.T("请输入关键词：")));
         }
         menu.AddSeparator();
-        menu.AddItem(items.Length == 1 ? "彻底删除此表情" : "批量删除", () => Delete(items));
-        menu.AddItem("导出...", () => ExportFiles(items));
+        menu.AddItem(items.Length == 1 ? UiLanguage.T("彻底删除此表情") : UiLanguage.T("批量删除"), () => Delete(items));
+        menu.AddItem(UiLanguage.T("导出..."), () => ExportFiles(items));
         if (items.Length == 1)
         {
             menu.AddSeparator();
-            menu.AddItem("在资源管理器中显示", () => Reveal(items[0].Path));
-            menu.AddItem("复制文件路径", () =>
+            menu.AddItem(UiLanguage.T("在资源管理器中显示"), () => Reveal(items[0].Path));
+            menu.AddItem(UiLanguage.T("复制文件路径"), () =>
             {
                 try { Clipboard.SetText(items[0].Path); }
-                catch (System.Runtime.InteropServices.ExternalException) { FluentDialog.ShowMessage(this, library, "复制失败", "无法复制文件路径"); }
+                catch (System.Runtime.InteropServices.ExternalException) { FluentDialog.ShowMessage(this, library, UiLanguage.T("复制失败"), UiLanguage.T("无法复制文件路径")); }
             });
         }
         return menu;
@@ -457,23 +457,23 @@ public partial class MainWindow
     private void Reveal(string path)
     {
         try { Process.Start("explorer.exe", $"/select,\"{path}\""); }
-        catch (System.ComponentModel.Win32Exception error) { FluentDialog.ShowMessage(this, library, "在资源管理器中显示", error.Message); }
+        catch (System.ComponentModel.Win32Exception error) { FluentDialog.ShowMessage(this, library, UiLanguage.T("在资源管理器中显示"), error.Message); }
     }
 
     private void Delete(Sticker[] items)
     {
         if (items.Length == 0) return;
-        if (!FluentDialog.Confirm(this, library, "确认删除", $"确定要彻底删除这 {items.Length} 张表情吗？")) return;
-        Run(new("delete", items.Select(item => item.Path).ToArray()), "确认删除");
+        if (!FluentDialog.Confirm(this, library, UiLanguage.T("确认删除"), UiLanguage.F("确定要彻底删除这 {0} 张表情吗？", items.Length))) return;
+        Run(new("delete", items.Select(item => item.Path).ToArray()), UiLanguage.T("确认删除"));
     }
 
     private string? ChooseFolder(string title) => FolderPicker.Choose(this, title);
 
     private void ExportFiles(Sticker[] items)
     {
-        if (items.Length > 0 && ChooseFolder("选择导出文件夹") is { } folder)
-            Run(new("export_files", items.Select(item => item.Path).ToArray(), Value: folder), "导出...", reload: false,
-                completed: result => FluentDialog.ShowMessage(this, library, "导出完成", $"成功导出 {result.Count} 张表情"));
+        if (items.Length > 0 && ChooseFolder(UiLanguage.T("选择导出文件夹")) is { } folder)
+            Run(new("export_files", items.Select(item => item.Path).ToArray(), Value: folder), UiLanguage.T("导出..."), reload: false,
+                completed: result => FluentDialog.ShowMessage(this, library, UiLanguage.T("导出完成"), UiLanguage.F("成功导出 {0} 张表情", result.Count)));
     }
 
     internal Task ImportFiles(string[] paths, string? category)
@@ -489,21 +489,21 @@ public partial class MainWindow
     {
         ActivityProgress.SetWaiting(waiting);
         if (waiting > 0 && ActivityProgress.Visibility != Visibility.Visible)
-            GalleryNotice.Show("已加入导入队列", $"等待中的任务：{waiting}");
+            GalleryNotice.Show(UiLanguage.T("已加入导入队列"), UiLanguage.F("等待中的任务：{0}", waiting));
     }
 
     private async Task RunImport(ImportRequest request)
     {
         var writer = commands!;
         bool showProgress = request.IsBatch || request.IsLink;
-        var title = request.IsLink ? "下载失败" : "导入失败";
+        var title = request.IsLink ? UiLanguage.T("下载失败") : UiLanguage.T("导入失败");
         using var operation = galleryWork.Begin(LeavePolicy.CancelAndWait,
             showProgress ? ActivityProgress.ShowCancelling : null);
         if (request.IsLink)
-            ActivityProgress.Begin("正在下载", "正在从网络获取图片，请稍候…", Cancel, imports.WaitingCount);
+            ActivityProgress.Begin(UiLanguage.T("正在下载"), UiLanguage.T("正在从网络获取图片，请稍候…"), Cancel, imports.WaitingCount);
         else if (request.IsBatch)
-            ActivityProgress.Begin("正在导入", request.ContainsFolder ? "正在扫描文件夹…" :
-                $"准备导入 {request.FileCount} 个文件…", Cancel, imports.WaitingCount);
+            ActivityProgress.Begin(UiLanguage.T("正在导入"), request.ContainsFolder ? UiLanguage.T("正在扫描文件夹…") :
+                UiLanguage.F("准备导入 {0} 个文件…", request.FileCount), Cancel, imports.WaitingCount);
         LibraryResult? result = null;
         string? error = null;
         try
@@ -540,9 +540,9 @@ public partial class MainWindow
         if (LibraryBusy || inboxWork.IsBusy || commands is null || GalleryScroll.IsMiddleScrolling || ready.Length == 0 ||
             (IsVisible && !OnGalleryPage))
             return false;
-        var result = await RunAction(new("import_inbox", InboxFiles: ready), "收件箱自动导入", background: true);
+        var result = await RunAction(new("import_inbox", InboxFiles: ready), UiLanguage.T("收件箱自动导入"), background: true);
         if (result is { Count: > 0 } && OnGalleryPage)
-            GalleryNotice.Show("收件箱自动导入完成", $"成功添加 {result.Count} 个表情包", slideFromRight: true);
+            GalleryNotice.Show(UiLanguage.T("收件箱自动导入完成"), UiLanguage.F("成功添加 {0} 个表情包", result.Count), slideFromRight: true);
         if (result?.Warnings is { Length: > 0 } warnings) Trace.TraceWarning("Inbox: {0}", string.Join(Environment.NewLine, warnings));
         return true;
     }
@@ -551,7 +551,7 @@ public partial class MainWindow
     {
         if (result.Cancelled > 0)
         {
-            GalleryNotice.Show("导入已取消", "已完成的图片已保留\n" + FormatImportResult(result));
+            GalleryNotice.Show(UiLanguage.T("导入已取消"), UiLanguage.T("已完成的图片已保留\n") + FormatImportResult(result));
             return;
         }
         if (result.FolderStats is { } stats)
@@ -564,34 +564,34 @@ public partial class MainWindow
             var summary = FormatImportResult(result);
             if (result.Warnings is { Length: > 0 } warnings)
                 summary += Environment.NewLine + string.Join(Environment.NewLine, warnings);
-            GalleryNotice.Show("部分文件处理失败", summary, warning: true);
+            GalleryNotice.Show(UiLanguage.T("部分文件处理失败"), summary, warning: true);
         }
-        else if (batch) GalleryNotice.Show("导入完成", FormatImportResult(result), slideFromRight: result.Count > 0);
-        else if (result.Count > 0) GalleryNotice.Show("导入完成", $"成功添加了 {result.Count} 个表情包", slideFromRight: true);
-        else if (result.Skipped > 0) GalleryNotice.Show("导入完成", "该图片已存在，已跳过保存");
+        else if (batch) GalleryNotice.Show(UiLanguage.T("导入完成"), FormatImportResult(result), slideFromRight: result.Count > 0);
+        else if (result.Count > 0) GalleryNotice.Show(UiLanguage.T("导入完成"), UiLanguage.F("成功添加了 {0} 个表情包", result.Count), slideFromRight: true);
+        else if (result.Skipped > 0) GalleryNotice.Show(UiLanguage.T("导入完成"), UiLanguage.T("该图片已存在，已跳过保存"));
     }
 
     private static string FormatImportResult(LibraryResult result) =>
-        $"成功导入 {result.Count} 张，跳过 {result.Skipped} 张，失败 {result.Failed} 张。";
+        UiLanguage.F("成功导入 {0} 张，跳过 {1} 张，失败 {2} 张。", result.Count, result.Skipped, result.Failed);
 
     internal static string FormatFolderImportResult(LibraryResult result, FolderImportStats stats)
     {
         var details = new List<string>
         {
-            $"文件夹：{stats.FolderName}",
-            $"扫描文件总数：{stats.TotalFiles}",
-            $"其中图片文件：{stats.ImageCount}",
-            $"成功导入：{result.Count}",
-            $"重复跳过：{result.Skipped}",
-            $"解析失败：{result.Failed}",
-            $"忽略非图片文件：{stats.NonImages}",
-            $"扫描子文件夹：{stats.Subdirs}",
+            UiLanguage.F("文件夹：{0}", stats.FolderName),
+            UiLanguage.F("扫描文件总数：{0}", stats.TotalFiles),
+            UiLanguage.F("其中图片文件：{0}", stats.ImageCount),
+            UiLanguage.F("成功导入：{0}", result.Count),
+            UiLanguage.F("重复跳过：{0}", result.Skipped),
+            UiLanguage.F("解析失败：{0}", result.Failed),
+            UiLanguage.F("忽略非图片文件：{0}", stats.NonImages),
+            UiLanguage.F("扫描子文件夹：{0}", stats.Subdirs),
         };
         if (stats.Issues is { Length: > 0 } issues)
         {
             details.Add("");
             details.AddRange(issues);
-            if (stats.IssueCount > issues.Length) details.Add($"另有 {stats.IssueCount - issues.Length} 条错误");
+            if (stats.IssueCount > issues.Length) details.Add(UiLanguage.F("另有 {0} 条错误", stats.IssueCount - issues.Length));
         }
         return string.Join(Environment.NewLine, details);
     }
@@ -599,22 +599,22 @@ public partial class MainWindow
     private void ShowFolderImportResult(LibraryResult result, FolderImportStats stats)
     {
         if (offscreen) return;
-        var dialog = new FluentDialog(this, library, "文件夹导入完成", 480);
+        var dialog = new FluentDialog(this, library, UiLanguage.T("文件夹导入完成"), 480);
         dialog.AddMessage(FormatFolderImportResult(result, stats));
-        dialog.Button("确定", dialog.Close, primary: true);
+        dialog.Button(UiLanguage.T("确定"), dialog.Close, primary: true);
         dialog.ShowModal();
     }
 
     private void ShowPackageImportResult(LibraryResult result)
     {
-        if (!offscreen) FluentDialog.ShowMessage(this, library, "导入完成", FormatImportResult(result));
+        if (!offscreen) FluentDialog.ShowMessage(this, library, UiLanguage.T("导入完成"), FormatImportResult(result));
     }
 
     private async void ImportClipboard()
     {
         try { await ImportClipboardData(Clipboard.GetDataObject(), Clipboard.GetImage); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException)
-        { ReportIssue("导入失败", error.Message, MessageBoxImage.Error, inline: true); }
+        { ReportIssue(UiLanguage.T("导入失败"), error.Message, MessageBoxImage.Error, inline: true); }
     }
 
     internal async Task ImportClipboardData(IDataObject? data, Func<BitmapSource?> getBitmap)

@@ -1,6 +1,7 @@
 <UserControl x:Class="SuzuEmojy.Windows.ExternalStickerPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:SuzuEmojy.Windows"
              xmlns:fluent="clr-namespace:SuzuEmojy.Windows.Controls"
              UseLayoutRounding="True">
   <UserControl.Resources>
@@ -33,8 +34,8 @@
           <StackPanel>
             <TextBlock x:Name="CleanupWarning" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" Margin="0,0,0,8"/>
             <WrapPanel>
-              <Button x:Name="CancelCleanup" Content="取消" Style="{StaticResource FluentPushButton}" Margin="0,0,8,0"/>
-              <Button x:Name="ConfirmCleanup" Content="移到回收站" Style="{StaticResource FluentPushButton}"/>
+              <Button x:Name="CancelCleanup" Content="{loc:LocalizedText '取消'}" Style="{StaticResource FluentPushButton}" Margin="0,0,8,0"/>
+              <Button x:Name="ConfirmCleanup" Content="{loc:LocalizedText '移到回收站'}" Style="{StaticResource FluentPushButton}"/>
             </WrapPanel>
           </StackPanel>
         </Border>

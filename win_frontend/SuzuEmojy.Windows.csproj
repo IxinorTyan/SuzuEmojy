@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="../ico.ico" Link="ico.ico" />
+    <EmbeddedResource Include="Localization/*.json" LogicalName="SuzuEmojy.Windows.Localization.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="SuzuEmojy.Windows.Tests" />
     <InternalsVisibleTo Include="SuzuEmojy.LibraryRefurbisher" />
     <PackageReference Include="QRCoder" Version="1.6.0" />

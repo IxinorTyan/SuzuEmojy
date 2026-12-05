@@ -45,6 +45,12 @@ public partial class MainWindow : Window
         this.offscreen = offscreen;
         imports = new(RunImport, UpdateImportQueueCount);
         InitializeComponent();
+        SearchHint.Text = UiLanguage.T("搜索表情关键词...");
+        System.Windows.Automation.AutomationProperties.SetName(Search, SearchHint.Text);
+        System.Windows.Automation.AutomationProperties.SetName(Cards, UiLanguage.T("全部表情"));
+        SelectAll.Content = UiLanguage.T("全选");
+        SelectionActions.Content = UiLanguage.T("批量操作");
+        LeaveSelection.Content = UiLanguage.T("退出多选");
         sidebarExits = new(SidebarMotionLayer);
         SetupPageTransitions();
         layoutSave.Tick += (_, _) => FlushLayoutSettings();
@@ -72,23 +78,23 @@ public partial class MainWindow : Window
             e.Handled = ApplySidebarWheel(e.Delta, Keyboard.Modifiers, e.GetPosition(SidebarScroll));
         SidebarSplitter.DragCompleted += (_, e) => { if (!e.Canceled) SaveSidebarWidth(); };
 
-        AddCaption("minimize", "最小化", () => WindowState = WindowState.Minimized);
-        var max = AddCaption("maximize", "最大化", () =>
+        AddCaption("minimize", UiLanguage.T("最小化"), () => WindowState = WindowState.Minimized);
+        var max = AddCaption("maximize", UiLanguage.T("最大化"), () =>
             WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized);
-        var close = AddCaption("close", "关闭", Close);
+        var close = AddCaption("close", UiLanguage.T("关闭"), Close);
         close.MouseEnter += (_, _) => { close.Foreground = Brushes.White; close.Background = FluentTheme.Brush("#C42B1C"); };
         close.MouseLeave += (_, _) => { close.SetResourceReference(ForegroundProperty, "Ink"); close.Background = Brushes.Transparent; };
         StateChanged += (_, _) => {
             max.Content = FluentGlyph.Create(WindowState == WindowState.Maximized ? "restore" : "maximize", 14, max);
         };
 
-        multiSelectButton = AddTool("tiles", "批量选择", () => SetSelection(!selecting));
+        multiSelectButton = AddTool("tiles", UiLanguage.T("批量选择"), () => SetSelection(!selecting));
         multiSelectButton.Visibility =
             library.Flag("show_multi_select_button", true) ? Visibility.Visible : Visibility.Collapsed;
-        filterButton = AddTool("filter", "筛选", null, active: true);
-        similarityButton = AddTool("search", "感知哈希去重", commands is null ? null : ShowSimilarity);
-        exchangeButton = AddTool("share", "导入导出", commands is null ? null : ShowExchange);
-        settingsButton = AddTool("settings", "设置", commands is null ? null : ShowSettings);
+        filterButton = AddTool("filter", UiLanguage.T("筛选"), null, active: true);
+        similarityButton = AddTool("search", UiLanguage.T("感知哈希去重"), commands is null ? null : ShowSimilarity);
+        exchangeButton = AddTool("share", UiLanguage.T("导入导出"), commands is null ? null : ShowExchange);
+        settingsButton = AddTool("settings", UiLanguage.T("设置"), commands is null ? null : ShowSettings);
         settingsButton.Visibility =
             library.Flag("show_setting_button", true) ? Visibility.Visible : Visibility.Collapsed;
         filters = CreateFilterMenu(filterButton);
@@ -150,15 +156,15 @@ public partial class MainWindow : Window
     private MenuItem[] CreateFilterMenu(Button button)
     {
         var menu = new FluentMenu(MenuPalette) { PlacementTarget = button };
-        var noKeywords = menu.AddItem("无关键词", FilterGallery, checkable: true);
+        var noKeywords = menu.AddItem(UiLanguage.T("无关键词"), FilterGallery, checkable: true);
         menu.AddSeparator();
-        var unclassified = menu.AddItem("未分类", FilterGallery, checkable: true);
+        var unclassified = menu.AddItem(UiLanguage.T("未分类"), FilterGallery, checkable: true);
         menu.AddSeparator();
-        var animated = menu.AddItem("动图", FilterGallery, checkable: true);
-        var still = menu.AddItem("静态图片", FilterGallery, checkable: true);
+        var animated = menu.AddItem(UiLanguage.T("动图"), FilterGallery, checkable: true);
+        var still = menu.AddItem(UiLanguage.T("静态图片"), FilterGallery, checkable: true);
         MenuItem[] options = [noKeywords, unclassified, animated, still];
         var clearSeparator = menu.AddSeparator();
-        var clear = menu.AddItem("清除筛选", () =>
+        var clear = menu.AddItem(UiLanguage.T("清除筛选"), () =>
         {
             foreach (var item in options) item.IsChecked = false;
             FilterGallery();
@@ -281,14 +287,15 @@ public partial class MainWindow : Window
 
     private Button CreateCategoryButton(Category category)
     {
+        string displayName = category.Name is "全部表情" or "新建分类" ? UiLanguage.T(category.Name) : category.Name;
         int size = gridCategories ? CategoryGridSize(library) : library.Number("sidebar_icon_size", 20, 12, 40);
         var button = new Button {
             Style = (Style)FindResource("FluentCategoryButton"), Height = gridCategories ? double.NaN : 52,
             Width = double.NaN, Margin = gridCategories ? new Thickness(3) : new Thickness(0, 2, 0, 2),
-            HorizontalAlignment = HorizontalAlignment.Stretch, ToolTip = category.Name,
+            HorizontalAlignment = HorizontalAlignment.Stretch, ToolTip = displayName,
             IsEnabled = category.Name != "新建分类" || commands is not null
         };
-        System.Windows.Automation.AutomationProperties.SetName(button, category.Name);
+        System.Windows.Automation.AutomationProperties.SetName(button, displayName);
         ToolTipService.SetIsEnabled(button, iconsOnly && library.Flag("show_sidebar_tooltip", true));
         // Align rows to the left without interfering with the button hit region.
         var row = new StackPanel { Orientation = Orientation.Horizontal,
@@ -297,7 +304,7 @@ public partial class MainWindow : Window
         row.Children.Add(CategoryIcon.Create(category, size, button, gridCategories ? 200 : size));
         if (!iconsOnly)
         {
-            var label = new TextBlock { Text = category.Name, FontSize = 12, Margin = new Thickness(6, 0, 0, 0),
+            var label = new TextBlock { Text = displayName, FontSize = 12, Margin = new Thickness(6, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
             row.Children.Add(label);
             row.SetBinding(FrameworkElement.WidthProperty, new Binding(nameof(ActualWidth)) { Source = button });
@@ -442,7 +449,7 @@ public partial class MainWindow : Window
 
     private void RefreshSelection()
     {
-        SelectionCount.Text = $"已选择 {selected.Count} 项";
+        SelectionCount.Text = string.Format(UiLanguage.T("已选择 {0} 项"), selected.Count);
         SelectionActions.IsEnabled = selected.Count > 0;
         gallery.ApplySelection(selected);
     }

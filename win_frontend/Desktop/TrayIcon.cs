@@ -51,10 +51,10 @@ internal sealed class TrayIcon : IDisposable
     internal static FluentMenu CreateMenu(FluentMenuPalette palette, Action show, Action settings, Action exit)
     {
         var menu = new FluentMenu(palette) { Placement = PlacementMode.MousePoint };
-        menu.AddItem("显示主面板", show);
-        menu.AddItem("设置", settings);
+        menu.AddItem(UiLanguage.T("显示主面板"), show);
+        menu.AddItem(UiLanguage.T("设置"), settings);
         menu.AddSeparator();
-        menu.AddItem("退出", exit);
+        menu.AddItem(UiLanguage.T("退出"), exit);
         return menu;
     }
 
@@ -101,10 +101,10 @@ internal sealed class TrayIcon : IDisposable
     }
 
     internal void NotifyPasteSkipped() =>
-        icon.ShowBalloonTip(4000, "未自动粘贴", "未能自动粘贴，请返回目标窗口手动粘贴。", Forms.ToolTipIcon.Info);
+        icon.ShowBalloonTip(4000, UiLanguage.T("未自动粘贴"), UiLanguage.T("未能自动粘贴，请返回目标窗口手动粘贴。"), Forms.ToolTipIcon.Info);
 
     internal void NotifyHotkeysUnavailable(string message) =>
-        icon.ShowBalloonTip(5000, "快捷键不可用", message, Forms.ToolTipIcon.Warning);
+        icon.ShowBalloonTip(5000, UiLanguage.T("快捷键不可用"), message, Forms.ToolTipIcon.Warning);
 
     internal void NotifyLibraryMaintenance(string title, string message, bool failed) =>
         icon.ShowBalloonTip(5000, title, message, failed ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info);

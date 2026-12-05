@@ -79,23 +79,23 @@ public partial class ExternalStickerPage : UserControl
         masonry = new(Scroller, Tiles, item => item.Width > 0 && item.Height > 0 ? (double)item.Height / item.Width : 1, MakeTile);
         masonry.Attach();
         masonry.ViewportChanged += RequestVisible;
-        PreviewTitle.Text = telegram ? "贴纸详细预览" : "表情详细预览";
+        PreviewTitle.Text = telegram ? UiLanguage.T("贴纸详细预览") : UiLanguage.T("表情详细预览");
         SizeChanged += (_, e) => UpdateInspectorLayout(e.NewSize.Width);
 
         if (telegram)
         {
-            sourceLink = TextField("贴纸包链接或包名");
+            sourceLink = TextField(UiLanguage.T("贴纸包链接或包名"));
             sourceLink.MaxLength = 1024;
             token = new PasswordBox { Style = (Style)FindResource("FluentPasswordField"), Width = 172, MaxLength = 256 };
             Field(ConnectionOptions, "Bot Token", token);
-            apiProxy = TextField("API 反代（可选，将接收 Bot Token）", ConnectionOptions);
+            apiProxy = TextField(UiLanguage.T("API 反代（可选，将接收 Bot Token）"), ConnectionOptions);
             apiProxy.MaxLength = 512;
-            networkProxy = TextField("本地代理", ConnectionOptions);
+            networkProxy = TextField(UiLanguage.T("本地代理"), ConnectionOptions);
             networkProxy.MaxLength = 512;
             networkProxy.ToolTip = "http://127.0.0.1:7890 / socks5://127.0.0.1:1080";
-            ButtonIn(Options, "解析贴纸包", () => _ = Parse(), primary: true);
+            ButtonIn(Options, UiLanguage.T("解析贴纸包"), () => _ = Parse(), primary: true);
             if (openBatch is not null)
-                ButtonIn(Options, "批量打包", () =>
+                ButtonIn(Options, UiLanguage.T("批量打包"), () =>
                 {
                     if (!busy && !left) openBatch(Request("batch_package") with { Value = null });
                 });
@@ -103,62 +103,62 @@ public partial class ExternalStickerPage : UserControl
             apiProxy.TextChanged += (_, _) => ClearResults();
             networkProxy.TextChanged += (_, _) => ClearResults();
             token.PasswordChanged += (_, _) => ClearResults();
-            ButtonIn(Options, "测试连通性", () => _ = TestConnection());
-            ButtonIn(Options, "高级配置", () => ConnectionOptions.Visibility = ConnectionOptions.Visibility == Visibility.Visible
+            ButtonIn(Options, UiLanguage.T("测试连通性"), () => _ = TestConnection());
+            ButtonIn(Options, UiLanguage.T("高级配置"), () => ConnectionOptions.Visibility = ConnectionOptions.Visibility == Visibility.Visible
                 ? Visibility.Collapsed : Visibility.Visible);
-            ButtonIn(ConnectionOptions, "恢复默认", ResetConnection);
-            format = Choice("auto", [("auto", "自动"), ("original", "原始格式"), ("png", "PNG"), ("gif", "GIF")]);
-            Field(Options, "下载格式", format);
-            zip = new CheckBox { Content = "打包为 ZIP 压缩文件", IsChecked = true, VerticalAlignment = VerticalAlignment.Center,
+            ButtonIn(ConnectionOptions, UiLanguage.T("恢复默认"), ResetConnection);
+            format = Choice("auto", [("auto", UiLanguage.T("自动")), ("original", UiLanguage.T("原始格式")), ("png", "PNG"), ("gif", "GIF")]);
+            Field(Options, UiLanguage.T("下载格式"), format);
+            zip = new CheckBox { Content = UiLanguage.T("打包为 ZIP 压缩文件"), IsChecked = true, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 17, 8, 8), Style = (Style)FindResource("FluentCheckBox") };
             Options.Children.Add(zip);
-            selectedActions.Add(ButtonIn(Actions, "下载所选", () => _ = Save(false, false), primary: true));
-            ButtonIn(Actions, "下载全部", () => _ = Save(true, false));
-            selectedActions.Add(ButtonIn(Actions, "入库所选", () => _ = Save(false, true)));
-            ButtonIn(Actions, "入库全部", () => _ = Save(true, true));
-            ButtonIn(Actions, "导出为资源包", () => _ = ExportTelegramPackage());
+            selectedActions.Add(ButtonIn(Actions, UiLanguage.T("下载所选"), () => _ = Save(false, false), primary: true));
+            ButtonIn(Actions, UiLanguage.T("下载全部"), () => _ = Save(true, false));
+            selectedActions.Add(ButtonIn(Actions, UiLanguage.T("入库所选"), () => _ = Save(false, true)));
+            ButtonIn(Actions, UiLanguage.T("入库全部"), () => _ = Save(true, true));
+            ButtonIn(Actions, UiLanguage.T("导出为资源包"), () => _ = ExportTelegramPackage());
         }
         else
         {
-            ButtonIn(Options, "选择 QQ 缓存目录…", () =>
+            ButtonIn(Options, UiLanguage.T("选择 QQ 缓存目录…"), () =>
             {
-                if (chooseFolder("选择 QQ 缓存目录") is { } folder) _ = Discover(folder);
+                if (chooseFolder(UiLanguage.T("选择 QQ 缓存目录")) is { } folder) _ = Discover(folder);
             });
-            ButtonIn(Options, "自动检测", () => _ = Discover(null));
+            ButtonIn(Options, UiLanguage.T("自动检测"), () => _ = Discover(null));
             Options.Children.Add(qqChoices);
-            scan = ButtonIn(Options, "扫描", () => _ = Scan(), primary: true);
+            scan = ButtonIn(Options, UiLanguage.T("扫描"), () => _ = Scan(), primary: true);
             scan.IsEnabled = false;
             category = new(palette, (Style)FindResource("FluentChoiceButton"), current ?? "", CategoryOptions(categories));
-            Field(Actions, "导入到", category);
+            Field(Actions, UiLanguage.T("导入到"), category);
             if (askCategory is not null)
-                ButtonIn(Actions, "新建分类", () =>
+                ButtonIn(Actions, UiLanguage.T("新建分类"), () =>
                 {
                     if (!busy && !left && cleanup is null && askCategory() is { } name)
                         _ = CreateImportCategory(name);
                 });
-            selectedActions.Add(ButtonIn(Actions, "导入所选", () => _ = Save(false, true), primary: true));
-            ButtonIn(Actions, "导入全部", () => _ = Save(true, true));
-            selectedActions.Add(ButtonIn(Actions, "导出所选", () => _ = Save(false, false)));
-            ButtonIn(Actions, "导出全部", () => _ = Save(true, false));
+            selectedActions.Add(ButtonIn(Actions, UiLanguage.T("导入所选"), () => _ = Save(false, true), primary: true));
+            ButtonIn(Actions, UiLanguage.T("导入全部"), () => _ = Save(true, true));
+            selectedActions.Add(ButtonIn(Actions, UiLanguage.T("导出所选"), () => _ = Save(false, false)));
+            ButtonIn(Actions, UiLanguage.T("导出全部"), () => _ = Save(true, false));
         }
-        outputFolder = TextField("保存路径");
+        outputFolder = TextField(UiLanguage.T("保存路径"));
         outputFolder.IsReadOnly = true;
         outputFolder.Text = folders?.Output ?? "";
-        ButtonIn(Options, "浏览…", () => SelectOutputFolder(forcePicker: true));
+        ButtonIn(Options, UiLanguage.T("浏览…"), () => SelectOutputFolder(forcePicker: true));
         if (details is not null)
         {
-            ButtonIn(Options, "操作日志", () => details.ShowLog(string.Join("\n\n", log), log.Clear));
-            ButtonIn(Options, "使用帮助", () => details.ShowHelp(telegram
-                ? "输入 Telegram 贴纸包链接或包名。没有配置默认 Bot Token 时，请在高级配置中填写。\n\n直连失败时可填写本地代理，或使用自己信任的 HTTPS API 反代。Bot Token 会发送给所填的 API 反代。"
-                : "请先登录过 QQ 并加载表情。自动检测没有找到账号时，可手动选择 QQ 聊天数据所在的文件夹。\n\n选择账号和缓存分类后点击扫描，再导入或导出表情。扫描到的缓存可能比 QQ 中显示的表情多。"));
+            ButtonIn(Options, UiLanguage.T("操作日志"), () => details.ShowLog(string.Join("\n\n", log), log.Clear));
+            ButtonIn(Options, UiLanguage.T("使用帮助"), () => details.ShowHelp(telegram
+                ? UiLanguage.T("输入 Telegram 贴纸包链接或包名。没有配置默认 Bot Token 时，请在高级配置中填写。\n\n直连失败时可填写本地代理，或使用自己信任的 HTTPS API 反代。Bot Token 会发送给所填的 API 反代。")
+                : UiLanguage.T("请先登录过 QQ 并加载表情。自动检测没有找到账号时，可手动选择 QQ 聊天数据所在的文件夹。\n\n选择账号和缓存分类后点击扫描，再导入或导出表情。扫描到的缓存可能比 QQ 中显示的表情多。")));
         }
         if (telegram) Options.Children.Add(ConnectionOptions);
-        ButtonIn(Actions, "全选", () => Select(stickers.Select(item => item.Index)));
-        if (telegram) ButtonIn(Actions, "反选", InvertSelection);
-        ButtonIn(Actions, "清空选择", () => Select([]));
+        ButtonIn(Actions, UiLanguage.T("全选"), () => Select(stickers.Select(item => item.Index)));
+        if (telegram) ButtonIn(Actions, UiLanguage.T("反选"), InvertSelection);
+        ButtonIn(Actions, UiLanguage.T("清空选择"), () => Select([]));
         if (!telegram)
         {
-            cleanupButton = ButtonIn(Actions, "删除所选缓存…", BeginCleanup);
+            cleanupButton = ButtonIn(Actions, UiLanguage.T("删除所选缓存…"), BeginCleanup);
             selectedActions.Add(cleanupButton);
             CancelCleanup.Click += (_, _) => CloseCleanup();
             ConfirmCleanup.Click += async (_, _) => await RecycleConfirmed();
@@ -170,7 +170,7 @@ public partial class ExternalStickerPage : UserControl
     {
         if (busy || left || cleanup is not null) return null;
         if (!forcePicker && Directory.Exists(outputFolder.Text)) return outputFolder.Text;
-        var folder = chooseFolder(telegram ? "选择下载文件夹" : "选择导出文件夹");
+        var folder = chooseFolder(telegram ? UiLanguage.T("选择下载文件夹") : UiLanguage.T("选择导出文件夹"));
         if (folder is null) return null;
         outputFolder.Text = folder;
         folders?.SaveOutput(folder);
@@ -215,8 +215,8 @@ public partial class ExternalStickerPage : UserControl
     {
         if (telegram || busy || left || cleanup is not null) return;
         name = name.Trim();
-        await Execute(new("create_category", Value: name), "正在新建分类…", LeavePolicy.FinishBeforeLeaving,
-            _ => Status.Text = $"已新建分类：{name}", reload: true, target: name);
+        await Execute(new("create_category", Value: name), UiLanguage.T("正在新建分类…"), LeavePolicy.FinishBeforeLeaving,
+            _ => Status.Text = UiLanguage.F("已新建分类：{0}", name), reload: true, target: name);
     }
 
     internal async Task DiscoverInitial()
@@ -236,13 +236,13 @@ public partial class ExternalStickerPage : UserControl
         directory = null;
         sources = [];
         SetQQOptions();
-        await Execute(new("qq_discover", Value: folder), "正在查找 QQ 缓存…", LeavePolicy.CancelOnLeave, result =>
+        await Execute(new("qq_discover", Value: folder), UiLanguage.T("正在查找 QQ 缓存…"), LeavePolicy.CancelOnLeave, result =>
         {
             directory = result.Destination;
             sources = result.Sources ?? [];
             SetQQOptions();
             if (remember && sources.Length != 0 && directory is not null) folders?.SaveSource(directory);
-            Status.Text = sources.Length > 0 ? directory : "未找到 QQ 缓存";
+            Status.Text = sources.Length > 0 ? directory : UiLanguage.T("未找到 QQ 缓存");
         });
     }
 
@@ -253,7 +253,7 @@ public partial class ExternalStickerPage : UserControl
         scan!.IsEnabled = sources.Length > 0;
         if (sources.Length == 0) return;
         account = Choice(sources[0].Key, sources.Select(item => (item.Key, item.Key)));
-        Field(qqChoices, "QQ 账号", account);
+        Field(qqChoices, UiLanguage.T("QQ 账号"), account);
         account.ValueChanged += SetQQKinds;
         SetQQKinds();
     }
@@ -263,7 +263,7 @@ public partial class ExternalStickerPage : UserControl
         if (qqChoices.Children.Count == 2) qqChoices.Children.RemoveAt(1);
         var choices = sources.First(source => source.Key == account!.Value).Options;
         kind = Choice(choices[0].Key, choices.Select(item => (item.Key, item.Label)));
-        Field(qqChoices, "缓存分类", kind);
+        Field(qqChoices, UiLanguage.T("缓存分类"), kind);
         kind.ValueChanged += ResetQQResults;
         ResetQQResults();
     }
@@ -283,21 +283,21 @@ public partial class ExternalStickerPage : UserControl
     {
         if (busy || left || telegram || kind is null || cleanup is not null) return;
         ClearResults();
-        await Execute(Request("scan"), "正在扫描 QQ 缓存…", LeavePolicy.CancelOnLeave, SetResults);
+        await Execute(Request("scan"), UiLanguage.T("正在扫描 QQ 缓存…"), LeavePolicy.CancelOnLeave, SetResults);
     }
 
     internal async Task Parse()
     {
         if (busy || left || !telegram) return;
         ClearResults();
-        await Execute(Request("parse") with { Value = sourceLink!.Text }, "正在解析贴纸包…", LeavePolicy.CancelOnLeave, SetResults);
+        await Execute(Request("parse") with { Value = sourceLink!.Text }, UiLanguage.T("正在解析贴纸包…"), LeavePolicy.CancelOnLeave, SetResults);
     }
 
     internal async Task TestConnection()
     {
         if (busy || left || !telegram) return;
-        await Execute(Request("test_connection"), "正在测试连通性…", LeavePolicy.CancelOnLeave,
-            _ => Status.Text = "Telegram 连接成功。");
+        await Execute(Request("test_connection"), UiLanguage.T("正在测试连通性…"), LeavePolicy.CancelOnLeave,
+            _ => Status.Text = UiLanguage.T("Telegram 连接成功。"));
     }
 
     private void ResetConnection()
@@ -306,7 +306,7 @@ public partial class ExternalStickerPage : UserControl
         token!.Clear();
         apiProxy!.Clear();
         networkProxy!.Clear();
-        Status.Text = "已恢复默认网络设置。";
+        Status.Text = UiLanguage.T("已恢复默认网络设置。");
     }
 
     private void ClearResults()
@@ -328,7 +328,7 @@ public partial class ExternalStickerPage : UserControl
         stickers = result.Items ?? [];
         if (stickers.Length == 0)
         {
-            Status.Text = telegram ? "贴纸包没有贴纸" : "未找到表情";
+            Status.Text = telegram ? UiLanguage.T("贴纸包没有贴纸") : UiLanguage.T("未找到表情");
             return;
         }
         Results.Visibility = Visibility.Visible;
@@ -348,7 +348,7 @@ public partial class ExternalStickerPage : UserControl
 
     private void UpdateSelection()
     {
-        Summary.Text = $"{(string.IsNullOrEmpty(packTitle) ? "" : packTitle + " · ")}共 {stickers.Length} 张，已选 {selected.Count} 张";
+        Summary.Text = (string.IsNullOrEmpty(packTitle) ? "" : packTitle + " · ") + UiLanguage.F("共 {0} 张，已选 {1} 张", stickers.Length, selected.Count);
         foreach (var action in selectedActions) action.IsEnabled = selected.Count > 0;
         foreach (var tile in masonry.Realized.Values.OfType<StickerResultTile>())
             tile.SetSelected(selected.Contains(tile.Item.Index));
@@ -364,10 +364,10 @@ public partial class ExternalStickerPage : UserControl
             Regex.IsMatch(id.Split('.')[0].TrimEnd(), @"\A(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)\z",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
         {
-            Status.Text = "资源包 ID 不能作为收藏夹名称或 ZIP 文件名。";
+            Status.Text = UiLanguage.T("资源包 ID 不能作为收藏夹名称或 ZIP 文件名。");
             return;
         }
-        if (chooseFolder("选择资源包保存目录") is not { } folder) return;
+        if (chooseFolder(UiLanguage.T("选择资源包保存目录")) is not { } folder) return;
         var path = Path.Combine(folder, id + ".zip");
         bool overwrite = File.Exists(path);
         if (overwrite && !packagePrompts.ConfirmOverwrite(path)) return;
@@ -375,10 +375,10 @@ public partial class ExternalStickerPage : UserControl
         await Execute(Request("single_package", stickers) with
         {
             PackageId = id, Destination = folder, SourceUrl = packUrl, OverwritePackage = overwrite
-        }, "正在导出资源包…", LeavePolicy.FinishBeforeLeaving, result =>
+        }, UiLanguage.T("正在导出资源包…"), LeavePolicy.FinishBeforeLeaving, result =>
         {
             exported = true;
-            var summary = $"处理成功 {result.Count + result.Skipped} 张，重复合并 {result.Skipped} 张，获取失败跳过 {result.Failed} 张。";
+            var summary = UiLanguage.F("处理成功 {0} 张，重复合并 {1} 张，获取失败跳过 {2} 张。", result.Count + result.Skipped, result.Skipped, result.Failed);
             Status.Text = string.Join("\n", new[] { $"ID: {id}", summary, result.Destination }
                 .Concat(result.Warnings ?? []));
         }, reload: true, target: id);
@@ -400,14 +400,14 @@ public partial class ExternalStickerPage : UserControl
                 ? Request("import") with { Category = target, Paths = items.Select(item => item.Id).ToArray() }
                 : Request("export", items) with { Destination = destination };
         bool exporting = !import && !telegram;
-        var activity = import ? "正在导入…" : exporting ? "正在导出…" : "正在下载…";
+        var activity = import ? UiLanguage.T("正在导入…") : exporting ? UiLanguage.T("正在导出…") : UiLanguage.T("正在下载…");
         var policy = exporting ? LeavePolicy.CancelAndWait : LeavePolicy.FinishBeforeLeaving;
         await Execute(command, activity, policy, result =>
         {
             string summary = import
-                ? $"导入 {result.Count} 张，重复 {result.Skipped} 张，失败 {result.Failed} 张"
-                : $"{(exporting ? "导出" : "下载")} {result.Count} 张，失败 {result.Failed} 张";
-            if (result.Cancelled > 0) summary = "导出已取消，" + summary;
+                ? UiLanguage.F("导入 {0} 张，重复 {1} 张，失败 {2} 张", result.Count, result.Skipped, result.Failed)
+                : UiLanguage.F(exporting ? "导出 {0} 张，失败 {1} 张" : "下载 {0} 张，失败 {1} 张", result.Count, result.Failed);
+            if (result.Cancelled > 0) summary = UiLanguage.T("导出已取消，") + summary;
             Status.Text = string.Join("\n", new[] { summary, result.Destination }.Concat(result.Warnings ?? [])
                 .Where(text => !string.IsNullOrEmpty(text)));
         }, reload: import, target: target);
@@ -427,11 +427,11 @@ public partial class ExternalStickerPage : UserControl
                 if (operation.Token.IsCancellationRequested) return;
                 Work.Report(update.Phase switch
                 {
-                    "download" => update with { Detail = $"正在下载：{update.Current} / {update.Total}" },
+                    "download" => update with { Detail = UiLanguage.F("正在下载：{0} / {1}", update.Current, update.Total) },
                     "export" => update with { Detail = update.Total > 0
-                        ? $"正在打包：{update.Current} / {update.Total}" : "正在打包…" },
-                    "qq_export" => update with { Detail = $"正在导出：{update.Current} / {update.Total}" },
-                    "qq_recycle" => update with { Detail = $"正在清理：{update.Current} / {update.Total}" },
+                        ? UiLanguage.F("正在打包：{0} / {1}", update.Current, update.Total) : "正在打包…" },
+                    "qq_export" => update with { Detail = UiLanguage.F("正在导出：{0} / {1}", update.Current, update.Total) },
+                    "qq_recycle" => update with { Detail = UiLanguage.F("正在清理：{0} / {1}", update.Current, update.Total) },
                     _ => update
                 });
             });
@@ -457,7 +457,7 @@ public partial class ExternalStickerPage : UserControl
         catch (Exception)
         {
             if (!left) Status.Text = command.Action == "create_category"
-                ? "新建分类失败，请检查名称是否已存在或不合法。" : "操作失败，请重试";
+                ? UiLanguage.T("新建分类失败，请检查名称是否已存在或不合法。") : UiLanguage.T("操作失败，请重试");
             if (!left) RecordLog(activity);
         }
         finally

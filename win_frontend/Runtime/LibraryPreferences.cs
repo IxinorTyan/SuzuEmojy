@@ -52,6 +52,7 @@ internal static class LibraryPreferences
 
     private static bool Valid(string key, object value) => key switch
     {
+        "language" => value is string language && UiLanguage.IsSupported(language),
         "appearance_mode" => value is "system" or "light" or "dark",
         "light_theme_key" or "dark_theme_key" => value is string theme && LibraryPalettes.Contains(theme),
         "always_on_top" or "hide_main_after_paste" or "show_setting_button" or "show_multi_select_button"

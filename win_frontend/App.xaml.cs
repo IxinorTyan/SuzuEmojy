@@ -64,6 +64,7 @@ public partial class App : Application
                 var snapshot = LibrarySnapshotReader.Read(data, CancellationToken.None);
                 return (snapshot, StartupLibraryMigration.FindMisplaced(install, snapshot, autostart, customData));
             });
+            UiLanguage.Initialize(library.String("language", "zh"));
             var commands = new LibraryCommands(root, data);
             var window = new MainWindow(library, commands: commands);
             window.StartupRegistration = LoginStartup.ForCurrentProcess(customData ? data : null, install.Launcher);

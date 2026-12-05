@@ -15,6 +15,12 @@ internal static class FluentInputTests
     internal static async Task Run()
     {
         CheckKeyboard();
+        CheckLocalizedDialogs();
+        Require(UiLanguage.Load("en").Translate("语言 (Language)") == "Language" &&
+            UiLanguage.Load("ja").Translate("语言 (Language)") == "言語 (Language)" &&
+            UiLanguage.Load("zh_TW").Translate("语言 (Language)") == "語言 (Language)", "All legacy language codes must load embedded resources.");
+        Require(UiLanguage.Load("invalid").Code == "zh" && UiLanguage.Load("en").Translate("unknown test key") == "unknown test key",
+            "Unsupported languages and missing keys must fall back safely.");
         var content = new Canvas { Height = 2500 };
         var scroll = CreateScroll(content);
         Layout(scroll);
@@ -183,6 +189,41 @@ internal static class FluentInputTests
         scroll.AdvanceFrame(.025, 400);
         at(wheelStart + 50);
         Require(!scroll.IsContinuousScrolling, "Stopping the gesture must discard pending autoscroll.");
+    }
+
+    private static void CheckLocalizedDialogs()
+    {
+        var window = new Window();
+        var library = new LibrarySnapshot(new(), new()
+        {
+            ["white"] = new Palette("white", new Colors("#0078D4", "#FFFFFF"),
+                new Colors("#0078D4", "#202020"))
+        }, [], [], []);
+        try
+        {
+            foreach (var code in new[] { "en", "ja", "zh_TW" })
+            {
+                UiLanguage.Initialize(code);
+                const string userCategory = "新建分类";
+                var title = UiLanguage.T("新建分类");
+                var label = UiLanguage.T("请输入分类名称：");
+                var localized = FluentDialog.CreateTextInput(window, library, title, label,
+                    userCategory, false, out var field, out _);
+                try
+                {
+                    Require(title != "新建分类" && label != "请输入分类名称：" &&
+                        localized.Title == title &&
+                        localized.Body.Children.OfType<TextBlock>().First().Text == label,
+                        "The category dialog must use the original 1.x translations.");
+                    Require(field.Text == userCategory && FluentDialog.TextValue(field) == userCategory,
+                        "User category names must not be translated.");
+                    Require(UiLanguage.T("重命名") == "重命名",
+                        "The restoration must leave untranslated 1.x labels unchanged.");
+                }
+                finally { localized.Close(); }
+            }
+        }
+        finally { UiLanguage.Initialize("zh"); window.Close(); }
     }
 
     private static void CheckKeyboard()
