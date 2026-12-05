@@ -54,6 +54,7 @@ internal sealed class VirtualGallery : IDisposable
     private bool disposed;
     private int size;
     internal IReadOnlyList<Sticker> Items => items;
+    internal Action? HoverLeft { get; set; }
     internal event Action? SizeChanged;
     internal event Action<int>? ZoomChanged;
     internal int CardSize => size;
@@ -421,8 +422,9 @@ internal sealed class VirtualGallery : IDisposable
         button.SetResourceReference(FrameworkElement.StyleProperty, "FluentGalleryCardButton");
         System.Windows.Automation.AutomationProperties.SetName(button, item.Name);
         var card = new Card(item, button, frame, mark, image);
+        FluentMotion.Press(button, frame);
         button.MouseEnter += (_, _) => { if (!scroll.IsContinuousScrolling) hover(card.Item, button); };
-        button.MouseLeave += (_, _) => unhover();
+        button.MouseLeave += (_, _) => { if (HoverLeft is { } leave) leave(); else unhover(); };
         button.Click += (_, _) => { unhover(); activate(card.Item); };
         // Create lazily and retain it only on the currently realized card.
         if (ContextMenuFor is not null) button.ContextMenuOpening += (_, args) =>
@@ -449,13 +451,21 @@ internal sealed class VirtualGallery : IDisposable
     {
         var picked = selection.Contains(item);
         if (card.Picked == picked) return;
+        bool changed = card.Picked.HasValue;
         card.Picked = picked;
         if (picked) card.Surface.SetResourceReference(Border.BackgroundProperty, "SelectionSurface");
         else card.Surface.Background = Brushes.Transparent;
         card.Surface.BorderThickness = new Thickness(picked ? 2 : 1);
         if (picked) card.Surface.SetResourceReference(Border.BorderBrushProperty, "Accent");
         else card.Surface.BorderBrush = Brushes.Transparent;
-        ((Border)card.Mark.Parent).Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
+        var badge = (Border)card.Mark.Parent;
+        badge.Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
+        FluentMotion.Fade(badge, picked ? 1 : 0, 0, false);
+        if (picked && changed && FluentMotion.VisibleMotion(card.Button))
+        {
+            FluentMotion.Fade(badge, 0, 0, false);
+            FluentMotion.Fade(badge, 1, 110, true);
+        }
     }
 
     private void EnsureThumbnail(Card card, int pixels)

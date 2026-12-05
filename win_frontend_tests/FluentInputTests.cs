@@ -43,6 +43,8 @@ internal static class FluentInputTests
         Require(UiLanguage.Load("invalid").Code == "zh" && UiLanguage.Load("en").Translate("unknown test key") == "unknown test key",
             "Unsupported languages and missing keys must fall back safely.");
         await CheckQuickPanelExit();
+        CheckSwitchMotion();
+        CheckNoticePriority();
         var content = new Canvas { Height = 2500 };
         var scroll = CreateScroll(content);
         Layout(scroll);
@@ -309,6 +311,33 @@ internal static class FluentInputTests
 
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern int GetWindowLongW(nint window, int index);
+
+    private static void CheckNoticePriority()
+    {
+        var notice = new InlineNotice();
+        notice.SetValue(FluentMotion.DisabledProperty, true);
+        notice.Show("图库维护未完成", "请保留旧图库备份。", warning: true, persistent: true);
+        notice.ShowCopyConfirmation("已复制表情", "可使用 Ctrl+V 粘贴。");
+        Require(System.Windows.Automation.AutomationProperties.GetName(notice).Contains("请保留旧图库备份"),
+            "Copy confirmation must not replace recovery advice.");
+        notice.Dismiss();
+        notice.ShowCopyConfirmation("已复制表情", "可使用 Ctrl+V 粘贴。");
+        Require(System.Windows.Automation.AutomationProperties.GetName(notice).Contains("已复制表情"),
+            "Copy confirmation must resume after the warning is dismissed.");
+        notice.Dismiss();
+    }
+
+    private static void CheckSwitchMotion()
+    {
+        var knob = new Border();
+        knob.SetValue(FluentMotion.DisabledProperty, true);
+        SwitchMotion.SetChecked(knob, true);
+        Require(knob.RenderTransform is System.Windows.Media.TranslateTransform on && on.X == 19,
+            "A checked switch must reach its final position without animation.");
+        SwitchMotion.SetChecked(knob, false);
+        Require(knob.RenderTransform is System.Windows.Media.TranslateTransform off && off.X == 0,
+            "An unchecked switch must return to its initial position without animation.");
+    }
 
     private static void CheckKeyboard()
     {

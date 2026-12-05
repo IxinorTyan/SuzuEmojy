@@ -51,6 +51,38 @@ internal static class FluentMotion
         }
     }
 
+    private static readonly DependencyProperty PressedProperty = DependencyProperty.RegisterAttached(
+        "Pressed", typeof(bool), typeof(FluentMotion), new PropertyMetadata(false, (sender, _) =>
+        {
+            if (sender is FrameworkElement visual) UpdatePress(visual, VisibleMotion(visual));
+        }));
+
+    internal static void Press(System.Windows.Controls.Primitives.ButtonBase button, FrameworkElement visual)
+    {
+        visual.RenderTransformOrigin = new Point(.5, .5);
+        visual.RenderTransform = new ScaleTransform(1, 1);
+        System.Windows.Data.BindingOperations.SetBinding(visual, PressedProperty,
+            new System.Windows.Data.Binding("IsPressed") { Source = button, Mode = System.Windows.Data.BindingMode.OneWay });
+        Observe(visual, () => UpdatePress(visual, false));
+        visual.IsVisibleChanged += (_, _) => UpdatePress(visual, false);
+    }
+
+    private static void UpdatePress(FrameworkElement visual, bool animate)
+    {
+        if (visual.RenderTransform is not ScaleTransform scale) return;
+        double to = (bool)visual.GetValue(PressedProperty) ? .97 : 1;
+        // Keep a static pressed state when motion is disabled, without shrinking the hit target.
+        if (!Enabled(visual)) to = 1;
+        foreach (var axis in new[] { ScaleTransform.ScaleXProperty, ScaleTransform.ScaleYProperty })
+        {
+            double from = (double)scale.GetValue(axis);
+            scale.BeginAnimation(axis, null);
+            scale.SetCurrentValue(axis, to);
+            if (animate && Math.Abs(from - to) > .001)
+                scale.BeginAnimation(axis, Ease(from, to, 90));
+        }
+    }
+
     // Paint only a themed overlay; hit boxes and layout never move under the pointer.
     internal static void Hover(FrameworkElement hit, FrameworkElement overlay)
     {

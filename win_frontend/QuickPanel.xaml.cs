@@ -38,11 +38,12 @@ public partial class QuickPanel : Window
         preview = new PreviewPopup(this, library, commands);
         RefreshWallpaper(library);
         gallery = new VirtualGallery(GalleryScroll, Cards, ReadThumbnailSize(library), GalleryLayout.Quick,
-            item => { if (!IsDismissing) StickerActivated?.Invoke(item); }, preview.Schedule, preview.Hide, offscreen);
+            item => { if (!IsDismissing) StickerActivated?.Invoke(item); }, preview.Schedule, preview.Hide, offscreen, GalleryMotion);
+        gallery.HoverLeft = preview.HideHover;
         gallery.SizeChanged += preview.Hide;
         gallery.ZoomChanged += size => ThumbnailSizeChanged?.Invoke(size);
         searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
-        searchTimer.Tick += (_, _) => RefreshResults();
+        searchTimer.Tick += (_, _) => RefreshResults(animateSearch: true);
         Search.TextChanged += (_, _) =>
         {
             SearchHint.Visibility = Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -50,12 +51,12 @@ public partial class QuickPanel : Window
             searchTimer.Stop();
             searchTimer.Start();
         };
-        ClearSearch.Click += (_, _) => { ResetSearch(); FocusSearch(); };
-        SearchAction.Click += (_, _) => { RefreshResults(); FocusSearch(); };
+        ClearSearch.Click += (_, _) => { ResetSearch(animateSearch: true); FocusSearch(); };
+        SearchAction.Click += (_, _) => { RefreshResults(animateSearch: true); FocusSearch(); };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { Hide(); e.Handled = true; }
-            else if (e.Key == Key.Enter && Search.IsKeyboardFocusWithin) { RefreshResults(); e.Handled = true; }
+            else if (e.Key == Key.Enter && Search.IsKeyboardFocusWithin) { RefreshResults(animateSearch: true); e.Handled = true; }
         };
         IsVisibleChanged += (_, _) =>
         {
@@ -93,10 +94,10 @@ public partial class QuickPanel : Window
         dismissal.Begin(FluentMotion.VisibleMotion(Root));
     }
 
-    internal void ResetSearch()
+    internal void ResetSearch(bool animateSearch = false)
     {
         Search.Clear();
-        RefreshResults();
+        RefreshResults(animateSearch: animateSearch);
     }
 
     internal void FocusSearch() => Search.Focus();
@@ -152,7 +153,7 @@ public partial class QuickPanel : Window
         Wallpaper.ShowImage(library.Wallpaper);
     }
 
-    private void RefreshResults(bool preserveScroll = false)
+    private void RefreshResults(bool preserveScroll = false, bool animateSearch = false)
     {
         searchTimer.Stop();
         var items = results.Find(Search.Text);
@@ -166,7 +167,8 @@ public partial class QuickPanel : Window
             return;
         }
         preview.Hide();
-        gallery.SetItems(items, preserveScroll: preserveScroll);
+        bool animate = animateSearch && GalleryScroll.VerticalOffset < .5 && FluentMotion.VisibleMotion(GalleryScroll);
+        gallery.SetItems(items, preserveScroll: preserveScroll, animateOrder: animate, animateEdit: animate);
         UpdateEmpty(items.Length);
     }
 

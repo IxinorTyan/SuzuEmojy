@@ -27,6 +27,8 @@
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Surface" Property="Background" Value="{DynamicResource Hover}"/>
             </Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.65"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
@@ -50,6 +52,7 @@
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="HoverSurface" Property="Visibility" Value="Visible"/>
             </Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.65"/><Setter TargetName="HoverSurface" Property="Opacity" Value="0.65"/></Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter Property="Opacity" Value="0.5"/>
             </Trigger>

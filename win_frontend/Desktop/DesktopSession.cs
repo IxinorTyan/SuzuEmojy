@@ -460,6 +460,8 @@ internal sealed class DesktopSession : IDisposable
                 quick.DismissAfterSend();
             else panel.Hide();
         }
+        if (!hide && ownsPanel && ReferenceEquals(panel, window) && window.IsVisible)
+            window.GalleryNotice.ShowCopyConfirmation("已复制表情", "可使用 Ctrl+V 粘贴。");
         if (armed) timer.Start();
         else if (copy.Target is not null) tray?.NotifyPasteSkipped();
         SaveRecent(sticker);

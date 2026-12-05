@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     private readonly Button filterButton, settingsButton, multiSelectButton, similarityButton, exchangeButton;
     private readonly VirtualGallery gallery;
     private readonly PreviewPopup preview;
+    private readonly MotionReveal selectionMotion;
     private readonly DispatcherTimer searchTimer;
     private readonly List<(Button Button, Category Category)> categoryButtons = new();
     private readonly HashSet<Sticker> selected = new();
@@ -51,6 +52,8 @@ public partial class MainWindow : Window
         SelectAll.Content = UiLanguage.T("全选");
         SelectionActions.Content = UiLanguage.T("批量操作");
         LeaveSelection.Content = UiLanguage.T("退出多选");
+        selectionMotion = new(GalleryPage, SelectionBar, () => new Vector(0, 8), enterMilliseconds: 130, exitMilliseconds: 110);
+        FluentMotion.Observe(SelectionBar, () => { if (!FluentMotion.Enabled(SelectionBar)) selectionMotion.Snap(); });
         sidebarExits = new(SidebarMotionLayer);
         SetupPageTransitions();
         layoutSave.Tick += (_, _) => FlushLayoutSettings();
@@ -100,7 +103,7 @@ public partial class MainWindow : Window
         filters = CreateFilterMenu(filterButton);
 
         searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
-        searchTimer.Tick += (_, _) => { searchTimer.Stop(); FilterGallery(); };
+        searchTimer.Tick += (_, _) => { searchTimer.Stop(); FilterSearch(); };
         SearchAction.Content = FluentGlyph.Create("search", 11, SearchAction);
         SearchAction.Click += (_, _) => {
             if (Search.Text.Length != 0) Search.Clear();
@@ -113,7 +116,7 @@ public partial class MainWindow : Window
             searchTimer.Start();
         };
         Search.KeyDown += (_, e) => {
-            if (e.Key == Key.Enter) { searchTimer.Stop(); FilterGallery(); e.Handled = true; }
+            if (e.Key == Key.Enter) { searchTimer.Stop(); FilterSearch(); e.Handled = true; }
         };
         preview = new PreviewPopup(this, library, commands);
         GalleryScroll.MiddleScrollStarted += preview.Hide;
@@ -123,6 +126,7 @@ public partial class MainWindow : Window
             {
                 if (!Refurbishing && !selecting) preview.Schedule(item, card);
             }, preview.Hide, offscreen, GalleryMotion);
+        gallery.HoverLeft = preview.HideHover;
         gallery.SizeChanged += preview.Hide;
         gallery.ZoomChanged += size => SetLayoutSetting("thumbnail_size", size);
         if (commands is not null) EnableLibraryActions();
@@ -418,6 +422,12 @@ public partial class MainWindow : Window
 
     private void FilterGallery() => FilterGallery(categoryChange: false);
 
+    private void FilterSearch()
+    {
+        bool animate = GalleryScroll.VerticalOffset < .5 && FluentMotion.VisibleMotion(GalleryPage);
+        FilterGallery(categoryChange: false, animateOrder: animate, animateEdit: animate);
+    }
+
     private void FilterGallery(bool categoryChange, bool preserveScroll = false, bool animateOrder = false, bool animateEdit = false)
     {
         var query = Search.Text.Trim();
@@ -443,7 +453,11 @@ public partial class MainWindow : Window
         selecting = value;
         selected.Clear();
         anchor = null;
-        SelectionBar.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        SelectionBar.IsEnabled = value;
+        SelectionBar.IsHitTestVisible = value;
+        if (value) selectionMotion.Show(() => SelectionBar.Visibility = Visibility.Visible);
+        else selectionMotion.Hide(() => SelectionBar.Visibility = Visibility.Collapsed,
+            immediate: !GalleryPage.IsVisible);
         RefreshSelection();
     }
 
