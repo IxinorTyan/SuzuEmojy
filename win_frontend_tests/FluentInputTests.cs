@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,12 +10,14 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using SuzuEmojy.Windows;
 using SuzuEmojy.Windows.Controls;
+using SuzuEmojy.Windows.Desktop;
 
 internal static class FluentInputTests
 {
     internal static async Task Run()
     {
         CheckKeyboard();
+        await CheckQuickPanelExit();
         var content = new Canvas { Height = 2500 };
         var scroll = CreateScroll(content);
         Layout(scroll);
@@ -184,6 +187,59 @@ internal static class FluentInputTests
         at(wheelStart + 50);
         Require(!scroll.IsContinuousScrolling, "Stopping the gesture must discard pending autoscroll.");
     }
+
+    private static async Task CheckQuickPanelExit()
+    {
+        const int blockInput = 0x08000020;
+        var surface = new Border { Background = System.Windows.Media.Brushes.White };
+        var window = new Window
+        {
+            Content = surface, Width = 120, Height = 120, Left = -10000, Top = -10000,
+            WindowStyle = WindowStyle.None, AllowsTransparency = true,
+            ShowInTaskbar = false, ShowActivated = false, Background = System.Windows.Media.Brushes.Transparent
+        };
+        var exit = new QuickPanelExit(window, surface);
+        try
+        {
+            var handle = new WindowInteropHelper(window).EnsureHandle();
+            window.Show();
+            int original = GetWindowLongW(handle, -20);
+            // Exercise the actual animation path even on a reduced-motion CI runner.
+            exit.Begin(animate: true);
+            Require(exit.IsDismissing && window.IsVisible && !surface.IsHitTestVisible &&
+                (GetWindowLongW(handle, -20) & blockInput) == blockInput,
+                "The departing layered window must remain visible but not accept native or WPF input.");
+            exit.Begin(animate: true); // Duplicate dismissal must not restart or corrupt the transition.
+            await WaitHidden();
+            Require(!exit.IsDismissing && surface.Opacity == 1 && surface.IsHitTestVisible &&
+                (GetWindowLongW(handle, -20) & blockInput) == (original & blockInput),
+                "Completing the fade must restore the reusable window and its input styles.");
+
+            window.Show();
+            exit.Begin(animate: true);
+            Require(exit.PrepareForWake(), "A new wake must restore input before showing.");
+            window.Show();
+            await Task.Delay(350);
+            Require(window.IsVisible && !exit.IsDismissing && surface.Opacity == 1 &&
+                (GetWindowLongW(handle, -20) & blockInput) == (original & blockInput),
+                "A stale fade or watchdog must not hide a reopened panel.");
+
+            exit.Begin(animate: false);
+            Require(!window.IsVisible && !exit.IsDismissing && surface.IsHitTestVisible,
+                "Reduced motion must retain the immediate hide path.");
+        }
+        finally { window.Close(); }
+
+        async Task WaitHidden()
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (window.IsVisible && clock.Elapsed < TimeSpan.FromSeconds(3)) await Task.Delay(15);
+            Require(!window.IsVisible, "The fade or its watchdog must finish hiding the panel.");
+        }
+    }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetWindowLongW(nint window, int index);
 
     private static void CheckKeyboard()
     {
