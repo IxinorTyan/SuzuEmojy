@@ -76,7 +76,8 @@ internal static class NativeEditTests
         var smaller = (await runtime.Run(new("recent", [third], Limit: 2), true));
         Require(smaller.Result.Recent!.SequenceEqual(smaller.Snapshot!.Recent) &&
             smaller.Result.Recent!.SequenceEqual(new[] { Path.GetFileName(third), Path.GetFileName(first) }),
-            "DB and recently used result disagree after promoting an entry.");
+            $"DB and recently used result disagree after promoting an entry. Expected: {Path.GetFileName(third)}, {Path.GetFileName(first)}; " +
+            $"result: {string.Join(", ", smaller.Result.Recent!)}; snapshot: {string.Join(", ", smaller.Snapshot!.Recent)}.");
         var legacy = Path.Combine(root, "旧版最近使用");
         var fixtures = Directory.CreateDirectory(Path.Combine(legacy, "images"));
         File.Copy(first, Path.Combine(fixtures.FullName, Path.GetFileName(first)));
@@ -90,6 +91,10 @@ internal static class NativeEditTests
             .Run(new("recent", [Path.Combine(fixtures.FullName, Path.GetFileName(first))], Limit: 2), true);
         Require(reopened.Snapshot!.Recent.SequenceEqual(new[] { Path.GetFileName(first), Path.GetFileName(second) }),
             "The old used_at table was not migrated in place.");
+
+        var clock = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddTicks(1234560);
+        Require(LibraryEdits.NextRecentTimestamp(clock.AddTicks(9), "2020-01-01 00:00:00.123456") ==
+            "2020-01-01 00:00:00.123457", "Two updates in one persisted microsecond must not tie.");
 
         var iconMirror = Path.Combine(root, "category_icons.json");
         var originalBytes = File.ReadAllBytes(iconMirror);
