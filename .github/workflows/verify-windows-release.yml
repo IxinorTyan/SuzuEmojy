@@ -1,0 +1,78 @@
+name: Verify Windows release attachments
+on:
+  push:
+    paths:
+      - scripts/draft_windows_release.ps1
+      - .github/workflows/verify-windows-release.yml
+  pull_request:
+    paths:
+      - scripts/draft_windows_release.ps1
+      - .github/workflows/verify-windows-release.yml
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check stable Windows release attachments
+        env:
+          RELEASE: ${{ toJSON(github.event.release) }}
+        run: |
+          python - <<'PY'
+          import json, os, re
+          release = json.loads(os.environ["RELEASE"])
+          if release["prerelease"]:
+              raise SystemExit(0)
+          assets = {a["name"]: a for a in release["assets"]}
+          windows = [name for name in assets if re.fullmatch(r"SuzuEmojy-Windows-2\.\d+\.\d+-win-x64-system-runtime\.zip", name)]
+          if not windows:
+              raise SystemExit(0)
+          required = ["SuzuEmojy-FFmpeg-sources.tar"]
+          missing = [name for name in required if name not in assets or assets[name]["size"] == 0]
+          if missing:
+              raise SystemExit("Missing corresponding-source release assets: " + ", ".join(missing))
+          PY
+
+  validate-script:
+    if: github.event_name != 'release'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate complete and incomplete release fixtures
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'release-fixture'
+          $pkg = New-Item -ItemType Directory -Path (Join-Path $root 'package') -Force
+          $src = New-Item -ItemType Directory -Path (Join-Path $root 'source') -Force
+          $entries = @('dist/ffmpeg-minimal-downloads/ffmpeg-1.tar.xz', 'dist/ffmpeg-minimal-downloads/libvpx-1.tar.gz', 'dist/ffmpeg-minimal-downloads/zlib-1.tar.xz', 'scripts/build_ffmpeg_minimal.sh', 'docs/ffmpeg-minimal.md', 'config.h')
+          foreach ($entry in $entries) {
+            $file = Join-Path $src.FullName $entry
+            New-Item -ItemType Directory -Path (Split-Path $file) -Force | Out-Null
+            Set-Content -LiteralPath $file -Value 'synthetic fixture'
+          }
+          $zip = Join-Path $pkg.FullName 'SuzuEmojy-Windows-2.0.0-win-x64-system-runtime.zip'
+          Compress-Archive -Path (Join-Path $src.FullName 'config.h') -DestinationPath $zip
+          $checksum = "$zip.sha256"
+          $line = (Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant() + '  ' + (Split-Path $zip -Leaf)
+          Set-Content -LiteralPath $checksum -Value $line
+          $tar = Join-Path $pkg.FullName 'SuzuEmojy-FFmpeg-sources.tar'
+          function Expect-Failure {
+            $failed = $false
+            try { & ./scripts/draft_windows_release.ps1 -PackageDirectory $pkg.FullName -ValidateOnly }
+            catch { $failed = $true }
+            if (!$failed) { throw 'Unexpected validation success' }
+          }
+          Expect-Failure
+          & tar.exe -cf $tar -C $src.FullName @entries
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture tar creation failed' }
+          & ./scripts/draft_windows_release.ps1 -PackageDirectory $pkg.FullName -ValidateOnly
+          Set-Content -LiteralPath $checksum -Value 'bad checksum'
+          Expect-Failure
+          Set-Content -LiteralPath $checksum -Value $line
+          Remove-Item -LiteralPath $tar
+          & tar.exe -cf $tar -C $src.FullName config.h
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete fixture tar creation failed' }
+          Expect-Failure
