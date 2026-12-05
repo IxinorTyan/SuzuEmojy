@@ -161,6 +161,16 @@ internal static class Program
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }
+        if (args is ["--native-edit-tests", var editOutput])
+        {
+            try
+            {
+                NativeEditTests.Run(Path.GetFullPath(editOutput)).GetAwaiter().GetResult();
+                Console.WriteLine("Native edit tests passed.");
+                return 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
         if (args is ["--native-edits", var output])
         {
             try

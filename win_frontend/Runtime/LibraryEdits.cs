@@ -308,13 +308,9 @@ internal static class LibraryEdits
                     db.Execute("INSERT INTO recent_history(image_path, updated_at) VALUES (?, ?)", token,
                         previous, "1970-01-01 00:00:00");
             kept.Add(name);
-            var utc = DateTime.UtcNow;
-            if (DateTime.TryParse(rows.FirstOrDefault()?[1], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal |
-                DateTimeStyles.AdjustToUniversal, out var latest) && latest >= utc && latest.Ticks <= DateTime.MaxValue.Ticks - 10)
-                utc = latest.AddTicks(10);
             db.Execute("INSERT OR IGNORE INTO recent_history(image_path) VALUES (?)", token, name);
             db.Execute("UPDATE recent_history SET updated_at = ? WHERE image_path = ?", token,
-                utc.ToString("yyyy-MM-dd HH:mm:ss.ffffff", CultureInfo.InvariantCulture), name);
+                NextRecentTimestamp(DateTime.UtcNow, rows.FirstOrDefault()?[1]), name);
         }
         foreach (var row in rows)
             if (row[0] is { } previous && !kept.Contains(previous))
@@ -322,6 +318,22 @@ internal static class LibraryEdits
         var order = result.ToArray();
         Commit(db, root, token, ("recent.json", order));
         return order;
+    }
+
+    internal static string NextRecentTimestamp(DateTime utc, string? previous)
+    {
+        const string format = "yyyy-MM-dd HH:mm:ss.ffffff";
+        const DateTimeStyles styles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
+        // SQLite sorts the persisted microsecond strings, not the underlying 100ns ticks.
+        utc = utc.AddTicks(-(utc.Ticks % 10));
+        if (DateTime.TryParseExact(previous, format, CultureInfo.InvariantCulture, styles, out var latest) ||
+            DateTime.TryParse(previous, CultureInfo.InvariantCulture, styles, out latest))
+        {
+            latest = latest.AddTicks(-(latest.Ticks % 10));
+            if (latest >= utc && latest.Ticks <= DateTime.MaxValue.Ticks - 10)
+                utc = latest.AddTicks(10);
+        }
+        return utc.ToString(format, CultureInfo.InvariantCulture);
     }
 
     // Prepare every mirror before publication. Publish before committing the DB

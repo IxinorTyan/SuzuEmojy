@@ -1,0 +1,47 @@
+name: Windows validation
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: net8
+            system_runtime: 'false'
+          - target: net48
+            system_runtime: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build frontend and test runner
+        shell: pwsh
+        run: |
+          dotnet build win_frontend_tests/SuzuEmojy.Windows.Tests.csproj -c Release -p:UseSystemWindowsRuntime=${{ matrix.system_runtime }} -o dist/ci-tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Native library edits
+        shell: pwsh
+        run: |
+          & ./dist/ci-tests/SuzuEmojy.Windows.Tests.exe --native-edit-tests dist/ci-results/edits
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Update transactions and services
+        shell: pwsh
+        run: |
+          & ./dist/ci-tests/SuzuEmojy.Windows.Tests.exe --update-tests dist/ci-results/updates
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fluent input
+        shell: pwsh
+        run: |
+          & ./dist/ci-tests/SuzuEmojy.Windows.Tests.exe --fluent-input-tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
