@@ -10,6 +10,8 @@ internal static class NativeEditTests
 {
     internal static async Task Run(string output)
     {
+        CheckIndexCrashRecovery(output);
+        await CheckRecoveryGuards(output);
         var root = Path.Combine(output, $"原生图库写入-{Guid.NewGuid():N}");
         var images = Directory.CreateDirectory(Path.Combine(root, "images")).FullName;
         var first = Path.Combine(images, "🫖甲.png");
@@ -106,6 +108,113 @@ internal static class NativeEditTests
         Require(final.Categories.Length == 0 && new[] { first, second, third }.All(file => File.ReadAllBytes(file).SequenceEqual(new byte[] { 1, 2, 3 })) &&
             !LibraryEdits.Handles(new("remove_category", DeleteImages: true)),
             "Removing a folder must not remove image originals or fall back to a stale JSON list.");
+    }
+
+    private static void CheckIndexCrashRecovery(string output)
+    {
+        foreach (var checkpoint in new[] { "staged", "category_icons.json", "categories.json", "committed", "retired" })
+        {
+            var root = Directory.CreateDirectory(Path.Combine(output, $"crash-{Guid.NewGuid():N}")).FullName;
+            File.WriteAllText(Path.Combine(root, "category_icons.json"), "{}");
+            File.WriteAllText(Path.Combine(root, "categories.json"), "{\"old\":[]}");
+            using (var db = LibraryEdits.Open(root, "categories.db", CancellationToken.None,
+                LibraryEdits.CreateCategories, LibraryEdits.CreateMembership))
+            {
+                db.Execute("INSERT INTO categories(name) VALUES ('old')", CancellationToken.None);
+                db.Execute("COMMIT", CancellationToken.None);
+            }
+            var exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
+            if (exe.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) exe = Path.ChangeExtension(exe, ".exe");
+            using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe,
+                $"--index-crash-worker \"{root}\" {checkpoint}") { UseShellExecute = false, CreateNoWindow = true })!;
+            if (!child.WaitForExit(15000)) { child.Kill(); throw new InvalidOperationException("Crash worker timed out."); }
+            Require(child.ExitCode == 73, $"Crash worker exited unexpectedly: {child.ExitCode}.");
+            IndexEditRecovery.Recover(root);
+            IndexEditRecovery.Recover(root);
+            bool committed = checkpoint is "committed" or "retired";
+            using var read = WindowsSqlite.OpenIfPresent(Path.Combine(root, "categories.db"))!;
+            Require(read.Read("SELECT name FROM categories", 1, CancellationToken.None).Single()[0] == (committed ? "new" : "old"),
+                "Database did not recover to the expected transaction.");
+            var names = LibrarySnapshotReader.ReadObject(root, "categories.json");
+            var icons = LibrarySnapshotReader.ReadObject(root, "category_icons.json");
+            Require(names.ContainsKey(committed ? "new" : "old") && icons.ContainsKey("new") == committed &&
+                !Directory.EnumerateFiles(root, ".index-*").Any(), "Mirror recovery disagrees with SQLite or left a journal.");
+        }
+    }
+
+    private static async Task CheckRecoveryGuards(string output)
+    {
+        var root = Directory.CreateDirectory(Path.Combine(output, $"guards-{Guid.NewGuid():N}")).FullName;
+        using (var lease = LibraryRootLease.Acquire(root))
+        {
+            bool denied = false;
+            try { using var second = LibraryRootLease.Acquire(root); }
+            catch (IOException) { denied = true; }
+            Require(denied, "The same library must not be opened by another writer.");
+        }
+        using (LibraryRootLease.Acquire(root)) { }
+        var lockFile = Path.Combine(root, ".suzu-library.lock");
+        File.SetAttributes(lockFile, FileAttributes.ReadOnly);
+        try
+        {
+            using var reader = LibraryRootLease.AcquireForRead(root);
+            using var anotherReader = LibraryRootLease.AcquireBackupRead(root);
+            Require(anotherReader is not null, "An existing read-only lock must support backup readers.");
+        }
+        finally { File.SetAttributes(lockFile, FileAttributes.Normal); }
+        using (var reader = LibraryRootLease.AcquireForRead(root))
+        {
+            bool denied = false;
+            try { using var writer = LibraryRootLease.Acquire(root); }
+            catch (IOException) { denied = true; }
+            Require(denied, "A backup reader must exclude live writers.");
+        }
+        var journal = Path.Combine(root, ".index-edit-journal.json");
+        using (var db = LibraryEdits.Open(root, "order.db", CancellationToken.None, LibraryEdits.CreateOrder))
+        {
+            db.Execute("INSERT INTO item_orders VALUES ('a.png', 0)", CancellationToken.None);
+            IndexEditRecovery.CommitCore(db, root, "order.db", CancellationToken.None,
+                step => { if (step == "committed") throw new IOException("injected cleanup failure"); },
+                ("order.json", new[] { "a.png" }));
+        }
+        Require(File.Exists(journal), "Committed edit must retain its journal on cleanup failure.");
+        IndexEditRecovery.Recover(root);
+        Require(!File.Exists(journal) && File.ReadAllText(Path.Combine(root, "order.json")).Contains("a.png"),
+            "Recovery must preserve a committed edit.");
+
+        // A journal that cannot be read/recovered must prevent each writer
+        // from advancing the library. Use a locked file instead of a real peer.
+        File.WriteAllText(journal, "{}");
+        using (File.Open(journal, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var runtime = new LibraryCommands(Path.Combine(root, "missing"), root);
+            using var stream = new MemoryStream();
+            await Fails(() => runtime.Synchronize(stream, _ => {}, CancellationToken.None), io: true);
+            await Fails(() => runtime.RefurbishOnStartup(CancellationToken.None), io: true);
+            await Fails(() => runtime.SaveSettings(new System.Collections.Generic.Dictionary<string, object>()), io: true);
+            Require(stream.Length == 0, "A failed recovery must prevent sync from sending a revision.");
+            var images = Directory.CreateDirectory(Path.Combine(root, "images"));
+            var original = Path.Combine(images.FullName, "salvage.png");
+            File.WriteAllBytes(original, [1, 2, 3]);
+            var destination = Directory.CreateDirectory(Path.Combine(output, $"salvage-{Guid.NewGuid():N}"));
+            var exported = await runtime.Run(new("export_files", [original], Value: destination.FullName), false);
+            Require(exported.Result.Count == 1 && File.ReadAllBytes(Path.Combine(destination.FullName, "salvage.png"))
+                .SequenceEqual(new byte[] { 1, 2, 3 }), "Recovery failure must not prevent safe raw image export.");
+        }
+        File.Delete(journal);
+    }
+
+    internal static void CrashWorker(string root, string checkpoint)
+    {
+        using var lease = LibraryRootLease.Acquire(root);
+        using var db = LibraryEdits.Open(root, "categories.db", CancellationToken.None,
+            LibraryEdits.CreateCategories, LibraryEdits.CreateMembership);
+        db.Execute("UPDATE categories SET name='new'", CancellationToken.None);
+        IndexEditRecovery.CommitCore(db, root, "categories.db", CancellationToken.None,
+            step => { if (step == checkpoint) Environment.Exit(73); },
+            ("category_icons.json", new System.Collections.Generic.Dictionary<string, string> { ["new"] = "icon" }),
+            ("categories.json", new System.Collections.Generic.Dictionary<string, string[]> { ["new"] = [] }));
+        throw new InvalidOperationException("Crash checkpoint was not reached.");
     }
 
     private static async Task Fails(Func<Task> run, bool io = false)

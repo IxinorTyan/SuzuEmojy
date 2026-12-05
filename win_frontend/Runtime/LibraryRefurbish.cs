@@ -45,7 +45,7 @@ internal static class LibraryRefurbish
         }
     }
 
-    internal static Report Run(string input, string output, CancellationToken token, Action<int, int>? progress = null)
+    internal static (string Source, string Target) ValidatePaths(string input, string output)
     {
         var source = RuntimePrimitives.ExistingPath(Path.GetFullPath(input));
         var requested = Path.GetFullPath(output).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -54,6 +54,13 @@ internal static class LibraryRefurbish
         var parent = RuntimePrimitives.ExistingPath(Path.GetDirectoryName(requested)!);
         var target = Path.Combine(parent, Path.GetFileName(requested));
         if (RuntimePrimitives.IsWithin(source, target)) throw new ArgumentException("输出目录不能放在源图库里。");
+        return (source, target);
+    }
+
+    internal static Report Run(string input, string output, CancellationToken token, Action<int, int>? progress = null)
+    {
+        var (source, target) = ValidatePaths(input, output);
+        var parent = Path.GetDirectoryName(target)!;
         var stage = Directory.CreateDirectory(Path.Combine(parent, ".rf-" + Guid.NewGuid().ToString("N").Substring(0, 10))).FullName;
         var result = Build(source, stage, token, standalone: true, progress);
         token.ThrowIfCancellationRequested();

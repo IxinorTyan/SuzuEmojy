@@ -26,6 +26,11 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--index-crash-worker", var crashRoot, var checkpoint])
+        {
+            try { NativeEditTests.CrashWorker(crashRoot, checkpoint); return 1; }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
         if (args is ["--create-gallery-fixture", _, _] or ["--create-gallery-fixture", _, _, "--dark"])
         {
             try
