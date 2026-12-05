@@ -12,7 +12,7 @@ public partial class InlineNotice : UserControl
 {
     private readonly DispatcherTimer timer = new(DispatcherPriority.Background);
     private readonly MotionReveal reveal;
-    private bool sliding;
+    private bool sliding, warningVisible;
 
     public InlineNotice()
     {
@@ -23,10 +23,17 @@ public partial class InlineNotice : UserControl
         Unloaded += (_, _) => Dismiss();
     }
 
+    internal void ShowCopyConfirmation(string title, string message)
+    {
+        if (warningVisible && Visibility == Visibility.Visible) return;
+        Show(title, message, slideFromRight: true);
+    }
+
     internal void Show(string title, string message, bool warning = false, bool persistent = false, bool slideFromRight = false)
     {
         timer.Stop();
         if (sliding && !slideFromRight) Close(immediate: true);
+        warningVisible = warning;
         Heading.Text = title;
         Detail.Text = message;
         Symbol.Text = warning ? "!" : "✓";
@@ -58,6 +65,7 @@ public partial class InlineNotice : UserControl
     private void Collapse()
     {
         sliding = false;
+        warningVisible = false;
         Visibility = Visibility.Collapsed;
     }
 

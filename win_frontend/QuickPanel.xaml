@@ -60,6 +60,7 @@
                     HorizontalScrollBarVisibility="Disabled" Template="{StaticResource FluentScrollTemplate}">
         <Canvas x:Name="Cards" ClipToBounds="True" VerticalAlignment="Top"/>
       </controls:FluentScrollViewer>
+      <Canvas x:Name="GalleryMotion" Grid.Row="2" IsHitTestVisible="False" ClipToBounds="True"/>
       <TextBlock x:Name="Empty" Grid.Row="2" VerticalAlignment="Top" HorizontalAlignment="Center"
                  Foreground="{DynamicResource Hint}" IsHitTestVisible="False"/>
       </Grid>

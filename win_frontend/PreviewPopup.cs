@@ -25,6 +25,8 @@ internal sealed class PreviewPopup : IDisposable
     private Sticker? candidate;
     private Button? target;
     private CancellationTokenSource? stillRequest;
+    private int motionRevision;
+    private bool fadingOut;
 
     internal PreviewPopup(Window owner, LibrarySnapshot library, LibraryCommands? commands = null)
     {
@@ -44,11 +46,20 @@ internal sealed class PreviewPopup : IDisposable
             // IsHitTestVisible only applies to the WPF tree, not the layered popup HWND.
             var hwnd = ((HwndSource)PresentationSource.FromVisual(content)!).Handle;
             SetWindowLongW(hwnd, ExtendedStyle, GetWindowLongW(hwnd, ExtendedStyle) | TransparentStyle);
+            if (!fadingOut) FluentMotion.Fade(content, 1, 100, FluentMotion.VisibleMotion(owner));
         };
         owner.LocationChanged += OwnerMoved;
         owner.StateChanged += OwnerMoved;
         owner.IsVisibleChanged += OwnerAvailabilityChanged;
         owner.IsEnabledChanged += OwnerAvailabilityChanged;
+        FluentMotion.Observe(owner, () =>
+        {
+            if (!FluentMotion.Enabled(owner))
+            {
+                if (fadingOut) Hide();
+                else FluentMotion.Fade(content, 1, 0, false);
+            }
+        });
     }
 
     internal Popup Surface => popup;
@@ -122,6 +133,9 @@ internal sealed class PreviewPopup : IDisposable
         // Keep one anchor for the lifetime of this hover, on the pointer's monitor.
         popup.PlacementRectangle = new Rect(owner.PointFromScreen(cursor), new Size(0, 0));
         popup.CustomPopupPlacementCallback = (size, _, _) => [new(placement.Offset(size), PopupPrimaryAxis.None)];
+        ++motionRevision;
+        fadingOut = false;
+        FluentMotion.Fade(content, FluentMotion.VisibleMotion(owner) ? 0 : 1, 0, false);
         popup.IsOpen = true;
     }
 
@@ -134,17 +148,37 @@ internal sealed class PreviewPopup : IDisposable
     internal static bool CanOpen(bool ownerAvailable, WindowState state, bool cardHovered, bool mousePressed) =>
         ownerAvailable && state != WindowState.Minimized && cardHovered && !mousePressed;
 
+    internal void HideHover()
+    {
+        if (!popup.IsOpen || !FluentMotion.VisibleMotion(owner)) { Hide(); return; }
+        if (fadingOut) return;
+        StopCandidate();
+        fadingOut = true;
+        int current = ++motionRevision;
+        FluentMotion.Fade(content, 0, 85, true, () =>
+        {
+            if (current == motionRevision) Hide();
+        });
+    }
+
     internal void Hide()
     {
-        if (candidate is null && !popup.IsOpen) return;
+        ++motionRevision;
+        fadingOut = false;
+        StopCandidate();
+        popup.IsOpen = false;
+        FluentMotion.Fade(content, 1, 0, false);
+        content.Picture.Source = null;
+    }
+
+    private void StopCandidate()
+    {
         delay.Stop();
         stillRequest?.Cancel();
         stillRequest = null;
         playback.Stop(restoreStill: false);
         candidate = null;
         target = null;
-        popup.IsOpen = false;
-        content.Picture.Source = null;
     }
 
     private void OwnerMoved(object? sender, EventArgs e) => Hide();
