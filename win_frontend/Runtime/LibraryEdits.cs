@@ -28,6 +28,7 @@ internal static class LibraryEdits
     {
         token.ThrowIfCancellationRequested();
         var root = Path.GetFullPath(data);
+        IndexEditRecovery.Recover(root);
         string[] names = command.Paths is { Length: > 0 } paths
             ? LibraryImagePaths.Validate(RuntimePrimitives.ExistingPath(Path.Combine(root, "images")), paths, token)
                 .Select(path => Path.GetFileName(path)!).ToArray()
@@ -204,7 +205,7 @@ internal static class LibraryEdits
 
         for (int i = 0; i < rows.Count; i++)
             db.Execute("UPDATE categories SET sort_order = ? WHERE name = ? AND sort_order IS NOT ?", token, i, rows[i].Name, i);
-        Commit(db, root, token,
+        IndexEditRecovery.Commit(db, root, "categories.db", token,
             ("category_icons.json", rows.Where(row => row.Icon is not null)
                 .ToDictionary(row => row.Name, row => row.Icon, StringComparer.Ordinal)),
             ("categories.json", rows.ToDictionary(row => row.Name,
@@ -239,7 +240,7 @@ internal static class LibraryEdits
                 foreach (var row in records[name]) // Update old case/absolute aliases without replacing other columns.
                     db.Execute("UPDATE image_metadata SET keywords = ? WHERE image_path = ?", token, updated, row[0]);
         }
-        Commit(db, root, token, ("metadata.json", mirror));
+        IndexEditRecovery.Commit(db, root, "metadata.db", token, ("metadata.json", mirror));
     }
 
     private static IEnumerable<string> Tags(string value) =>
@@ -278,7 +279,7 @@ internal static class LibraryEdits
         db.Execute("DELETE FROM item_orders", token);
         for (int i = 0; i < ordered.Length; i++)
             db.Execute("INSERT INTO item_orders(image_path, sort_order) VALUES (?, ?)", token, ordered[i], i);
-        Commit(db, root, token, ("order.json", ordered));
+        IndexEditRecovery.Commit(db, root, "order.db", token, ("order.json", ordered));
     }
 
     private const string RecentSchema = " (id INTEGER PRIMARY KEY AUTOINCREMENT, image_path TEXT UNIQUE NOT NULL, " +
@@ -328,7 +329,7 @@ internal static class LibraryEdits
             if (row[0] is { } previous && !kept.Contains(previous))
                 db.Execute("DELETE FROM recent_history WHERE image_path = ?", token, previous);
         var order = result.ToArray();
-        Commit(db, root, token, ("recent.json", order));
+        IndexEditRecovery.Commit(db, root, "recent.db", token, ("recent.json", order));
         return order;
     }
 

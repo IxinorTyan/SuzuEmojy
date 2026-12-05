@@ -65,8 +65,12 @@ internal sealed class LibraryCommands(string repository, string data)
         await serial.WaitAsync(token);
         try
         {
-            return await Task.Run(() => StartupLibraryRefurbish.RunOnce(data, token, publish: Publish)
-                ? LibrarySnapshotReader.Read(data, CancellationToken.None) : null, token);
+            return await Task.Run(() =>
+            {
+                IndexEditRecovery.Recover(data);
+                return StartupLibraryRefurbish.RunOnce(data, token, publish: Publish)
+                    ? LibrarySnapshotReader.Read(data, CancellationToken.None) : null;
+            }, token);
         }
         finally { serial.Release(); }
 
@@ -110,7 +114,14 @@ internal sealed class LibraryCommands(string repository, string data)
     internal async Task Synchronize(System.IO.Stream stream, Action<string> status, CancellationToken token, bool streaming = false)
     {
         await serial.WaitAsync(token).ConfigureAwait(false);
-        try { await Task.Run(() => LanReconciliation.Run(new(data), stream, status, token, streaming), token).ConfigureAwait(false); }
+        try
+        {
+            await Task.Run(() =>
+            {
+                IndexEditRecovery.Recover(data);
+                LanReconciliation.Run(new(data), stream, status, token, streaming);
+            }, token).ConfigureAwait(false);
+        }
         finally { serial.Release(); }
     }
 
@@ -118,7 +129,14 @@ internal sealed class LibraryCommands(string repository, string data)
         CancellationToken cancellation = default)
     {
         await serial.WaitAsync(cancellation);
-        try { return await Task.Run(() => LibraryPreferences.Save(data, changes, cancellation), cancellation); }
+        try
+        {
+            return await Task.Run(() =>
+            {
+                IndexEditRecovery.Recover(data);
+                return LibraryPreferences.Save(data, changes, cancellation);
+            }, cancellation);
+        }
         finally { serial.Release(); }
     }
 
@@ -135,6 +153,10 @@ internal sealed class LibraryCommands(string repository, string data)
         await gate.WaitAsync(cancellation);
         try
         {
+            // Raw file export validates image paths and writes only outside the library.
+            // Keep it available for salvage even if index recovery is blocked.
+            if (ReferenceEquals(gate, serial) && command.Action != "export_files")
+                await Task.Run(() => IndexEditRecovery.Recover(data), cancellation);
             if (command.Action == "recent" && command.Paths is { Length: 1 } paths && refurbishedNames is { } names &&
                 !File.Exists(paths[0]) && names.TryGetValue(Path.GetFileName(paths[0]), out var renamed))
                 command = command with { Paths = [Path.Combine(Path.GetDirectoryName(paths[0])!, renamed)] };
