@@ -195,11 +195,11 @@ internal sealed class VirtualGallery : IDisposable
     internal const string InternalDragFormat = "SuzuEmojy.Windows.GalleryItem";
     internal Func<Sticker, string?>? DragFilePath { get; set; }
 
-    internal void EnableReorder(Canvas layer, Func<bool> allowed, Action<int, int> reorder)
+    internal void EnableReorder(Canvas layer, Func<bool> allowed, Action<int, int, bool> reorder)
     {
         var cue = insertionCue = new InsertionCue(layer);
         Func<int, Rect> bounds = ReorderBounds;
-        cue.Bind(scroll, InternalDragFormat, DragDropEffects.Copy, IndexOfPath, e =>
+        cue.BindAnchored(scroll, InternalDragFormat, DragDropEffects.Copy, IndexOfPath, e =>
         {
             if (!allowed() || placedGrid is not { } grid) return null;
             var pointer = e.GetPosition(surface);

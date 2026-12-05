@@ -58,8 +58,16 @@ public partial class MainWindow
             menu.Placement = PlacementMode.MousePoint;
             return menu;
         };
-        gallery.EnableReorder(GalleryInsertionLayer, () => !LibraryBusy && !selecting, (from, to) =>
-            Run(new("order", InsertionSlot.Move(gallery.Items.Select(item => item.Path), from, to)), "表情排序"));
+        gallery.EnableReorder(GalleryInsertionLayer, () => !LibraryBusy && !selecting, (from, target, after) =>
+        {
+            string source = gallery.Items[from].Path, anchor = gallery.Items[target].Path;
+            // A drop at its existing full-library position is not an edit.
+            // Do not send it to storage merely because the gallery uses a subset.
+            if (LibraryOrder.IsAnchorNoOp(library.Images, source, anchor, after,
+                item => item.Path, LibraryImagePaths.Comparer)) return;
+            Run(new("order_anchor", [source, anchor],
+                Kind: after ? "after" : "before"), "表情排序");
+        });
         EnableCategoryInsertion();
         ConfigureDrop(GalleryPage, () => current?.Name);
         PreviewKeyDown += (_, e) =>
@@ -92,10 +100,10 @@ public partial class MainWindow
         (string Title, string Detail)? activity = null, bool background = false, bool preserveGallery = false)
     {
         if (LibraryBusy || commands is null || (background && inboxWork.IsBusy)) return null;
-        bool reordering = command.Action is "order" or "category_order";
+        bool reordering = command.Action is "order" or "order_anchor" or "category_order";
         bool animateEdit = command.Action is "create_category" or "remove_category" or "add" or "move" or "remove" or
             "delete" or "import_zip" or "import_inbox";
-        var orderAction = reordering ? command.Action : null;
+        var orderAction = command.Action == "order_anchor" ? "order" : reordering ? command.Action : null;
         var optimistic = reload && !background ? LibraryEditPreview.For(command) : null;
         bool showBusy = !background && !reordering && !animateEdit;
         using var operation = (background ? inboxWork : galleryWork).Begin(LeavePolicy.FinishBeforeLeaving);

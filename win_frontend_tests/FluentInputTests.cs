@@ -15,6 +15,25 @@ internal static class FluentInputTests
     internal static async Task Run()
     {
         CheckKeyboard();
+        var full = new[] { "A", "X", "B", "Y", "C" };
+        var visible = new[] { "A", "B", "C" };
+        Require(InsertionSlot.MoveInFullOrder(full, visible, 0, 2, true, StringComparer.Ordinal).SequenceEqual(new[] { "X", "B", "Y", "C", "A" }),
+            "Moving forward in a category must insert after the target in the full order.");
+        Require(InsertionSlot.MoveInFullOrder(full, visible, 2, 0, false, StringComparer.Ordinal).SequenceEqual(new[] { "C", "A", "X", "B", "Y" }),
+            "Moving backward in a category must insert before the target in the full order.");
+        Require(InsertionSlot.MoveInFullOrder(full, visible, 1, 1, false, StringComparer.Ordinal).SequenceEqual(full),
+            "A no-op reorder must preserve the full order.");
+        // The left and right halves bordering the same displayed gap can
+        // produce different full orders when another category lies between.
+        Rect Tile(int i) => new(i * 50, 0, 40, 40);
+        var afterB = InsertionSlot.Near(new Point(85, 20), 0, 3, true, Tile)!.Value;
+        var beforeC = InsertionSlot.Near(new Point(105, 20), 0, 3, true, Tile)!.Value;
+        Require(afterB.Index == beforeC.Index && afterB.TargetIndex == 1 && afterB.InsertAfter &&
+            beforeC.TargetIndex == 2 && !beforeC.InsertAfter, "A visible insertion gap must retain the actual target half.");
+        Require(InsertionSlot.MoveInFullOrder(full, visible, 0, afterB.TargetIndex, afterB.InsertAfter, StringComparer.Ordinal)
+            .SequenceEqual(new[] { "X", "B", "A", "Y", "C" }) &&
+            InsertionSlot.MoveInFullOrder(full, visible, 0, beforeC.TargetIndex, beforeC.InsertAfter, StringComparer.Ordinal)
+            .SequenceEqual(new[] { "X", "B", "Y", "A", "C" }), "The two halves must preserve distinct legacy full-order anchors.");
         var content = new Canvas { Height = 2500 };
         var scroll = CreateScroll(content);
         Layout(scroll);

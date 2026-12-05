@@ -19,7 +19,7 @@ internal static class LibraryEdits
     internal static bool Handles(LibraryCommand command) => command.Action switch
     {
         "create_category" or "rename_category" or "category_icon" or "category_order" or "add" or "move" or "remove" or
-            "tags" or "add_tags" or "remove_tags" or "order" or "recent" => true,
+            "tags" or "add_tags" or "remove_tags" or "order" or "order_anchor" or "recent" => true,
         "remove_category" => !command.DeleteImages,
         _ => false
     };
@@ -40,8 +40,8 @@ internal static class LibraryEdits
             case "tags": case "add_tags": case "remove_tags":
                 EditTags(root, command, names, token);
                 break;
-            case "order":
-                EditOrder(root, names, token);
+            case "order": case "order_anchor":
+                EditOrder(root, command, names, token);
                 break;
             case "recent":
                 if (names.Length != 1 || command.Limit is < 0 or > 300) throw new ArgumentException("无效的最近使用记录");
@@ -255,14 +255,26 @@ internal static class LibraryEdits
         _ => value.GetRawText()
     };
 
-    private static void EditOrder(string root, string[] names, CancellationToken token)
+    private static void EditOrder(string root, LibraryCommand command, string[] names, CancellationToken token)
     {
         using var db = Open(root, "order.db", token, CreateOrder);
         var current = OrderedImages(root, token, db).Select(item => item.Name).ToArray();
         var known = new HashSet<string>(current, FileNames);
         var selected = new HashSet<string>(names, FileNames);
         if (!selected.IsSubsetOf(known)) throw new ArgumentException("图片不存在或不在当前图库");
-        var ordered = LibraryOrder.ApplySubset(current, names, selected, name => name);
+        string[] ordered;
+        if (command.Action == "order_anchor")
+        {
+            if (names.Length != 2 || command.Kind is not ("before" or "after") || selected.Count != 2)
+                throw new ArgumentException("无效的排序目标");
+            ordered = LibraryOrder.MoveAnchor(current, names[0], names[1], command.Kind == "after", name => name, FileNames);
+        }
+        else ordered = LibraryOrder.ApplySubset(current, names, selected, name => name);
+        // A filtered drop may still move across hidden images. If the latest
+        // full order already satisfies the anchor, leave index repair to an
+        // actual edit or maintenance rather than publishing for a no-op.
+        if (command.Action == "order_anchor" && ordered.SequenceEqual(current, FileNames))
+            return;
         db.Execute("DELETE FROM item_orders", token);
         for (int i = 0; i < ordered.Length; i++)
             db.Execute("INSERT INTO item_orders(image_path, sort_order) VALUES (?, ?)", token, ordered[i], i);

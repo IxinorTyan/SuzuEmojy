@@ -69,6 +69,34 @@ internal static class NativeEditTests
         var afterStickerOrder = (await runtime.Run(new("order", [second, first]), true)).Snapshot!;
         Require(afterStickerOrder.Images.Select(x => x.Path).SequenceEqual(new[] { third, second, first }),
             "Reordering a subset must keep unselected positions unchanged.");
+        // The caller may have observed a different order before this write.
+        await runtime.Run(new("order", [second, third, first]), false);
+        var anchored = (await runtime.Run(new("order_anchor", [first, second], Kind: "before"), true)).Snapshot!;
+        Require(anchored.Images.Select(x => x.Path).SequenceEqual(new[] { first, second, third }),
+            "An anchored move must preserve the latest relative order of other images.");
+        Require(LibraryOrder.IsAnchorNoOp(new[] { "a", "b", "c" }, "a", "b", false, x => x, StringComparer.Ordinal) &&
+            LibraryOrder.IsAnchorNoOp(new[] { "a", "b", "c" }, "b", "a", true, x => x, StringComparer.Ordinal) &&
+            !LibraryOrder.IsAnchorNoOp(new[] { "a", "hidden", "b" }, "a", "b", false, x => x, StringComparer.Ordinal),
+            "Only an adjacent drop in the full order should be suppressed before storage.");
+        // A true no-op must not replace the already-current JSON mirror.
+        var orderMirror = Path.Combine(root, "order.json");
+        using (File.Open(orderMirror, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var unchanged = (await runtime.Run(new("order_anchor", [first, second], Kind: "before"), true)).Snapshot!;
+            Require(unchanged.Images.Select(x => x.Path).SequenceEqual(new[] { first, second, third }),
+                "A true no-op must not rewrite the current mirror.");
+        }
+        // Even a stale mirror should not be published for a satisfied anchor.
+        File.WriteAllText(orderMirror, "[]");
+        using (File.Open(orderMirror, FileMode.Open, FileAccess.Read, FileShare.Read))
+            await runtime.Run(new("order_anchor", [first, second], Kind: "before"), false);
+        Require(File.ReadAllText(orderMirror) == "[]", "A satisfied anchor must leave mirror repair to a real edit.");
+        await runtime.Run(new("order_anchor", [second, first], Kind: "before"), false);
+        Require(JsonSerializer.Deserialize<string[]>(File.ReadAllText(orderMirror))!
+            .SequenceEqual(new[] { Path.GetFileName(second), Path.GetFileName(first), Path.GetFileName(third) }),
+            "An actual move must publish the new order.");
+        await runtime.Run(new("order_anchor", [first, second], Kind: "before"), false);
+        await Fails(() => runtime.Run(new("order_anchor", [first, outsider], Kind: "after"), true));
 
         var recent = (await runtime.Run(new("recent", [first], Limit: 3), false)).Result.Recent!;
         Require(recent.SequenceEqual(new[] { Path.GetFileName(first), Path.GetFileName(second), Path.GetFileName(third) }),
