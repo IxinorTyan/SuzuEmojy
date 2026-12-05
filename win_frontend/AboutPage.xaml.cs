@@ -33,7 +33,7 @@ public partial class AboutPage : UserControl
                 try { await install(stage); }
                 catch (Exception error)
                 {
-                    Status.Show("无法安装更新", error.Message, warning: true, persistent: true);
+                    Status.Show(UiLanguage.T("无法安装更新"), error.Message, warning: true, persistent: true);
                     Trace.TraceWarning("Could not start updater: {0}", error.Message);
                 }
                 finally { CheckUpdate.IsEnabled = DownloadUpdate.IsEnabled = true; }
@@ -52,7 +52,9 @@ public partial class AboutPage : UserControl
     {
         this.request = request;
         InitializeComponent();
-        VersionText.Text = "版本 " + InstalledVersion;
+        AuthorBio.Text = UiLanguage.T("常年多账号切换导致表情包互不相通，四处翻找极为繁琐，于是从零写下了 SuzuEmojy。\n致力于打造极致顺手、轻量快速的本地斗图与表情管理体验。希望这款小工具能陪伴你的每一次日常聊天与斗图！✨");
+        LicenseStatement.Text = UiLanguage.T("1. 仅供个人学习与备份：表情扫描与贴纸下载仅用于用户对合法拥有资源的本地备份与整理。\n2. 遵守平台与法规规范：请在遵守相关法律法规及对应平台服务条款的前提下使用本软件。\n3. 尊重原创版权：表情包与贴纸资源著作权归原作者所有，请勿用于未经授权的商业用途或侵权传播。");
+        VersionText.Text = UiLanguage.T("版本 ") + InstalledVersion;
         Features.ItemsSource = AboutPageContent.Features;
         CheckUpdate.Click += async (_, _) => await Check();
         Link(OpenProject, DesktopLinks.Project);
@@ -62,11 +64,11 @@ public partial class AboutPage : UserControl
         CopyGroup.Click += (_, _) =>
         {
             try { (copyText ?? Clipboard.SetText)("834586488"); }
-            catch (System.Runtime.InteropServices.ExternalException error) { Status.Show("复制群号", error.Message, warning: true); }
+            catch (System.Runtime.InteropServices.ExternalException error) { Status.Show(UiLanguage.T("复制群号"), error.Message, warning: true); }
         };
         foreach (var item in AboutPageContent.Credits)
         {
-            var entry = new Button { Content = "访问仓库", Style = (Style)FindResource("FluentPushButton") };
+            var entry = new Button { Content = UiLanguage.T("访问仓库"), Style = (Style)FindResource("FluentPushButton") };
             Link(entry, item.Uri);
             Credits.Children.Add(new SettingCard($"{item.Name} · {item.Author}", item.Detail,
                 "M2,8 L7,3 L10,6 M6,10 L9,13 L14,8 M6,10 L10,6", entry));
@@ -75,7 +77,7 @@ public partial class AboutPage : UserControl
         void Link(Button button, string url) => button.Click += (_, _) =>
         {
             if (launchLink is not null) launchLink(url);
-            else DesktopLinks.Open(url, error => Status.Show("打开链接失败", error, warning: true));
+            else DesktopLinks.Open(url, error => Status.Show(UiLanguage.T("打开链接失败"), error, warning: true));
         };
     }
 
@@ -85,19 +87,19 @@ public partial class AboutPage : UserControl
         var operation = new CancellationTokenSource(TimeSpan.FromSeconds(38));
         checking = operation;
         CheckUpdate.IsEnabled = false;
-        DownloadUpdate.Content = "下载更新…";
+        DownloadUpdate.Content = UiLanguage.T("下载更新…");
         DownloadUpdate.Visibility = Visibility.Collapsed;
         available = null;
-        Status.Show("检查更新", "正在检查…", persistent: true);
+        Status.Show(UiLanguage.T("检查更新"), UiLanguage.T("正在检查…"), persistent: true);
         Notes.Text = "";
         try
         {
             var release = await request(operation.Token);
             if (!ReferenceEquals(checking, operation)) return;
-            if (release is null) Status.Show("检查更新", "没有可用的 Windows 2.x 更新。", persistent: true);
+            if (release is null) Status.Show(UiLanguage.T("检查更新"), UiLanguage.T("没有可用的 Windows 2.x 更新。"), persistent: true);
             else
             {
-                Status.Show("发现新版本", release.Version, persistent: true);
+                Status.Show(UiLanguage.T("发现新版本"), release.Version, persistent: true);
                 Notes.Text = release.Notes;
                 available = release;
                 if (release.Name is not null) DownloadUpdate.Visibility = Visibility.Visible;
@@ -105,12 +107,12 @@ public partial class AboutPage : UserControl
         }
         catch (OperationCanceledException)
         {
-            if (ReferenceEquals(checking, operation)) Status.Show("检查更新失败", "检查更新超时。", warning: true);
+            if (ReferenceEquals(checking, operation)) Status.Show(UiLanguage.T("检查更新失败"), UiLanguage.T("检查更新超时。"), warning: true);
         }
         catch (Exception error)
         {
             if (ReferenceEquals(checking, operation))
-                Status.Show("检查更新失败", "暂时无法读取发布信息，可以重试或打开发布页。", warning: true);
+                Status.Show(UiLanguage.T("检查更新失败"), UiLanguage.T("暂时无法读取发布信息，可以重试或打开发布页。"), warning: true);
             Trace.TraceWarning("Release check failed: {0}", error.Message);
         }
         finally
@@ -122,9 +124,9 @@ public partial class AboutPage : UserControl
 
     private void ShowStaged(string version)
     {
-        DownloadUpdate.Content = "重启并安装";
+        DownloadUpdate.Content = UiLanguage.T("重启并安装");
         DownloadUpdate.Visibility = Visibility.Visible;
-        Status.Show("下载及校验完成", $"版本 {version} 已就绪。安装不会修改图库。", persistent: true);
+        Status.Show("下载及校验完成", UiLanguage.F("版本 {0} 已就绪。安装不会修改图库。", version), persistent: true);
     }
 
     private async Task Download(WindowsReleaseService updates, UpdateInstallation? installation)
@@ -140,7 +142,7 @@ public partial class AboutPage : UserControl
         using var operation = work.Begin(LeavePolicy.CancelAndWait, DownloadProgress.ShowCancelling);
         CheckUpdate.IsEnabled = DownloadUpdate.IsEnabled = false;
         Status.Dismiss();
-        DownloadProgress.Begin("下载更新", "正在校验发布信息…", () => work.RequestCancel());
+        DownloadProgress.Begin(UiLanguage.T("下载更新"), UiLanguage.T("正在校验发布信息…"), () => work.RequestCancel());
         try
         {
             destination ??= installation!.PrepareDownload();
@@ -148,10 +150,10 @@ public partial class AboutPage : UserControl
                 operation.Progress(update =>
                 {
                     if (!operation.Token.IsCancellationRequested)
-                        DownloadProgress.Report(update with { Detail = update.Detail ?? $"正在下载：{update.Current}%" });
+                        DownloadProgress.Report(update with { Detail = update.Detail ?? UiLanguage.F("正在下载：{0}%", update.Current) });
                 }), operation.Token);
             if (installation is null)
-                Status.Show("下载及校验完成", "请解压到新目录；不会覆盖当前安装或图库。", persistent: true);
+                Status.Show(UiLanguage.T("下载及校验完成"), UiLanguage.T("请解压到新目录；不会覆盖当前安装或图库。"), persistent: true);
             else
             {
                 installation.Staged = new(release.Version, digest);
@@ -161,7 +163,7 @@ public partial class AboutPage : UserControl
         catch (Exception error)
         {
             if (!operation.Token.IsCancellationRequested)
-                Status.Show("下载更新失败", "可以重试或打开发布页。", warning: true, persistent: true);
+                Status.Show(UiLanguage.T("下载更新失败"), UiLanguage.T("可以重试或打开发布页。"), warning: true, persistent: true);
             Trace.TraceWarning("Release download failed: {0}", error.Message);
         }
         finally

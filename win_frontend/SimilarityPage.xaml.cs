@@ -16,7 +16,7 @@ namespace SuzuEmojy.Windows;
 public partial class SimilarityPage : UserControl
 {
     private const int PageSize = 36;
-    private const string PageTitle = "感知哈希去重";
+    private static string PageTitle => UiLanguage.T("感知哈希去重");
     private readonly LibraryCommands commands;
     private readonly Action<LibrarySnapshot> publishLibrary;
     private readonly FluentChoice scope, kind;
@@ -51,11 +51,11 @@ public partial class SimilarityPage : UserControl
         stickers = ByPath(library);
         InitializeComponent();
         var choiceStyle = (Style)FindResource("FluentChoiceButton");
-        scope = new FluentChoice(menuPalette, choiceStyle, "", new[] { new FluentChoiceOption("", "全部资源", CategoryIcon.All) }
+        scope = new FluentChoice(menuPalette, choiceStyle, "", new[] { new FluentChoiceOption("", UiLanguage.T("全部资源"), CategoryIcon.All) }
             .Concat(library.Categories.Select(FluentChoiceOption.ForCategory)));
-        kind = new FluentChoice(menuPalette, choiceStyle, "all", [("all", "全部图片"), ("static", "仅静态图"), ("animated", "仅动图")]);
-        AddChoice(scope, "扫描范围");
-        AddChoice(kind, "图片类型");
+        kind = new FluentChoice(menuPalette, choiceStyle, "all", [("all", UiLanguage.T("全部图片")), ("static", UiLanguage.T("仅静态图")), ("animated", UiLanguage.T("仅动图"))]);
+        AddChoice(scope, UiLanguage.T("扫描范围"));
+        AddChoice(kind, UiLanguage.T("图片类型"));
         void AddChoice(FluentChoice choice, string name)
         {
             choice.Margin = new Thickness(0, 0, 6, 5);
@@ -102,7 +102,7 @@ public partial class SimilarityPage : UserControl
         CancelPicture();
         Inspector.Visibility = Visibility.Collapsed;
         Overview.Visibility = Visibility.Visible;
-        HeadingChanged?.Invoke(PageTitle, "返回主面板");
+        HeadingChanged?.Invoke(PageTitle, UiLanguage.T("返回主面板"));
         page = pictureIndex / PageSize;
         RenderPage(reveal: pictureIndex);
         return true;
@@ -120,9 +120,9 @@ public partial class SimilarityPage : UserControl
     {
         rematch.Stop();
         hasScanned = false;
-        Scan.Content = "开始扫描";
+        Scan.Content = UiLanguage.T("开始扫描");
         Status.ToolTip = null;
-        Status.Text = "范围已变更，请点击开始扫描。";
+        Status.Text = UiLanguage.T("范围已变更，请点击开始扫描。");
         selected.Clear();
         ReplaceGroups([]);
     }
@@ -131,7 +131,7 @@ public partial class SimilarityPage : UserControl
     {
         if (!work.RequestCancel()) return;
         CancelScan.IsEnabled = false;
-        Status.Text = "正在取消…";
+        Status.Text = UiLanguage.T("正在取消…");
     }
 
     internal async Task ScanResults(bool rematching)
@@ -142,7 +142,7 @@ public partial class SimilarityPage : UserControl
         hasScanned = false;
         selected.Clear();
         Status.ToolTip = null;
-        Status.Text = rematching ? "正在重新匹配…" : "正在扫描…";
+        Status.Text = rematching ? UiLanguage.T("正在重新匹配…") : UiLanguage.T("正在扫描…");
         Progress.Value = 0;
         ReplaceGroups([]);
         try
@@ -154,18 +154,18 @@ public partial class SimilarityPage : UserControl
             var result = response.Result;
             ReplaceGroups(result.SimilarityGroups ?? []);
             hasScanned = true;
-            Scan.Content = "重新扫描";
-            Status.Text = $"扫描完成：{groups.Length} 组疑似相似图片 · {entries.Length} 张图片"
-                + (result.Failed > 0 ? $" · {result.Failed} 个文件无法读取，已跳过" : "");
+            Scan.Content = UiLanguage.T("重新扫描");
+            Status.Text = UiLanguage.F("扫描完成：{0} 组疑似相似图片 · {1} 张图片", groups.Length, entries.Length)
+                + (result.Failed > 0 ? UiLanguage.F(" · {0} 个文件无法读取，已跳过", result.Failed) : "");
             Status.ToolTip = result.Warnings is { Length: > 0 } warnings ? string.Join(Environment.NewLine, warnings) : null;
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {
-            if (!left) Status.Text = "已取消，已完成的特征缓存可在下次扫描时复用。";
+            if (!left) Status.Text = UiLanguage.T("已取消，已完成的特征缓存可在下次扫描时复用。");
         }
         catch (Exception error)
         {
-            if (!left) Status.Text = "扫描失败：" + DescribeError(error);
+            if (!left) Status.Text = UiLanguage.T("扫描失败：") + DescribeError(error);
         }
         finally
         {
@@ -176,7 +176,7 @@ public partial class SimilarityPage : UserControl
 
     private void SetProgress(LibraryProgress update)
     {
-        var phase = update.Phase switch { "scan" => "扫描", "match" => "匹配", _ => "正在删除所选图片…" };
+        var phase = update.Phase switch { "scan" => UiLanguage.T("扫描"), "match" => UiLanguage.T("匹配"), _ => UiLanguage.T("正在删除所选图片…") };
         Status.Text = $"{phase}：{update.Current} / {update.Total}";
         Progress.Value = update.Total > 0 ? 100.0 * update.Current / update.Total : 0;
     }
@@ -205,15 +205,15 @@ public partial class SimilarityPage : UserControl
         PreviousPage.IsEnabled = !Busy && !Confirming && page > 0;
         NextPage.IsEnabled = !Busy && !Confirming && page + 1 < PageCount;
         ClearSelection.IsEnabled = DeleteSelection.IsEnabled = !Busy && !Confirming && selected.Count > 0;
-        DeleteSelection.Content = $"删除所选（{selected.Count}）";
+        DeleteSelection.Content = UiLanguage.F("删除所选（{0}）", selected.Count);
         PageNumber.Text = $"{page + 1} / {PageCount}";
     }
 
     private void ShowConfirmation()
     {
         if (Busy || selected.Count == 0) return;
-        DeleteWarning.Text = "将从资源库及所有相关分类中永久删除所选图片，此操作不可恢复。"
-            + $"\n已选择 {selected.Count} 张图片\n疑似相似不代表内容相同，请确认已逐张比较。";
+        DeleteWarning.Text = UiLanguage.T("将从资源库及所有相关分类中永久删除所选图片，此操作不可恢复。")
+            + UiLanguage.F("\n已选择 {0} 张图片\n疑似相似不代表内容相同，请确认已逐张比较。", selected.Count);
         SetConfirmation(true);
     }
 
@@ -234,7 +234,7 @@ public partial class SimilarityPage : UserControl
         SetConfirmation(false);
         Progress.Value = 0;
         Status.ToolTip = null;
-        Status.Text = "正在删除所选图片…";
+        Status.Text = UiLanguage.T("正在删除所选图片…");
         bool refreshMatches = false;
         try
         {
@@ -248,14 +248,14 @@ public partial class SimilarityPage : UserControl
             else
             {
                 RemoveMissingResults();
-                Status.Text = $"删除失败：{response.Result.Failed} 张图片";
+                Status.Text = UiLanguage.F("删除失败：{0} 张图片", response.Result.Failed);
                 if (response.Result.Warnings is { Length: > 0 } warnings) Status.ToolTip = string.Join(Environment.NewLine, warnings);
             }
         }
         catch (Exception error)
         {
             RemoveMissingResults();
-            Status.Text = "删除失败：" + DescribeError(error);
+            Status.Text = UiLanguage.T("删除失败：") + DescribeError(error);
         }
         finally
         {
@@ -294,10 +294,10 @@ public partial class SimilarityPage : UserControl
             if (entry.Group != group)
             {
                 group = entry.Group;
-                string type = entry.Image.Animated ? "动图" : "静态图";
+                string type = entry.Image.Animated ? UiLanguage.T("动图") : UiLanguage.T("静态图");
                 Results.Children.Add(new TextBlock
                 {
-                    Text = $"相似组 {group + 1} · {type} · {groups[group].Length} 张" + (entry.Index > 0 ? " · 续" : ""),
+                    Text = UiLanguage.F("相似组 {0} · {1} · {2} 张", group + 1, type, groups[group].Length) + (entry.Index > 0 ? UiLanguage.T(" · 续") : ""),
                     FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(4, 0, 0, 5)
                 });
                 cards = new WrapPanel { Margin = new Thickness(0, 0, 0, 7) };
@@ -307,7 +307,7 @@ public partial class SimilarityPage : UserControl
             cards!.Children.Add(card);
             if (i == reveal) revealButton = button;
         }
-        if (pictures.Count == 0) Results.Children.Add(new TextBlock { Text = "暂无相似图片", Margin = new Thickness(4) });
+        if (pictures.Count == 0) Results.Children.Add(new TextBlock { Text = UiLanguage.T("暂无相似图片"), Margin = new Thickness(4) });
         else
         {
             thumbnailCancellation = new CancellationTokenSource();
@@ -339,7 +339,7 @@ public partial class SimilarityPage : UserControl
         card.SetResourceReference(Border.BorderBrushProperty, "SettingCardEdge");
         var stack = new StackPanel();
         var image = new Image { Stretch = Stretch.Uniform };
-        var missing = new TextBlock { Text = "无法预览", Visibility = Visibility.Collapsed,
+        var missing = new TextBlock { Text = UiLanguage.T("无法预览"), Visibility = Visibility.Collapsed,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var content = new Grid { Width = 164, Height = 132, Children = { image, missing } };
         var button = new Button { Content = content, Cursor = Cursors.Hand, ToolTip = Path.GetFileName(item.Path),
@@ -353,7 +353,7 @@ public partial class SimilarityPage : UserControl
             Margin = new Thickness(1, 5, 1, 1) };
         text.SetResourceReference(TextBlock.ForegroundProperty, "Hint");
         stack.Children.Add(text);
-        var mark = new CheckBox { Content = "选择删除", Style = (Style)FindResource("FluentCheckBox"), IsChecked = selected.Contains(item.Path) };
+        var mark = new CheckBox { Content = UiLanguage.T("选择删除"), Style = (Style)FindResource("FluentCheckBox"), IsChecked = selected.Contains(item.Path) };
         mark.Checked += (_, _) => Select(item.Path, true);
         mark.Unchecked += (_, _) => Select(item.Path, false);
         stack.Children.Add(mark);
@@ -381,7 +381,7 @@ public partial class SimilarityPage : UserControl
     {
         var cats = stickers.GetValueOrDefault(item.Path)?.Categories ?? [];
         return $"{item.Width} × {item.Height}  ·  {item.Size / 1024.0:F1} KB" +
-            (item.Animated ? $"  ·  {item.Duration / 1000.0:F2} s" : "") + "\n" + (cats.Length == 0 ? "无分类" : string.Join(", ", cats));
+            (item.Animated ? $"  ·  {item.Duration / 1000.0:F2} s" : "") + "\n" + (cats.Length == 0 ? UiLanguage.T("无分类") : string.Join(", ", cats));
     }
 
     private void Select(string path, bool checkedForDelete)
@@ -403,7 +403,7 @@ public partial class SimilarityPage : UserControl
         CancelThumbnails();
         Overview.Visibility = Visibility.Collapsed;
         Inspector.Visibility = Visibility.Visible;
-        HeadingChanged?.Invoke("相似图片预览", "返回感知哈希去重");
+        HeadingChanged?.Invoke(UiLanguage.T("相似图片预览"), UiLanguage.T("返回感知哈希去重"));
         _ = DisplayPicture(index);
         FocusIfActive(MarkPicture);
     }
@@ -426,7 +426,7 @@ public partial class SimilarityPage : UserControl
         settingMark = false;
         PreviousPicture.IsEnabled = index > 0;
         NextPicture.IsEnabled = index + 1 < entries.Length;
-        PictureDetails.Text = $"{index + 1} / {entries.Length}  ·  相似组 {entry.Group + 1}  ·  "
+        PictureDetails.Text = UiLanguage.F("{0} / {1}  ·  相似组 {2}  ·  ", index + 1, entries.Length, entry.Group + 1)
             + $"{entry.Index + 1} / {groups[entry.Group].Length}  ·  {Path.GetFileName(item.Path)}\n" + Description(item);
         MissingLarge.Visibility = Visibility.Collapsed;
         var operation = new CancellationTokenSource();

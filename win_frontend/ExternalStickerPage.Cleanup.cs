@@ -18,8 +18,8 @@ public partial class ExternalStickerPage
         if (items.Length == 0) return;
 
         cleanup = items;
-        CleanupWarning.Text = $"将 {items.Length} 张所选图片从 QQ 缓存移到 Windows 回收站。"
-            + "这些图片可能不再出现在 QQ 中；已导入 SuzuEmojy 的副本不受影响。";
+        CleanupWarning.Text = UiLanguage.F("将 {0} 张所选图片从 QQ 缓存移到 Windows 回收站。", items.Length)
+            + UiLanguage.T("这些图片可能不再出现在 QQ 中；已导入 SuzuEmojy 的副本不受影响。");
         CleanupConfirmation.Visibility = Visibility.Visible;
         Options.IsEnabled = Actions.IsEnabled = Scroller.IsEnabled = false;
         if (IsVisible) CancelCleanup.Focus();
@@ -45,7 +45,7 @@ public partial class ExternalStickerPage
     {
         if (left || busy || cleanup is not { } items) return;
         CloseCleanup(restoreFocus: false);
-        await Execute(Request("recycle", items), "正在清理 QQ 缓存…", LeavePolicy.FinishBeforeLeaving, result =>
+        await Execute(Request("recycle", items), UiLanguage.T("正在清理 QQ 缓存…"), LeavePolicy.FinishBeforeLeaving, result =>
         {
             var removed = (result.RemovedIds ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (removed.Count > 0)
@@ -57,7 +57,7 @@ public partial class ExternalStickerPage
                 if (stickers.Length == 0) Results.Visibility = Visibility.Collapsed;
                 UpdateSelection();
             }
-            var summary = $"已移到回收站 {result.Count} 张，未移除 {result.Failed} 张";
+            var summary = UiLanguage.F("已移到回收站 {0} 张，未移除 {1} 张", result.Count, result.Failed);
             Status.Text = string.Join("\n", new[] { summary }.Concat(result.Warnings ?? []));
         });
     }

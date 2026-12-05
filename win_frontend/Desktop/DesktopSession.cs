@@ -407,7 +407,7 @@ internal sealed class DesktopSession : IDisposable
         {
             if (copied != FileClipboard.CopyResult.Superseded)
             {
-                if (ownsPanel) MessageBox.Show(panel, "无法复制图片，请检查文件后重试。", "复制失败");
+                if (ownsPanel) MessageBox.Show(panel, UiLanguage.T("无法复制图片，请检查文件后重试。"), UiLanguage.T("复制失败"));
                 else Trace.TraceWarning("Could not copy the selected sticker: {0}.", copied);
             }
             return;

@@ -22,6 +22,7 @@ internal sealed partial class FluentDialog : Window
         Width = width;
         MaxHeight = maxHeight;
         FluentTheme.Apply(this, library);
+        AutomationProperties.SetName(Dismiss, UiLanguage.T("关闭"));
         Dismiss.Click += (_, _) => Close();
         Loaded += (_, _) =>
         {
@@ -75,11 +76,11 @@ internal sealed partial class FluentDialog : Window
         dialog.Add(hint);
         dialog.Add(input);
         dialog.initialFocus = input;
-        var ok = dialog.Button("确定", () => dialog.DialogResult = true, primary: true);
+        var ok = dialog.Button(UiLanguage.T("确定"), () => dialog.DialogResult = true, primary: true);
         void Validate() => ok.IsEnabled = allowEmpty || TextValue(input).Length != 0;
         input.TextChanged += (_, _) => Validate();
         Validate();
-        dialog.Button("取消", dialog.Close);
+        dialog.Button(UiLanguage.T("取消"), dialog.Close);
         field = input;
         confirm = ok;
         return dialog;
@@ -116,11 +117,11 @@ internal sealed partial class FluentDialog : Window
             dialog.Add(option);
             options.Add((category, option));
         }
-        var confirm = dialog.Button("确定", () => dialog.DialogResult = true, primary: true);
+        var confirm = dialog.Button(UiLanguage.T("确定"), () => dialog.DialogResult = true, primary: true);
         void Validate(object? sender, RoutedEventArgs e) => confirm.IsEnabled = options.Any(option => option.Toggle.IsChecked == true);
         confirm.IsEnabled = false;
         foreach (var (_, option) in options) { option.Checked += Validate; option.Unchecked += Validate; }
-        var cancel = dialog.Button("取消", dialog.Close);
+        var cancel = dialog.Button(UiLanguage.T("取消"), dialog.Close);
         dialog.initialFocus = (UIElement?)options.FirstOrDefault().Toggle ?? cancel;
         selected = () => options.Where(option => option.Toggle.IsChecked == true).Select(option => option.Category.Name).ToArray();
         return dialog;
@@ -145,7 +146,7 @@ internal sealed partial class FluentDialog : Window
     {
         var dialog = new FluentDialog(owner, library, title);
         dialog.AddMessage(message, severity);
-        dialog.Button("确定", dialog.Close, primary: true);
+        dialog.Button(UiLanguage.T("确定"), dialog.Close, primary: true);
         dialog.ShowModal();
     }
 
@@ -153,8 +154,8 @@ internal sealed partial class FluentDialog : Window
     {
         var dialog = new FluentDialog(owner, library, title);
         dialog.AddMessage(message, MessageBoxImage.Warning);
-        dialog.Button("是", () => dialog.DialogResult = true);
-        dialog.Button("否", dialog.Close, primary: true);
+        dialog.Button(UiLanguage.T("是"), () => dialog.DialogResult = true);
+        dialog.Button(UiLanguage.T("否"), dialog.Close, primary: true);
         return dialog.ShowModal() == true;
     }
 
@@ -170,14 +171,14 @@ internal sealed partial class FluentDialog : Window
         dialog.Add(text);
         if (clear is not null)
         {
-            dialog.Button("复制日志", () =>
+            dialog.Button(UiLanguage.T("复制日志"), () =>
             {
                 try { if (text.Text.Length > 0) Clipboard.SetText(text.Text); }
                 catch (System.Runtime.InteropServices.ExternalException) { text.SelectAll(); }
             });
-            dialog.Button("清空日志", () => { clear(); text.Clear(); });
+            dialog.Button(UiLanguage.T("清空日志"), () => { clear(); text.Clear(); });
         }
-        dialog.Button("关闭", dialog.Close, primary: true);
+        dialog.Button(UiLanguage.T("关闭"), dialog.Close, primary: true);
         dialog.ShowModal();
     }
 }

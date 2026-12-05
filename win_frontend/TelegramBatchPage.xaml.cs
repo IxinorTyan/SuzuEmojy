@@ -36,7 +36,7 @@ public partial class TelegramBatchPage : UserControl
         Packages.ItemsSource = rows;
         Browse.Click += (_, _) =>
         {
-            if (chooseFolder("选择资源包保存目录") is { } folder) Folder.Text = folder;
+            if (chooseFolder(UiLanguage.T("选择资源包保存目录")) is { } folder) Folder.Text = folder;
         };
         Links.TextChanged += (_, _) => UpdateStart();
         Folder.TextChanged += (_, _) => UpdateStart();
@@ -68,7 +68,7 @@ public partial class TelegramBatchPage : UserControl
     private void ShowCancelling()
     {
         Cancel.IsEnabled = false;
-        Status.Text = "正在取消，已完成的 ZIP 将保留。";
+        Status.Text = UiLanguage.T("正在取消，已完成的 ZIP 将保留。");
     }
 
     internal async Task RunBatch()
@@ -88,7 +88,7 @@ public partial class TelegramBatchPage : UserControl
         Cancel.Visibility = Visibility.Visible;
         UpdateStart();
         Status.Text = "";
-        Work.Begin("正在批量打包…", "");
+        Work.Begin(UiLanguage.T("正在批量打包…"), "");
         int completed = 0;
         ReportTotal();
         try
@@ -110,16 +110,16 @@ public partial class TelegramBatchPage : UserControl
             {
                 foreach (var row in result.BatchRows ?? [])
                     if (row.Index >= 0 && row.Index < rows.Count) rows[row.Index].Apply(row.Status, 0, 0, row.Message);
-                Status.Text = $"批量处理结束：成功 {result.Count} 包，失败 {result.Failed} 包，取消 {result.Cancelled} 包。";
+                Status.Text = UiLanguage.F("批量处理结束：成功 {0} 包，失败 {1} 包，取消 {2} 包。", result.Count, result.Failed, result.Cancelled);
             }
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {
-            FinishUnreported("cancelled", "已取消");
+            FinishUnreported("cancelled", UiLanguage.T("已取消"));
         }
         catch (Exception)
         {
-            FinishUnreported("failed", "批量打包失败");
+            FinishUnreported("failed", UiLanguage.T("批量打包失败"));
         }
         finally
         {
@@ -143,7 +143,7 @@ public partial class TelegramBatchPage : UserControl
     {
         public string Link { get; } = link;
         public string Title { get; private set; } = link;
-        public string Stage { get; private set; } = "等待中";
+        public string Stage { get; private set; } = UiLanguage.T("等待中");
         public string Progress { get; private set; } = "";
         public string Detail { get; private set; } = "";
         public string Summary => Detail.Split(['\n'], 2)[0];
@@ -155,9 +155,9 @@ public partial class TelegramBatchPage : UserControl
             if (!string.IsNullOrWhiteSpace(title)) Title = title!;
             Stage = phase switch
             {
-                "parse" => "解析中", "parsed" => "等待下载", "download" => "下载中", "ready" => "等待入库",
-                "import" => "入库中", "export" => "打包中", "done" => "已完成", "failed" => "失败",
-                "cancelled" => "已取消", _ => Stage
+                "parse" => UiLanguage.T("解析中"), "parsed" => UiLanguage.T("等待下载"), "download" => UiLanguage.T("下载中"), "ready" => UiLanguage.T("等待入库"),
+                "import" => UiLanguage.T("入库中"), "export" => UiLanguage.T("打包中"), "done" => UiLanguage.T("已完成"), "failed" => UiLanguage.T("失败"),
+                "cancelled" => UiLanguage.T("已取消"), _ => Stage
             };
             IsFinal = phase is "done" or "failed" or "cancelled";
             Progress = total > 0 && !IsFinal ? $"{done}/{total}" : "";

@@ -11,6 +11,7 @@ public partial class OperationProgress : UserControl
     public OperationProgress()
     {
         InitializeComponent();
+        CancelButton.Content = UiLanguage.T("取消");
         CancelButton.Click += (_, _) => cancel?.Invoke();
     }
 
@@ -30,14 +31,14 @@ public partial class OperationProgress : UserControl
 
     internal void SetWaiting(int count)
     {
-        Waiting.Text = count > 0 ? $"等待中的任务：{count}" : "";
+        Waiting.Text = count > 0 ? UiLanguage.F("等待中的任务：{0}", count) : "";
         Actions.Visibility = count > 0 || cancel is not null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     internal void ShowCancelling()
     {
         CancelButton.IsEnabled = false;
-        Detail.Text = "正在取消…";
+        Detail.Text = UiLanguage.T("正在取消…");
     }
 
     internal void Report(LibraryProgress update)
@@ -49,7 +50,7 @@ public partial class OperationProgress : UserControl
             Bar.Maximum = update.Total;
             Bar.Value = RuntimePrimitives.Clamp(update.Current, 0, update.Total);
         }
-        Detail.Text = update.Detail ?? (update.Phase == "import" ? $"正在处理: {update.Current} / {update.Total}" : Detail.Text);
+        Detail.Text = update.Detail ?? (update.Phase == "import" ? UiLanguage.F("正在处理: {0} / {1}", update.Current, update.Total) : Detail.Text);
     }
 
     internal void Dismiss()

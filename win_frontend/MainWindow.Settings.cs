@@ -33,7 +33,7 @@ public partial class MainWindow
     }
 
     private PageRoute SettingsRoute(SettingsPage page) =>
-        new("设置", page, Leave: () =>
+        new(UiLanguage.T("设置"), page, Leave: () =>
         {
             FlushSettings();
             HotkeyRecordingChanged?.Invoke(false);
@@ -68,7 +68,7 @@ public partial class MainWindow
         quickHotkeyError = quick;
         settingsPage?.SetHotkeyStatus(main, quick);
         if (announce && OnGalleryPage && (main ?? quick) is { } message)
-            GalleryNotice.Show("快捷键不可用", message, warning: true);
+            GalleryNotice.Show(UiLanguage.T("快捷键不可用"), message, warning: true);
     }
 
     private SettingsPage CreateSettingsPage()
@@ -84,8 +84,8 @@ public partial class MainWindow
             if (busy || offscreen) return;
             var picker = new OpenFileDialog
             {
-                Title = "选择背景图片",
-                Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff",
+                Title = UiLanguage.T("选择背景图片"),
+                Filter = UiLanguage.T("图片") + "|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff",
                 CheckFileExists = true
             };
             if (picker.ShowDialog(this) == true) _ = ChangeWallpaper(picker.FileName);
@@ -95,41 +95,41 @@ public partial class MainWindow
             preferences.Preview(key, level);
             ApplyWallpaperTone();
         };
-        page.ShortcutConflict += () => { if (!offscreen) FluentDialog.ShowMessage(this, library, "快捷键冲突", "两个快捷键不能相同"); };
-        page.StartupError += message => ReportIssue("开机自启动", message, MessageBoxImage.Error, inline: false);
+        page.ShortcutConflict += () => { if (!offscreen) FluentDialog.ShowMessage(this, library, UiLanguage.T("快捷键冲突"), UiLanguage.T("两个快捷键不能相同")); };
+        page.StartupError += message => ReportIssue(UiLanguage.T("开机自启动"), message, MessageBoxImage.Error, inline: false);
         page.MaintenanceRequested += progress => { if (!offscreen) _ = MaintainLibrary(progress); };
         page.AboutRequested += () =>
         {
             if (commands is null) return;
             var about = new AboutPage(commands.Updates, Updates, InstallUpdate);
-            OpenPage(new("关于软件", about, Leave: about.Cancel, Work: about.PageWork));
+            OpenPage(new(UiLanguage.T("关于软件"), about, Leave: about.Cancel, Work: about.PageWork));
         };
         return page;
     }
 
     private async Task MaintainLibrary(OperationProgress progress)
     {
-        const string title = "旧图库维护";
+        var title = UiLanguage.T("旧图库维护");
         if (LibraryBusy || commands is null || !FluentDialog.Confirm(this, library, title,
-                "备份索引和原始数据记录后，迁移旧数据、清理失效记录，并重建索引。不会删除图片。继续吗？")) return;
+                UiLanguage.T("备份索引和原始数据记录后，迁移旧数据、清理失效记录，并重建索引。不会删除图片。继续吗？"))) return;
         FlushSettings();
         while (savingSettings) await settingsSave;
         if (!OnSettingsPage || LibraryBusy) return;
         using var operation = galleryWork.Begin(LeavePolicy.FinishBeforeLeaving);
-        progress.Begin(title, "正在备份…");
+        progress.Begin(title, UiLanguage.T("正在备份…"));
         try
         {
             var response = await commands.Run(new("maintain_library"), reload: true, progress: operation.Progress(update =>
                 progress.Report(update with { Detail = update.Detail ?? (update.Phase switch
                 {
-                    "migration" => "正在迁移旧数据…", "cleanup" => "正在清理失效记录…",
-                    "index" or "scan" => $"正在补全索引：{update.Current} / {update.Total}", _ => null,
+                    "migration" => UiLanguage.T("正在迁移旧数据…"), "cleanup" => UiLanguage.T("正在清理失效记录…"),
+                    "index" or "scan" => UiLanguage.F("正在补全索引：{0} / {1}", update.Current, update.Total), _ => null,
                 }) })));
             operation.StopReporting();
             if (response.Snapshot is { } snapshot) AcceptSnapshot(snapshot, null, updateSettings: false);
             var result = response.Result;
-            var message = result.Error ?? (result.Failed == 0 ? "维护完成。" : $"维护已完成，有 {result.Failed} 张图片未能编入索引。");
-            if (result.Destination is { } backup) message += "\n备份位置：" + backup;
+            var message = result.Error ?? (result.Failed == 0 ? UiLanguage.T("维护完成。") : UiLanguage.F("维护已完成，有 {0} 张图片未能编入索引。", result.Failed));
+            if (result.Destination is { } backup) message += UiLanguage.T("\n备份位置：") + backup;
             FluentDialog.ShowMessage(this, library, title, message,
                 result.Error is null ? MessageBoxImage.Information : MessageBoxImage.Warning);
         }
@@ -142,8 +142,8 @@ public partial class MainWindow
         // A slider may have just committed its latest value as the picker opened.
         while (savingSettings) await settingsSave;
         var action = path is null ? "clear_wallpaper" : "set_wallpaper";
-        var result = await RunAction(new(action, Value: path), "背景图片", inlineErrors: true);
-        if (result?.Error is { } error) ReportIssue("背景图片", error, MessageBoxImage.Warning, inline: true);
+        var result = await RunAction(new(action, Value: path), UiLanguage.T("背景图片"), inlineErrors: true);
+        if (result?.Error is { } error) ReportIssue(UiLanguage.T("背景图片"), error, MessageBoxImage.Warning, inline: true);
         return result is { Error: null };
     }
 
@@ -195,7 +195,7 @@ public partial class MainWindow
             if (previousPage is not null) Pages.ReplaceCurrent(previousPage, SettingsRoute(settingsPage));
             var message = error.Message.Trim();
             if (!offscreen)
-                FluentDialog.ShowMessage(this, library, "设置", message, MessageBoxImage.Error);
+                FluentDialog.ShowMessage(this, library, UiLanguage.T("设置"), message, MessageBoxImage.Error);
             else System.Diagnostics.Trace.TraceError(message);
         }
         finally { savingSettings = false; }

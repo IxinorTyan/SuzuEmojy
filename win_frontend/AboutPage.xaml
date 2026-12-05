@@ -1,6 +1,7 @@
 <UserControl x:Class="SuzuEmojy.Windows.AboutPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:SuzuEmojy.Windows"
              xmlns:fluent="clr-namespace:SuzuEmojy.Windows.Controls"
              Focusable="False" UseLayoutRounding="True">
   <UserControl.Resources>
@@ -22,7 +23,7 @@
                    Margin="0,0,14,0" DockPanel.Dock="Left" VerticalAlignment="Top"/>
             <StackPanel>
               <TextBlock Text="SuzuEmojy" Style="{StaticResource InformationTitle}" FontSize="22"/>
-              <TextBlock Text="Windows 本地表情包管理工具" Style="{StaticResource InformationDetail}"/>
+              <TextBlock Text="{loc:LocalizedText 'Windows 本地表情包管理工具'}" Style="{StaticResource InformationDetail}"/>
               <WrapPanel Margin="0,8,0,0">
                 <TextBlock x:Name="VersionText" Style="{StaticResource InformationBadge}"/>
                 <TextBlock Text="GPL-3.0" Style="{StaticResource InformationBadge}"/>
@@ -32,32 +33,32 @@
             </StackPanel>
           </DockPanel>
           <WrapPanel Margin="0,10,0,0">
-            <Button x:Name="OpenProject" Content="项目主页" Style="{StaticResource FluentPushButton}" Margin="0,0,8,4"/>
-            <Button x:Name="CheckUpdate" Content="检查更新" Style="{StaticResource FluentPushButton}" Margin="0,0,8,4"/>
-            <Button x:Name="DownloadUpdate" Content="下载更新…" Style="{StaticResource FluentPushButton}" Margin="0,0,8,4" Visibility="Collapsed"/>
-            <Button x:Name="OpenReleases" Content="打开发布页" Style="{StaticResource FluentPushButton}" Margin="0,0,0,4"/>
+            <Button x:Name="OpenProject" Content="{loc:LocalizedText '项目主页'}" Style="{StaticResource FluentPushButton}" Margin="0,0,8,4"/>
+            <Button x:Name="CheckUpdate" Content="{loc:LocalizedText '检查更新'}" Style="{StaticResource FluentPushButton}" Margin="0,0,8,4"/>
+            <Button x:Name="DownloadUpdate" Content="{loc:LocalizedText '下载更新…'}" Style="{StaticResource FluentPushButton}" Margin="0,0,8,4" Visibility="Collapsed"/>
+            <Button x:Name="OpenReleases" Content="{loc:LocalizedText '打开发布页'}" Style="{StaticResource FluentPushButton}" Margin="0,0,0,4"/>
           </WrapPanel>
         </StackPanel>
       </Border>
       <fluent:InlineNotice x:Name="Status"/>
       <fluent:OperationProgress x:Name="DownloadProgress"/>
       <TextBlock x:Name="Notes" Style="{StaticResource InformationDetail}"/>
-      <TextBlock Text="关于作者与个人介绍" Style="{StaticResource InformationHeading}"/>
+      <TextBlock Text="{loc:LocalizedText '关于作者与个人介绍'}" Style="{StaticResource InformationHeading}"/>
       <Border Style="{StaticResource InformationCard}">
         <StackPanel>
           <WrapPanel>
             <TextBlock Text="IxinorTyan" Style="{StaticResource InformationTitle}" FontSize="16" Margin="0,0,8,0"/>
-            <TextBlock Text="独立开发者 · Creator" Style="{StaticResource InformationBadge}"/>
+            <TextBlock Text="{loc:LocalizedText '独立开发者 · Creator'}" Style="{StaticResource InformationBadge}"/>
           </WrapPanel>
           <TextBlock x:Name="AuthorBio" Style="{StaticResource InformationDetail}">常年多账号切换导致表情包互不相通，四处翻找极为繁琐，于是从零写下了 SuzuEmojy。<LineBreak/>致力于打造极致顺手、轻量快速的本地斗图与表情管理体验。希望这款小工具能陪伴你的每一次日常聊天与斗图！✨</TextBlock>
           <WrapPanel Margin="0,10,0,0">
-            <Button x:Name="OpenAuthor" Content="作者主页" Style="{StaticResource FluentPushButton}" Margin="0,0,8,0"/>
-            <Button x:Name="CopyGroup" Content="QQ 交流群：834586488" ToolTip="点击复制 QQ 群号"
+            <Button x:Name="OpenAuthor" Content="{loc:LocalizedText '作者主页'}" Style="{StaticResource FluentPushButton}" Margin="0,0,8,0"/>
+            <Button x:Name="CopyGroup" Content="{loc:LocalizedText 'QQ 交流群：834586488'}" ToolTip="{loc:LocalizedText '点击复制 QQ 群号'}"
                     Style="{StaticResource FluentPushButton}"/>
           </WrapPanel>
         </StackPanel>
       </Border>
-      <TextBlock Text="核心功能与特性" Style="{StaticResource InformationHeading}"/>
+      <TextBlock Text="{loc:LocalizedText '核心功能与特性'}" Style="{StaticResource InformationHeading}"/>
       <ItemsControl x:Name="Features">
         <ItemsControl.ItemsPanel>
           <ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate>
@@ -73,17 +74,17 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <TextBlock Text="关于默认表情包" Style="{StaticResource InformationHeading}"/>
+      <TextBlock Text="{loc:LocalizedText '关于默认表情包'}" Style="{StaticResource InformationHeading}"/>
       <Border Style="{StaticResource InformationCard}">
         <StackPanel>
           <TextBlock Text="🥟 Suzu" Style="{StaticResource InformationTitle}"/>
-          <TextBlock x:Name="MascotNote" Text="Suzu 是旧版随附的默认表情包。图库里的 Suzu 表情可以自由删除或替换。"
+          <TextBlock x:Name="MascotNote" Text="{loc:LocalizedText 'Suzu 是旧版随附的默认表情包。图库里的 Suzu 表情可以自由删除或替换。'}"
                      Style="{StaticResource InformationDetail}"/>
         </StackPanel>
       </Border>
-      <TextBlock Text="致谢与鸣谢" Style="{StaticResource InformationHeading}"/>
+      <TextBlock Text="{loc:LocalizedText '致谢与鸣谢'}" Style="{StaticResource InformationHeading}"/>
       <StackPanel x:Name="Credits"/>
-      <TextBlock Text="开源协议与声明" Style="{StaticResource InformationHeading}"/>
+      <TextBlock Text="{loc:LocalizedText '开源协议与声明'}" Style="{StaticResource InformationHeading}"/>
       <Border Style="{StaticResource InformationCard}">
         <StackPanel>
           <Button x:Name="OpenLicense" Content="GNU General Public License v3.0 (GPL-3.0)"

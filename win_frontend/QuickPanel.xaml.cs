@@ -24,6 +24,10 @@ public partial class QuickPanel : Window
     {
         this.results = results;
         InitializeComponent();
+        SearchHint.Text = UiLanguage.T("搜索关键词...");
+        System.Windows.Automation.AutomationProperties.SetName(Search, SearchHint.Text);
+        System.Windows.Automation.AutomationProperties.SetName(SearchAction, SearchHint.Text);
+        System.Windows.Automation.AutomationProperties.SetName(ClearSearch, UiLanguage.T("清除"));
         FluentTheme.Apply(this, library);
         ApplySize(library);
         appearance = PanelAppearance.Read(library);
@@ -138,7 +142,7 @@ public partial class QuickPanel : Window
 
     private void UpdateEmpty(int count)
     {
-        Empty.Text = string.IsNullOrWhiteSpace(Search.Text) ? "暂无最近使用记录" : "没有找到匹配的表情";
+        Empty.Text = string.IsNullOrWhiteSpace(Search.Text) ? UiLanguage.T("暂无最近使用记录") : UiLanguage.T("没有找到匹配的表情");
         Empty.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 }
