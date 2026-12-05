@@ -15,7 +15,7 @@ internal sealed class QuickPanelResults
     internal void Refresh(LibrarySnapshot snapshot)
     {
         library = snapshot.Images;
-        limit = snapshot.Number("recent_limit", 30, 1, 300);
+        limit = snapshot.RecentLimit;
         var byName = new Dictionary<string, Sticker>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in library) byName.TryAdd(item.Name, item);
         var ordered = recent.Select(sticker => sticker.Name).Concat(snapshot.Recent ?? [])

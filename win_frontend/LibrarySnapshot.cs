@@ -16,6 +16,9 @@ internal sealed record WallpaperAsset(string Path, string Revision);
 internal sealed record LibrarySnapshot(Dictionary<string, JsonElement> Settings,
     Dictionary<string, Palette> Themes, Category[] Categories, Sticker[] Images, string[] Recent, WallpaperAsset? Wallpaper = null)
 {
+    internal const int MaxRecentLimit = 999;
+    internal int RecentLimit => Number("recent_limit", 30, 1, MaxRecentLimit);
+
     internal static Task<LibrarySnapshot> ReadAsync(string data, CancellationToken cancellation = default) =>
         Task.Run(() => LibrarySnapshotReader.Read(data, cancellation), cancellation);
 

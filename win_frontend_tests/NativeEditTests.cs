@@ -90,6 +90,7 @@ internal static class NativeEditTests
             .Run(new("recent", [Path.Combine(fixtures.FullName, Path.GetFileName(first))], Limit: 2), true);
         Require(reopened.Snapshot!.Recent.SequenceEqual(new[] { Path.GetFileName(first), Path.GetFileName(second) }),
             "The old used_at table was not migrated in place.");
+        await CheckLegacyRecentLimit(root);
 
         var iconMirror = Path.Combine(root, "category_icons.json");
         var originalBytes = File.ReadAllBytes(iconMirror);
@@ -106,6 +107,41 @@ internal static class NativeEditTests
         Require(final.Categories.Length == 0 && new[] { first, second, third }.All(file => File.ReadAllBytes(file).SequenceEqual(new byte[] { 1, 2, 3 })) &&
             !LibraryEdits.Handles(new("remove_category", DeleteImages: true)),
             "Removing a folder must not remove image originals or fall back to a stale JSON list.");
+    }
+
+    private static async Task CheckLegacyRecentLimit(string output)
+    {
+        var root = Path.Combine(output, "legacy-large-recent");
+        var images = Directory.CreateDirectory(Path.Combine(root, "images")).FullName;
+        var names = Enumerable.Range(0, 800).Select(i => $"history-{i:D4}.png").ToArray();
+        foreach (var name in names) File.WriteAllBytes(Path.Combine(images, name), [1, 2, 3]);
+        File.WriteAllText(Path.Combine(root, "config.json"), """{"recent_limit":999}""");
+        File.WriteAllText(Path.Combine(root, "recent.json"), JsonSerializer.Serialize(names));
+        using (var db = WindowsSqlite.OpenForWrite(Path.Combine(root, "recent.db")))
+        {
+            db.Execute("CREATE TABLE recent_history(id INTEGER PRIMARY KEY, image_path TEXT UNIQUE, updated_at TIMESTAMP)", CancellationToken.None);
+            db.Execute("BEGIN IMMEDIATE", CancellationToken.None);
+            foreach (var name in names.Reverse())
+                db.Execute("INSERT INTO recent_history(image_path, updated_at) VALUES (?, '2020-01-01')", CancellationToken.None, name);
+            db.Execute("COMMIT", CancellationToken.None);
+        }
+
+        var runtime = new LibraryCommands(Path.Combine(root, "missing"), root);
+        var before = await LibrarySnapshot.ReadAsync(root);
+        Require(before.RecentLimit == 999 && new QuickPanelResults(before).Find("").Length == 800,
+            "The legacy recent limit or history was truncated on read.");
+        var newest = Path.Combine(images, "new.png");
+        File.WriteAllBytes(newest, [1, 2, 3]);
+        var result = await runtime.Run(new("recent", [newest], Limit: before.RecentLimit), true);
+        var expected = new[] { "new.png" }.Concat(names).ToArray();
+        Require(result.Result.Recent!.SequenceEqual(expected) && result.Snapshot!.Recent.SequenceEqual(expected),
+            "Sending a sticker must preserve all 800 legacy recent entries.");
+        Require(JsonSerializer.Deserialize<string[]>(File.ReadAllText(Path.Combine(root, "recent.json")))!.SequenceEqual(expected),
+            "The JSON mirror lost legacy recent entries.");
+        Require((await runtime.SaveSettings(new System.Collections.Generic.Dictionary<string, object> { ["recent_limit"] = 999 }))["recent_limit"].GetInt32() == 999,
+            "The legacy maximum must be accepted by settings persistence.");
+        await Fails(() => runtime.SaveSettings(new System.Collections.Generic.Dictionary<string, object> { ["recent_limit"] = 1000 }));
+        await Fails(() => runtime.Run(new("recent", [newest], Limit: 1000), false));
     }
 
     private static async Task Fails(Func<Task> run, bool io = false)

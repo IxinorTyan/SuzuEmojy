@@ -44,7 +44,7 @@ internal static class LibraryEdits
                 EditOrder(root, names, token);
                 break;
             case "recent":
-                if (names.Length != 1 || command.Limit is < 0 or > 300) throw new ArgumentException("无效的最近使用记录");
+                if (names.Length != 1 || command.Limit is < 0 or > LibrarySnapshot.MaxRecentLimit) throw new ArgumentException("无效的最近使用记录");
                 recent = AddRecent(root, names[0], command.Limit, token);
                 break;
             default:

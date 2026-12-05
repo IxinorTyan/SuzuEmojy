@@ -430,7 +430,7 @@ internal sealed class DesktopSession : IDisposable
         pendingRecents++;
         try
         {
-            await window.RecordRecent(sticker, settings.Number("recent_limit", 30, 1, 300));
+            await window.RecordRecent(sticker, settings.RecentLimit);
         }
         catch (Exception error) { Trace.TraceWarning("Cannot save recent sticker: {0}", error.Message); }
         finally
