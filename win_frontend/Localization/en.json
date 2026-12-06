@@ -457,6 +457,7 @@
   "未自动粘贴": "Automatic paste stopped",
   "未能自动粘贴，请返回目标窗口手动粘贴。": "Could not paste automatically. Return to the target window and paste manually.",
   "关闭动画": "Disable animations",
+  "显隐动画时长（毫秒）": "Fade duration (ms)",
   "缩略图大小": "Thumbnail size",
   "选择图片…": "Choose image…",
   "移除": "Remove",

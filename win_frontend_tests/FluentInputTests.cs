@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -7,6 +8,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using Brushes = System.Windows.Media.Brushes;
+using CompositionTarget = System.Windows.Media.CompositionTarget;
+using TranslateTransform = System.Windows.Media.TranslateTransform;
 using System.Windows.Threading;
 using SuzuEmojy.Windows;
 using SuzuEmojy.Windows.Controls;
@@ -42,8 +46,10 @@ internal static class FluentInputTests
             UiLanguage.Load("zh_TW").Translate("语言 (Language)") == "語言 (Language)", "All legacy language codes must load embedded resources.");
         Require(UiLanguage.Load("invalid").Code == "zh" && UiLanguage.Load("en").Translate("unknown test key") == "unknown test key",
             "Unsupported languages and missing keys must fall back safely.");
-        await CheckQuickPanelExit();
-        CheckSwitchMotion();
+        await CheckSharedFade();
+        await CheckSharedSearch();
+        await CheckPanelWindowLifecycle();
+        await CheckSwitchMotion();
         await CheckNoticeLifetime();
         var content = new Canvas { Height = 2500 };
         var scroll = CreateScroll(content);
@@ -263,61 +269,229 @@ internal static class FluentInputTests
         finally { UiLanguage.Initialize("zh"); window.Close(); }
     }
 
-    private static async Task CheckQuickPanelExit()
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetWindowLongW(nint window, int index);
+
+    private static async Task CheckSharedSearch()
     {
-        const int blockInput = 0x08000020;
-        var surface = new Border { Background = System.Windows.Media.Brushes.White };
-        var window = new Window
-        {
-            Content = surface, Width = 120, Height = 120, Left = -10000, Top = -10000,
-            WindowStyle = WindowStyle.None, AllowsTransparency = true,
-            ShowInTaskbar = false, ShowActivated = false, Background = System.Windows.Media.Brushes.Transparent
-        };
-        var exit = new QuickPanelExit(window, surface);
+        var search = new GallerySearchBox();
+        search.Configure("搜索关键词...", 40, separateActions: true);
+        int submissions = 0;
+        search.Submitted += () => submissions++;
+        search.Input.Text = "a";
+        search.Input.Text = "ab";
+        Require(search.Hint.Visibility == Visibility.Collapsed && search.ClearAction.Visibility == Visibility.Visible &&
+            System.Windows.Automation.AutomationProperties.GetName(search.Input) == "搜索关键词...",
+            "The shared search input must update its hint, clear button and accessible name.");
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (submissions == 0 && deadline.ElapsedMilliseconds < 1500) await Task.Delay(10);
+        Require(submissions == 1, "Typing a burst should submit only once after the delay.");
+        search.ClearAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(submissions == 2 && search.Input.Text.Length == 0 && search.Hint.Visibility == Visibility.Visible,
+            "The quick clear action must submit the empty query immediately.");
+        search.Input.Text = "another";
+        search.SubmitAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(submissions == 3, "The search action must flush the pending query immediately.");
+        search.Input.Text = "dismissed";
+        search.CancelPending();
+        await Task.Delay(100);
+        Require(submissions == 3, "An immediate submit or dismissal must stop the scheduled search.");
+
+        var main = new GallerySearchBox();
+        main.Configure("搜索表情关键词...", 40, separateActions: false);
+        main.Submitted += () => submissions++;
+        main.Input.Text = "name";
+        main.SubmitAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(main.Input.Text.Length == 0 && main.ClearAction.Visibility == Visibility.Collapsed && submissions == 3,
+            "The main action must retain its original combined, debounced clear behavior.");
+        main.CancelPending();
+    }
+
+    private static async Task CheckSharedFade()
+    {
+        var surface = new Border { Background = Brushes.White, Opacity = 0 };
+        var offset = new TranslateTransform(1, 0);
+        surface.RenderTransform = offset;
+        var window = new Window { Content = surface, Width = 120, Height = 120,
+            Left = -10000, Top = -10000, ShowInTaskbar = false, ShowActivated = false };
+        var frames = new List<(double Opacity, double X)>();
+        void Sample(object? sender, EventArgs e) => frames.Add((surface.Opacity, offset.X));
+        int stale = 0, completed = 0;
+        int duration = FluentMotion.SurfaceDuration(surface);
+        Require(duration == 100, "A window with no animation preference must default to 100 ms.");
         try
         {
-            var handle = new WindowInteropHelper(window).EnsureHandle();
             window.Show();
-            int original = GetWindowLongW(handle, -20);
-            // Exercise the actual animation path even on a reduced-motion CI runner.
-            exit.Begin(animate: true);
-            Require(exit.IsDismissing && window.IsVisible && !surface.IsHitTestVisible &&
-                (GetWindowLongW(handle, -20) & blockInput) == blockInput,
-                "The departing layered window must remain visible but not accept native or WPF input.");
-            exit.Begin(animate: true); // Duplicate dismissal must not restart or corrupt the transition.
-            await WaitHidden();
-            Require(!exit.IsDismissing && surface.Opacity == 0 && surface.IsHitTestVisible &&
-                (GetWindowLongW(handle, -20) & blockInput) == (original & blockInput),
-                "Completing the fade must restore input without making the surface flash opaque as it hides.");
+            await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            CompositionTarget.Rendering += Sample;
+            FluentMotion.Fade(surface, 1, duration, true, () => stale++);
+            FluentMotion.Slide(offset, default, duration, true);
+            Require(surface.Opacity == 0 && offset.X == 1,
+                "Neither the fade nor the slide may expose the destination before its first frame.");
+            await Until(() => surface.Opacity >= .4);
+            var first = frames.ToArray();
+            double current = surface.Opacity;
+            FluentMotion.Fade(surface, 0, duration, true, () => completed++);
+            Require(surface.Opacity == current, "A reversed fade must start at the sampled opacity.");
+            await Until(() => completed == 1);
+            Require(first.Count(frame => frame.Opacity is > 0 and < .9) >= 2 &&
+                first.Zip(first.Skip(1), (a, b) => a.Opacity <= b.Opacity).All(value => value) &&
+                first.All(frame => Math.Abs(frame.Opacity + frame.X - 1) < .001),
+                "Intermediate frames must progress monotonically, with the slide and fade using the same curve.");
+            Require(stale == 0 && surface.Opacity == 0 && !surface.HasAnimatedProperties,
+                "Only the last animation may commit the final frame, and its clock must be released.");
 
-            FluentMotion.Fade(surface, 1, 0, false);
-            window.Show();
-            exit.Begin(animate: true);
-            await Task.Delay(25);
-            Require(exit.PrepareForWake(), "A new wake must restore input before showing.");
-            Require(window.IsVisible && surface.IsHitTestVisible, "Reversing a fade must reuse the already visible window.");
-            FluentMotion.Fade(surface, 1, 130, true);
-            await Task.Delay(350);
-            Require(window.IsVisible && !exit.IsDismissing && surface.Opacity == 1 &&
-                (GetWindowLongW(handle, -20) & blockInput) == (original & blockInput),
-                "A stale fade or watchdog must not hide a reopened panel.");
-
-            exit.Begin(animate: false);
-            Require(!window.IsVisible && !exit.IsDismissing && surface.IsHitTestVisible,
-                "Reduced motion must retain the immediate hide path.");
+            FluentMotion.Fade(surface, 1, duration, true, () => stale++);
+            FluentMotion.Fade(surface, 1, 0, true);
+            Require(surface.Opacity == 1 && !surface.HasAnimatedProperties,
+                "A zero-duration fade must immediately commit its destination without leaving a clock.");
+            await Task.Delay(duration + 30);
+            Require(stale == 0, "A snapped fade must not call its old completion later.");
         }
-        finally { window.Close(); }
+        finally
+        {
+            CompositionTarget.Rendering -= Sample;
+            window.Close();
+        }
 
-        async Task WaitHidden()
+        static async Task Until(Func<bool> ready)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (window.IsVisible && clock.Elapsed < TimeSpan.FromSeconds(3)) await Task.Delay(15);
-            Require(!window.IsVisible, "The fade or its watchdog must finish hiding the panel.");
+            while (!ready())
+            {
+                Require(clock.Elapsed < TimeSpan.FromSeconds(2), "The shared animation did not advance.");
+                await Task.Delay(8);
+            }
         }
     }
 
-    [DllImport("user32.dll", ExactSpelling = true)]
-    private static extern int GetWindowLongW(nint window, int index);
+    private static async Task CheckPanelWindowLifecycle()
+    {
+        const int blockInput = 0x08000020;
+        var surface = new Border { Background = System.Windows.Media.Brushes.White };
+        var window = new Window { Content = surface, Width = 160, Height = 120, Left = -10000, Top = -10000,
+            WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = System.Windows.Media.Brushes.Transparent,
+            ShowInTaskbar = false, ShowActivated = false };
+        var pending = new TaskCompletionSource<bool>();
+        Task content = pending.Task;
+        var motion = new PanelWindowLifecycle(window, surface, () => content);
+        nint handle = new WindowInteropHelper(window).EnsureHandle();
+        int original = GetWindowLongW(handle, -20);
+        int hides = 0;
+        double opacityAtHide = -1;
+        window.IsVisibleChanged += (_, _) =>
+        {
+            if (window.IsVisible) return;
+            hides++;
+            opacityAtHide = surface.Opacity;
+        };
+        try
+        {
+            var abandoned = motion.Show();
+            await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            Require(window.IsVisible && surface.Opacity == 0 && !abandoned.IsCompleted,
+                "An unready window must not expose a placeholder.");
+            motion.Dismiss();
+            Require(!window.IsVisible && hides == 1, "Dismissal before the first frame must hide without waiting for a decode.");
+            pending.SetResult(true);
+            await abandoned;
+            Require(!window.IsVisible && surface.Opacity == 0, "A stale content completion must not reveal a dismissed window.");
+
+            var firstShow = motion.Show();
+            if (FluentMotion.Enabled(surface))
+            {
+                Require(window.IsVisible && surface.Opacity == 0 && (GetWindowLongW(handle, -20) & 0x80000) != 0,
+                    "The main panel must start on a transparent layered surface, not flash an opaque background.");
+                await firstShow;
+                await WaitForOpacity(1);
+                window.WindowState = WindowState.Minimized;
+                double alphaAtRestore = -1;
+                void RecordRestore(object? sender, EventArgs e)
+                {
+                    if (window.WindowState == WindowState.Normal) alphaAtRestore = surface.Opacity;
+                }
+                window.StateChanged += RecordRestore;
+                var restoration = motion.Show(place: () => Require(window.WindowState == WindowState.Normal && surface.Opacity == 0,
+                    "The placement pass must see a restored but still transparent panel."));
+                window.StateChanged -= RecordRestore;
+                Require(alphaAtRestore == 0, "A native restore must begin before the old opaque frame can be revealed.");
+                await Until(() => restoration.IsCompleted);
+                await restoration;
+                await WaitForOpacity(1);
+
+                motion.Dismiss();
+                Require(window.IsVisible && motion.IsDismissing && !surface.IsHitTestVisible &&
+                    (GetWindowLongW(handle, -20) & blockInput) == blockInput,
+                    "Normal dismissal must keep the window visible but block native and WPF input.");
+                motion.Dismiss();
+                await WaitForOpacity(0, exiting: true);
+                Require(opacityAtHide == 0 && (GetWindowLongW(handle, -20) & blockInput) == (original & blockInput),
+                    $"A completed exit must hide the transparent frame and release its input styles (opacity {opacityAtHide}, style {GetWindowLongW(handle, -20):x}, original {original:x}).");
+
+                await motion.Show();
+                await WaitForOpacity(1);
+                motion.Dismiss();
+                await Until(() => surface.Opacity is > 0 and < 1);
+                var sampled = surface.Opacity;
+                var beforeReversal = hides;
+                await motion.Show();
+                Require(surface.Opacity == sampled && surface.IsHitTestVisible,
+                    "Reversing a fade must start at the current opacity and restore input synchronously.");
+                await Task.Delay(300);
+                Require(window.IsVisible && !motion.IsDismissing && surface.Opacity == 1 && hides == beforeReversal,
+                    "Neither the stale exit clock nor its watchdog may hide a reopened window.");
+
+                motion.ParkForPaste();
+                Require(window.IsVisible && !surface.IsHitTestVisible,
+                    $"Paste park must start on the existing surface (loaded {surface.IsLoaded}, style {GetWindowLongW(handle, -20):x}, opacity {surface.Opacity}).");
+                await WaitForOpacity(0, exiting: true);
+                Require(opacityAtHide == 0, "A temporary paste park must fade before physically hiding.");
+                motion.ResumeAfterPaste();
+                Require(window.IsVisible && !window.IsActive && surface.Opacity == 0,
+                    "A paste park must resume on a transparent frame without activating the window.");
+                await WaitForOpacity(1);
+            }
+
+            surface.SetValue(FluentMotion.DisabledProperty, true);
+            motion.Dismiss();
+            Require(!window.IsVisible, "Reduced motion must hide immediately.");
+            var reduced = motion.Show();
+            Require(window.IsVisible && surface.Opacity == 0, "Reduced motion must still prepare a transparent first frame.");
+            await reduced;
+            Require(surface.Opacity == 1 && !surface.HasAnimatedProperties, "Reduced motion must show the ready frame without a fade.");
+            motion.HideImmediately();
+            motion.ResumeAfterPaste();
+            Require(!window.IsVisible && surface.Opacity == 0,
+                "An abandoned wake must not be reopened by a later paste completion.");
+        }
+        finally { window.Close(); }
+
+        async Task WaitForOpacity(double destination, bool exiting = false)
+        {
+            bool intermediate = false;
+            var deadline = System.Diagnostics.Stopwatch.StartNew();
+            while (deadline.Elapsed < TimeSpan.FromSeconds(2))
+            {
+                double alpha = surface.Opacity;
+                if (window.IsVisible && alpha is > 0 and < 1) intermediate = true;
+                if (exiting ? !window.IsVisible : alpha == destination) break;
+                await Task.Delay(8);
+            }
+            Require(intermediate && (exiting ? !window.IsVisible : surface.Opacity == destination),
+                $"The panel must have an intermediate opacity frame before settling or hiding (exiting {exiting}, seen {intermediate}, visible {window.IsVisible}, opacity {surface.Opacity}).");
+        }
+
+        static async Task Until(Func<bool> ready)
+        {
+            var deadline = System.Diagnostics.Stopwatch.StartNew();
+            while (!ready())
+            {
+                Require(deadline.Elapsed < TimeSpan.FromSeconds(2), "Timed out waiting for the transition.");
+                await Task.Delay(8);
+            }
+        }
+    }
+
 
     private static async Task CheckNoticeLifetime()
     {
@@ -371,16 +545,85 @@ internal static class FluentInputTests
         finally { owner.Close(); }
     }
 
-    private static void CheckSwitchMotion()
+    private static async Task CheckSwitchMotion()
     {
-        var knob = new Border();
-        knob.SetValue(FluentMotion.DisabledProperty, true);
-        SwitchMotion.SetChecked(knob, true);
-        Require(knob.RenderTransform is System.Windows.Media.TranslateTransform on && on.X == 19,
-            "A checked switch must reach its final position without animation.");
-        SwitchMotion.SetChecked(knob, false);
-        Require(knob.RenderTransform is System.Windows.Media.TranslateTransform off && off.X == 0,
-            "An unchecked switch must return to its initial position without animation.");
+        var fields = (ResourceDictionary)Application.LoadComponent(new Uri("/SuzuEmojy.Windows;component/Controls/FluentFields.xaml", UriKind.Relative));
+        var style = (Style)fields["FluentSwitch"];
+        var toggle = new CheckBox { Style = style };
+        var initiallyOn = new CheckBox { Style = style, IsChecked = true };
+        var panel = new StackPanel { Children = { toggle, initiallyOn } };
+        var owner = new Window { ShowActivated = false, ShowInTaskbar = false, Left = -10000, Top = -10000,
+            Width = 220, Height = 140, Content = panel };
+        try
+        {
+            owner.Show();
+            await owner.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
+            var knob = (FrameworkElement)toggle.Template.FindName("Knob", toggle);
+            var rail = (Border)toggle.Template.FindName("Rail", toggle);
+            var state = (TextBlock)toggle.Template.FindName("State", toggle);
+            var initialKnob = (FrameworkElement)initiallyOn.Template.FindName("Knob", initiallyOn);
+            var initialRail = (Border)initiallyOn.Template.FindName("Rail", initiallyOn);
+            double left = Position(knob, rail), right = rail.ActualWidth - left - knob.ActualWidth;
+            Require(right > left && Near(Position(initialKnob, initialRail), right),
+                "An initially checked switch must be on the right on first layout.");
+
+            bool animated = FluentMotion.VisibleMotion(toggle);
+            toggle.IsChecked = true;
+            owner.UpdateLayout();
+            Require(state.Text == "On" && Near(System.Windows.Media.VisualTreeHelper.GetOffset(knob).X, right),
+                "The checked template must place the knob on the right even independently of the animation clock.");
+            if (animated)
+            {
+                Require(knob.RenderTransform is System.Windows.Media.TranslateTransform slide && slide.HasAnimatedProperties &&
+                    Near(Position(knob, rail), left), "A toggle should glide from its visible position without a first-frame jump.");
+                await CheckIntermediate(right);
+                toggle.IsChecked = false;
+                await CheckIntermediate(left);
+                toggle.IsChecked = true;
+                toggle.IsChecked = false;
+                toggle.IsChecked = true;
+                await UntilRight();
+            }
+
+            toggle.IsChecked = false;
+            owner.SetValue(FluentMotion.DisabledProperty, true);
+            owner.UpdateLayout();
+            Require(state.Text == "Off" && Near(Position(knob, rail), left),
+                "Turning off motion during a reversal must snap to the latest state.");
+            owner.SetValue(FluentMotion.DisabledProperty, false);
+            toggle.IsChecked = true;
+            panel.Visibility = Visibility.Collapsed;
+            panel.Visibility = Visibility.Visible;
+            owner.UpdateLayout();
+            Require(state.Text == "On" && Near(Position(knob, rail), right),
+                "Hiding and showing the switch mid-slide must not leave an On knob on the left.");
+
+            async Task UntilRight()
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                while (!Near(Position(knob, rail), right) && clock.Elapsed < TimeSpan.FromSeconds(2)) await Task.Delay(15);
+                Require(state.Text == "On" && Near(Position(knob, rail), right),
+                    "Rapid toggle reversals must settle at the final checked position.");
+            }
+
+            async Task CheckIntermediate(double destination)
+            {
+                bool moved = false;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                while (!Near(Position(knob, rail), destination) && clock.Elapsed < TimeSpan.FromSeconds(2))
+                {
+                    double x = Position(knob, rail);
+                    moved |= x > left + 1 && x < right - 1;
+                    await Task.Delay(5);
+                }
+                Require(moved && Near(Position(knob, rail), destination),
+                    "A normal toggle must render an intermediate position and reach the correct edge.");
+            }
+        }
+        finally { owner.Close(); }
+
+        static double Position(FrameworkElement knob, Border rail) => knob.TranslatePoint(default, rail).X;
+        static bool Near(double actual, double expected) => Math.Abs(actual - expected) < 1;
     }
 
     private static void CheckKeyboard()

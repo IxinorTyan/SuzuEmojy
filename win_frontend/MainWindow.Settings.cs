@@ -147,14 +147,7 @@ public partial class MainWindow
         return result is { Error: null };
     }
 
-    private void RefreshWallpaper()
-    {
-        ApplyWallpaperTone();
-        Wallpaper.ShowImage(library.Wallpaper);
-        UpdateWallpaperSettings(Wallpaper.HasImage);
-    }
-
-    private void ApplyWallpaperTone() => Wallpaper.ApplyTone(preferences.Effective);
+    private void ApplyWallpaperTone() => appearance.ApplyTone(preferences.Effective);
 
     private void UpdateWallpaperSettings(bool visible) =>
         settingsPage?.SetWallpaperState(library.Wallpaper is not null, visible);

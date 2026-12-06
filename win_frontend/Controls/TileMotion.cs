@@ -15,8 +15,11 @@ internal static class TileMotion
 
     static TileMotion() => Settle.Freeze();
 
-    internal static void Enter(UIElement tile) =>
-        tile.BeginAnimation(UIElement.OpacityProperty, Ease(.24, 1, 220));
+    internal static void Enter(UIElement tile)
+    {
+        FluentMotion.Fade(tile, .24, 0, false);
+        FluentMotion.Fade(tile, 1, FluentMotion.SurfaceDuration(tile), true);
+    }
 
     internal static void Arrive(UIElement accent)
     {
@@ -29,15 +32,12 @@ internal static class TileMotion
 
     internal static void Exit(FrameworkElement ghost, Action finished)
     {
-        const int duration = 185;
-        var scale = new ScaleTransform(.975, .975);
+        int duration = FluentMotion.SurfaceDuration(ghost);
+        var scale = new ScaleTransform(1, 1);
         ghost.RenderTransform = scale;
-        var fade = Ease(ghost.Opacity, 0, duration);
-        fade.Completed += (_, _) => finished();
-        ghost.SetCurrentValue(UIElement.OpacityProperty, 0d);
-        ghost.BeginAnimation(UIElement.OpacityProperty, fade);
-        Move(scale, ScaleTransform.ScaleXProperty, 1, .975, duration);
-        Move(scale, ScaleTransform.ScaleYProperty, 1, .975, duration);
+        FluentMotion.Animate(scale, ScaleTransform.ScaleXProperty, .975, duration, true);
+        FluentMotion.Animate(scale, ScaleTransform.ScaleYProperty, .975, duration, true);
+        FluentMotion.Fade(ghost, 0, duration, true, finished);
     }
 
     internal static BitmapSource Capture(FrameworkElement tile)
@@ -116,9 +116,6 @@ internal static class TileMotion
             if (ReferenceEquals(tile.RenderTransform, pose)) tile.RenderTransform = Transform.Identity;
         }
     }
-
-    private static void Move(Animatable target, DependencyProperty property, double from, double to, int ms) =>
-        target.BeginAnimation(property, Ease(from, to, ms));
 
     private static DoubleAnimation Ease(double from, double to, int ms) => new(from, to, TimeSpan.FromMilliseconds(ms))
     { EasingFunction = Settle, FillBehavior = FillBehavior.Stop };

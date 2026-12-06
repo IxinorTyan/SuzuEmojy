@@ -75,10 +75,6 @@ public partial class WallpaperSurface : UserControl
         if (!released && version == generation) SetImage(source);
     }
 
-    internal void ApplyTone(LibrarySnapshot library) => ApplyTone(
-        library.Number(BlurKey, 0, 0, MaxBlur), library.Number(BrightnessKey, 0, -MaxBrightness, MaxBrightness),
-        library.Number(OverlayOpacityKey, DefaultOpacity, 0, MaxOpacity));
-
     private void SetImage(ImageSource? source)
     {
         if (source is null) Texture.Background = null;

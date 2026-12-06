@@ -118,7 +118,7 @@ internal sealed class VirtualGallery : IDisposable
             foreach (var card in live.Values)
             {
                 card.Button.RenderTransform = Transform.Identity;
-                card.Thumbnail.BeginAnimation(UIElement.OpacityProperty, null);
+                FluentMotion.Fade(card.Thumbnail, 1, 0, false);
             }
         });
     }

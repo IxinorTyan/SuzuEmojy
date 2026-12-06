@@ -31,11 +31,15 @@ internal sealed class DesktopSession : IDisposable
     private readonly DispatcherTimer closeTimer;
     private readonly PanelWake wake = new();
     private Window? openingPanel;
+    private TaskCompletionSource<bool>? openingQuick;
     private readonly nint handle;
     private readonly MainWindowPlacement placement;
+    internal PanelWindowLifecycle MainPresentation { get; }
     private readonly InboxMonitor inbox;
     private readonly CancellationTokenSource maintenance = new();
     private Task warmup = Task.CompletedTask;
+    private readonly ForegroundObservation? foregroundObservation;
+    private PasteTarget? lastMainPasteTarget;
     private readonly HwndSource? hotkeyMessages;
     private readonly TrayIcon? tray;
     private GlobalHotkey? hotkey, quickHotkey;
@@ -57,7 +61,8 @@ internal sealed class DesktopSession : IDisposable
     }
 
     internal DesktopSession(MainWindow window, LibrarySnapshot settings, string data, LibraryCommands commands,
-        UpdateInstallation? update = null, IPastePlatform? input = null, FileClipboard.Writer? writeClipboard = null)
+        UpdateInstallation? update = null, IPastePlatform? input = null, FileClipboard.Writer? writeClipboard = null,
+        Func<DisplayArea[]>? displays = null)
     {
         this.window = window;
         this.settings = settings;
@@ -77,11 +82,13 @@ internal sealed class DesktopSession : IDisposable
         wakeTimer.Tick += FinishActivation;
         closeTimer = new DispatcherTimer(DispatcherPriority.Background, window.Dispatcher) { Interval = TimeSpan.FromMilliseconds(100) };
         closeTimer.Tick += FinishClosing;
-        placement = new MainWindowPlacement(window, new WindowPlacementStore(data));
+        MainPresentation = new(window, window.Root, () => window.Wallpaper.ImageReady);
+        placement = new MainWindowPlacement(window, new WindowPlacementStore(data), displays);
         inbox = new InboxMonitor(data, window.Dispatcher, window.ImportInbox);
         handle = placement.Handle;
         if (input is null)
         {
+            foregroundObservation = new(ObservePasteForeground);
             // A message-only HWND keeps both shortcuts alive while the panel is hidden.
             hotkeyMessages = GlobalHotkey.CreateMessageHost();
             try { tray = TrayIcon.TryCreate(window.MenuPalette, ShowFromTray, OpenSettings, Exit); }
@@ -166,8 +173,7 @@ internal sealed class DesktopSession : IDisposable
         window.Refurbishing = refurbish && misplaced is null;
         if (!autostart || tray is null)
         {
-            placement.BeforeShow();
-            window.Show();
+            _ = MainPresentation.Show(place: placement.BeforeShow);
             window.ShowHotkeyStatus(mainHotkeyError, quickHotkeyError, announce: true);
         }
         else if ((mainHotkeyError ?? quickHotkeyError) is { } message) tray.NotifyHotkeysUnavailable(message);
@@ -245,16 +251,16 @@ internal sealed class DesktopSession : IDisposable
 
     private void ShowMain()
     {
-        placement.BeforeShow();
-        if (!window.IsVisible) window.Show();
+        _ = MainPresentation.Show(place: placement.BeforeShow);
         window.Activate();
     }
 
     private void ShowFromTray()
     {
+        foregroundObservation?.Sample();
         CancelHandoff();
-        ClearWake(); // A tray click is not a request to send to the previous app.
-        quickPanel?.Hide();
+        ClearWake();
+        quickPanel?.Dismiss();
         if (!window.ShowGalleryPage()) return;
         ShowMain();
     }
@@ -266,12 +272,12 @@ internal sealed class DesktopSession : IDisposable
         var target = paste.CaptureForeground();
         CancelHandoff();
         ClearWake();
-        bool hideMain = window.IsVisible && window.WindowState != WindowState.Minimized && input.Foreground == handle;
-        quickPanel?.Hide();
+        bool hideMain = window.IsVisible && !MainPresentation.IsDismissing && window.WindowState != WindowState.Minimized && input.Foreground == handle;
+        quickPanel?.Dismiss();
         if (hideMain)
         {
             placement.Flush();
-            window.Hide();
+            MainPresentation.Dismiss();
             return;
         }
         if (!window.ShowGalleryPage()) return;
@@ -288,21 +294,22 @@ internal sealed class DesktopSession : IDisposable
         CancelHandoff();
         ClearWake();
         var panel = quickPanel ?? CreateQuickPanel();
-        if (panel.IsVisible && !panel.IsDismissing) { panel.Hide(); return; }
+        if (panel.IsVisible && !panel.IsDismissing) { panel.Dismiss(); return; }
         // A hotkey during the fade reverses it without hiding the window first.
         var prepared = PrepareQuickPanelForWake(panel);
         if (prepared is null) return;
         panel = prepared;
         panel.RefreshFromLibrary(settings, window.QuickThumbnailSize, resetSearch: true);
-        var panelHandle = CursorPlacement.Move(panel, panel.RequestedSize);
-        BeginActivation(panel, panelHandle, target);
-        _ = panel.ShowWithMotion();
+        // Reverse in place; moving a partially visible HWND first exposes the old frame at the cursor.
+        nint panelHandle = panel.IsVisible ? (nint)new WindowInteropHelper(panel).Handle : CursorPlacement.Move(panel, panel.RequestedSize);
+        var activation = BeginActivation(panel, panelHandle, target);
+        _ = panel.Presentation.Show(activation: activation);
         ActivateFromHotkey(panel, panelHandle);
     }
 
     internal QuickPanel? PrepareQuickPanelForWake(QuickPanel panel, Func<QuickPanel, bool>? prepare = null)
     {
-        prepare ??= candidate => candidate.PrepareForWake();
+        prepare ??= candidate => candidate.Presentation.PrepareForWake();
         if (prepare(panel)) return panel;
         // Never reopen a window whose native input state is uncertain.
         // Retire the cached HWND and retry with a newly constructed panel.
@@ -340,14 +347,17 @@ internal sealed class DesktopSession : IDisposable
     {
         if (exiting || sender is not QuickPanel panel) return;
         e.Cancel = true; // Alt+F4 dismisses the panel without invalidating the reusable HWND.
-        panel.Hide();
+        panel.Dismiss();
     }
 
-    private void BeginActivation(Window panel, nint panelHandle, PasteTarget? target)
+    private Task<bool>? BeginActivation(Window panel, nint panelHandle, PasteTarget? target)
     {
+        if (ReferenceEquals(panel, window) && target is not null) lastMainPasteTarget = target;
         openingPanel = panel;
+        openingQuick = panel is QuickPanel ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         wake.Begin(panelHandle, target);
         wakeTimer.Start();
+        return openingQuick?.Task;
     }
 
     private void ActivateFromHotkey(Window panel, nint panelHandle)
@@ -364,7 +374,10 @@ internal sealed class DesktopSession : IDisposable
             return false;
         openingPanel = null;
         wakeTimer.Stop();
+        var opening = openingQuick;
+        openingQuick = null;
         if (panel is QuickPanel quick) quick.FocusSearch();
+        opening?.TrySetResult(true);
         return true;
     }
 
@@ -374,11 +387,16 @@ internal sealed class DesktopSession : IDisposable
         var panel = openingPanel;
         if (panel is null || ConfirmActivation(panel)) return;
         ClearWake();
-        if (panel is QuickPanel quick) quick.Hide();
     }
 
     private void CopyMainSticker(Sticker sticker) =>
         CopySticker(window, sticker, settings.Flag("hide_main_after_paste", false) && (tray is not null || hotkey is not null));
+
+    private void ObservePasteForeground(nint foreground)
+    {
+        if (input.Identify(foreground)?.Process != input.OwnProcess)
+            lastMainPasteTarget = paste.CaptureWindow(foreground);
+    }
 
     private string? DragFilePath(Sticker sticker)
     {
@@ -393,12 +411,15 @@ internal sealed class DesktopSession : IDisposable
 
     private async void CopySticker(Window panel, Sticker sticker, bool hide)
     {
+        if (ReferenceEquals(panel, window) && MainPresentation.IsDismissing) return;
         CancelSend();
         var panelHandle = new WindowInteropHelper(panel).Handle;
         var foreground = input.Foreground;
-        // A click commits the copy. The hotkey target belongs only to this activation,
-        // and losing the panel later revokes the handoff without discarding the copy.
+        // As in 1.x, main-panel clicks use the last external input even without
+        // a hotkey. Quick-panel clicks use only their own captured wake target.
+        // Freeze either target now, before the asynchronous clipboard work.
         var target = wake.Destination(panelHandle, foreground);
+        if (ReferenceEquals(panel, window) && foreground == panelHandle) target = lastMainPasteTarget;
         if (foreground != panelHandle && WakeBelongsTo(panel)) ClearWake();
         uint baseline = input.ClipboardSequence;
         using var request = new CancellationTokenSource();
@@ -439,42 +460,29 @@ internal sealed class DesktopSession : IDisposable
         if (ownsPanel) ClearWake();
         results.Record(sticker);
         bool armed;
-        // RestoreForeground can synchronously raise Deactivated. Only this
-        // successful copy may defer that event's usual immediate Hide().
+        // RestoreForeground can synchronously raise Deactivated. Let the send
+        // choose the dismissal after it has armed the handoff.
         var quick = hide && ownsPanel ? panel as QuickPanel : null;
         sendingQuickPanel = quick;
         try
         {
             armed = ownsPanel && copy.Target is { } destination && paste.Begin(destination, panelHandle, sequence,
-                !hide && ReferenceEquals(panel, window) && window.IsVisible ? YieldMainForPaste : null);
+                !hide && ReferenceEquals(panel, window) && window.IsVisible ? MainPresentation.ParkForPaste : null);
         }
         finally { sendingQuickPanel = null; }
         if (hide && ownsPanel && panel.IsVisible)
         {
             if (ReferenceEquals(panel, window)) placement.Flush();
-            // Never keep the source visible while it still owns the foreground,
-            // or when the destination changed. AutoPaste can still finish its
-            // normal asynchronous focus handoff after an immediate hide.
-            if (quick is not null && armed && copy.Target is { } recipient && input.Foreground == recipient.Handle)
-                quick.DismissAfterSend();
-            else panel.Hide();
+            // The paste request waits for its own recipient. If foreground is
+            // still here, the same dismissal releases it once the fade is done.
+            if (quick is not null) quick.Dismiss();
+            else MainPresentation.Dismiss();
         }
         if (!hide && ReferenceEquals(panel, window) && window.IsVisible)
             window.GalleryNotice.ShowCopyConfirmation(UiLanguage.T("已复制表情"), UiLanguage.T("可使用 Ctrl+V 粘贴。"));
         if (armed) timer.Start();
         else if (copy.Target is not null) tray?.NotifyPasteSkipped();
         SaveRecent(sticker);
-    }
-
-    private void YieldMainForPaste()
-    {
-        // Only used if Windows left this panel foreground after the normal handoff.
-        // Let the desktop return focus, then bring the gallery back without taking focus.
-        bool activate = window.ShowActivated;
-        window.ShowActivated = false;
-        window.Hide();
-        window.Show();
-        window.ShowActivated = activate;
     }
 
     private async void SaveRecent(Sticker sticker)
@@ -497,27 +505,31 @@ internal sealed class DesktopSession : IDisposable
         var status = paste.Tick();
         if (status == PasteStatus.Waiting) return;
         timer.Stop();
+        MainPresentation.ResumeAfterPaste();
         if (status == PasteStatus.Skipped) tray?.NotifyPasteSkipped();
     }
 
-    private void CancelSend()
+    private void CancelSend(bool restoreMain = true)
     {
         preparing?.Cancellation.Cancel();
         preparing = null;
-        CancelHandoff();
+        CancelHandoff(restoreMain);
     }
 
-    private void CancelHandoff()
+    private void CancelHandoff(bool restoreMain = true)
     {
         if (preparing is { } copy) copy.MayHandoff = false;
         timer.Stop();
         paste.Cancel();
+        if (restoreMain) MainPresentation.ResumeAfterPaste();
     }
 
     private void ClearWake()
     {
         wakeTimer.Stop();
         openingPanel = null;
+        openingQuick?.TrySetResult(false);
+        openingQuick = null;
         wake.Clear();
     }
 
@@ -529,7 +541,7 @@ internal sealed class DesktopSession : IDisposable
         if (panel is QuickPanel { IsDismissing: true } departing)
         {
             CancelHandoff();
-            departing.Hide();
+            departing.Presentation.HideImmediately();
             return;
         }
         // The HWND may already be foreground when the first card is clicked,
@@ -551,7 +563,7 @@ internal sealed class DesktopSession : IDisposable
         if (WakeBelongsTo(panelWindow) && !wake.Activated) return; // Activation may not have completed yet.
         EndPanelHandoff(panelWindow);
         if (sender is QuickPanel { IsVisible: true, IsDismissing: false } panel && !ReferenceEquals(panel, sendingQuickPanel))
-            panel.DismissAfterFocusLoss();
+            panel.Dismiss();
     }
 
     private void WindowClosing(object? sender, CancelEventArgs e)
@@ -561,8 +573,9 @@ internal sealed class DesktopSession : IDisposable
         if (!exiting && window.Refurbishing)
         {
             e.Cancel = true;
+            CancelHandoff(restoreMain: false);
             if (tray is null) Exit();
-            else window.Hide();
+            else MainPresentation.Dismiss();
             return;
         }
         if (DefersWindowClose(exiting, window.HasPendingWrite, pendingRecents))
@@ -574,12 +587,12 @@ internal sealed class DesktopSession : IDisposable
             return;
         }
         closeTimer.Stop();
-        if (exiting || tray is null) CancelSend();
-        else CancelHandoff();
+        if (exiting || tray is null) CancelSend(restoreMain: false);
+        else CancelHandoff(restoreMain: false);
         ClearWake();
         if (exiting || tray is null) return;
         e.Cancel = true;
-        window.Hide();
+        MainPresentation.Dismiss();
     }
 
     internal static bool DefersWindowClose(bool exiting, bool hasPendingWrite, int pendingRecents) =>
@@ -636,11 +649,12 @@ internal sealed class DesktopSession : IDisposable
         if (disposed) return;
         disposed = true;
         SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged;
+        foregroundObservation?.Dispose();
         placement.Dispose();
         inbox.Dispose();
         maintenance.Cancel();
         maintenance.Dispose();
-        CancelSend();
+        CancelSend(restoreMain: false);
         ClearWake();
         timer.Tick -= OnPasteTick;
         closeTimer.Stop();

@@ -18,7 +18,7 @@ internal static class LibraryEdits
 
     internal static bool Handles(LibraryCommand command) => command.Action switch
     {
-        "create_category" or "rename_category" or "category_icon" or "category_order" or "add" or "move" or "remove" or
+        "create_category" or "rename_category" or "category_icon" or "category_order" or "remove_categories" or "add" or "move" or "remove" or
             "tags" or "add_tags" or "remove_tags" or "order" or "order_anchor" or "recent" => true,
         "remove_category" => !command.DeleteImages,
         _ => false
@@ -162,13 +162,17 @@ internal static class LibraryEdits
                 rows[rows.IndexOf(target)] = target with { Icon = icon };
                 break;
             case "remove_category":
+            case "remove_categories":
                 if (request.DeleteImages) throw new InvalidOperationException();
-                if (Find(request.Category) is { } removed)
+                var removedRows = request.Action == "remove_category" ? rows.Where(row => row.Name == request.Category).ToArray() :
+                    (request.Categories ?? []).Distinct(StringComparer.Ordinal).Select(Require).ToArray();
+                foreach (var removed in removedRows)
                 {
                     db.Execute("DELETE FROM category_images WHERE category_name = ?", token, removed.Name);
                     db.Execute("DELETE FROM categories WHERE name = ?", token, removed.Name);
                     rows.Remove(removed);
                 }
+                if (request.Action == "remove_categories") changed = removedRows.Length;
                 break;
             case "add": case "remove": case "move":
                 var source = request.Action == "add" ? null : Require(request.Category);

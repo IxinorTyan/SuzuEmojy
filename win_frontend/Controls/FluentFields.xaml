@@ -175,6 +175,7 @@
               <Setter TargetName="Rail" Property="Background" Value="{DynamicResource Accent}"/>
               <Setter TargetName="Rail" Property="BorderBrush" Value="{DynamicResource Accent}"/>
               <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource OnAccent}"/>
+              <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
               <Setter TargetName="Knob" Property="controls:SwitchMotion.Checked" Value="True"/>
             </Trigger>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Rail" Property="Opacity" Value="0.8"/></Trigger>

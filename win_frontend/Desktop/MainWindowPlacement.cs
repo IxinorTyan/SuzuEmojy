@@ -91,11 +91,7 @@ internal sealed class MainWindowPlacement : IDisposable
 
     internal void Flush() => Reconcile(beforeShow: false);
 
-    internal void BeforeShow()
-    {
-        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
-        Reconcile(beforeShow: true);
-    }
+    internal void BeforeShow() => Reconcile(beforeShow: true);
 
     private void Reconcile(bool beforeShow)
     {

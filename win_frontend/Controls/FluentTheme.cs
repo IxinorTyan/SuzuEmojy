@@ -11,9 +11,16 @@ internal static class FluentTheme
 
     internal static void Apply(Window window, LibrarySnapshot library)
     {
-        var resources = window.Resources;
         var dark = library.Dark;
-        var theme = library.Theme(dark);
+        ApplyPalette(window, dark, library.Theme(dark));
+        window.FontFamily = InterfaceFont(library);
+        window.SetValue(FluentMotion.SurfaceDurationProperty, library.SurfaceDuration);
+        window.SetValue(FluentMotion.DisabledProperty, library.Flag("disable_animations", false));
+    }
+
+    internal static void ApplyPalette(Window window, bool dark, Colors theme)
+    {
+        var resources = window.Resources;
         resources["CanvasColor"] = Brush(theme.Bg);
         resources["Ink"] = dark ? Brushes.White : Brushes.Black;
         resources["Hint"] = Brush(dark ? "#A5A5A5" : "#666666");
@@ -46,8 +53,6 @@ internal static class FluentTheme
         resources["SelectionSurface"] = new SolidColorBrush(Color.FromArgb(dark ? (byte)71 : (byte)31,
             accent.R, accent.G, accent.B));
         window.Foreground = (Brush)resources["Ink"];
-        window.FontFamily = InterfaceFont(library);
-        window.SetValue(FluentMotion.DisabledProperty, library.Flag("disable_animations", false));
     }
 
     internal static SolidColorBrush Brush(string color) => new((Color)ColorConverter.ConvertFromString(color));

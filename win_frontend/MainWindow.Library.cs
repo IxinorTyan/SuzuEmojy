@@ -48,17 +48,19 @@ public partial class MainWindow
         SelectionActions.Visibility = Visibility.Visible;
         SelectionActions.Click += (_, _) =>
         {
+            if (selectingCategories) { DeleteSelectedCategories(); return; }
             var menu = CardMenu(selected.ToArray());
             menu.PlacementTarget = SelectionActions;
             menu.IsOpen = true;
         };
         gallery.ContextMenuFor = item =>
         {
+            if (selectingCategories) return null;
             var menu = CardMenu(selecting && selected.Count != 0 ? selected.ToArray() : [item]);
             menu.Placement = PlacementMode.MousePoint;
             return menu;
         };
-        gallery.EnableReorder(GalleryInsertionLayer, () => !LibraryBusy && !selecting, (from, target, after) =>
+        gallery.EnableReorder(GalleryInsertionLayer, () => !LibraryBusy && selectionMode == SelectionMode.None, (from, target, after) =>
         {
             string source = gallery.Items[from].Path, anchor = gallery.Items[target].Path;
             // A drop at its existing full-library position is not an edit.
@@ -78,10 +80,11 @@ public partial class MainWindow
                 e.Handled = true;
                 ImportClipboard();
             }
-            else if (e.Key == Key.Delete && !LibraryBusy && selected.Count > 0)
+            else if (e.Key == Key.Delete && !LibraryBusy && (selected.Count > 0 || selectedCategories.Count > 0))
             {
                 e.Handled = true;
-                Delete(selected.ToArray());
+                if (selectingCategories) DeleteSelectedCategories();
+                else Delete(selected.ToArray());
             }
         };
     }
@@ -101,7 +104,7 @@ public partial class MainWindow
     {
         if (LibraryBusy || commands is null || (background && inboxWork.IsBusy)) return null;
         bool reordering = command.Action is "order" or "order_anchor" or "category_order";
-        bool animateEdit = command.Action is "create_category" or "remove_category" or "add" or "move" or "remove" or
+        bool animateEdit = command.Action is "create_category" or "remove_category" or "remove_categories" or "add" or "move" or "remove" or
             "delete" or "import_zip" or "import_inbox";
         var orderAction = command.Action == "order_anchor" ? "order" : reordering ? command.Action : null;
         var optimistic = reload && !background ? LibraryEditPreview.For(command) : null;
@@ -229,11 +232,16 @@ public partial class MainWindow
             selected.Clear();
             selected.UnionWith(library.Images.Where(item => paths.Contains(item.Path)));
         }
+        if (selectingCategories) selectedCategories.IntersectWith(library.Categories.Select(category => category.Name));
         if (rebuildSidebar && !updateSettings && (animateEdit || orderAction == "category_order"))
             UpdateCategoryButtons(animateEdit);
         else if (rebuildSidebar) BuildCategories();
         else MarkCategory();
-        if (updateSettings) RefreshCategoryToolTips();
+        if (updateSettings)
+        {
+            RefreshCategoryToolTips();
+            if (selectingCategories) RefreshSelection();
+        }
         bool changedView = animateEdit && current?.Name != previousCategory;
         bool showMotion = CanPlayGalleryMotion;
         if (!updateSettings) FilterGallery(categoryChange: changedView && showMotion,
@@ -252,11 +260,9 @@ public partial class MainWindow
 
     internal void RefreshAppearance()
     {
-        AppliedDark = library.Dark;
-        FluentTheme.Apply(this, library);
-        RefreshWallpaper();
+        appearance.Apply(library, preferences.Effective);
+        UpdateWallpaperSettings(Wallpaper.HasImage);
         MenuPalette.Apply(library);
-        preview.Refresh(library);
     }
 
     private void ConfigureDrop(UIElement target, Func<string?> category)
@@ -331,12 +337,7 @@ public partial class MainWindow
         heading.Margin = new Thickness(18, 2, 16, 6);
         System.Windows.Documents.TextElement.SetFontWeight(heading, FontWeights.SemiBold);
         menu.Heading = heading;
-        menu.AddItem(UiLanguage.T("批量选择"), () =>
-        {
-            if (LibraryBusy || !OnGalleryPage) return;
-            if (library.Categories.FirstOrDefault(value => value.Name == name) is { } target)
-                ShowCategory(target, batch: true);
-        });
+        menu.AddItem(UiLanguage.T("批量选择"), () => ToggleCategorySelection(name));
         menu.AddSeparator();
         menu.AddItem(UiLanguage.T("重命名"), () =>
         {
@@ -365,6 +366,7 @@ public partial class MainWindow
                 Run(new("remove_category", Category: name, DeleteImages: images.IsChecked == true), UiLanguage.T("删除文件夹"));
         });
         button.ContextMenu = menu;
+        button.ContextMenuOpening += (_, e) => { if (selectingCategories) e.Handled = true; };
         ConfigureDrop(button, () => name);
         ConfigureCategoryOrder(button, category);
     }
@@ -378,7 +380,7 @@ public partial class MainWindow
         cue.Bind(SidebarScroll, CategoryDrag, DragDropEffects.Move,
             name => Array.FindIndex(library.Categories, item => item.Name == name), e =>
         {
-            if (LibraryBusy) return null;
+            if (LibraryBusy || selectingCategories) return null;
             var panel = (Panel)categoryButtons[0].Button.Parent;
             var pointer = e.GetPosition(panel);
             if (bounds(0).Contains(pointer) || bounds(categoryButtons.Count - 1).Contains(pointer)) return null;
@@ -399,7 +401,18 @@ public partial class MainWindow
     private void ConfigureCategoryOrder(Button button, Category category) =>
         DragPreview.Attach(button, () => new(new DataObject(CategoryDrag, category.Name),
             DragDropEffects.Move, DragPreview.ForCategory(button, category)), finished: () => sidebarInsertion?.Reset(),
-            allowed: () => !LibraryBusy);
+            allowed: () => !LibraryBusy && !selectingCategories);
+
+    internal LibraryCommand? SelectedCategoryDeletion() => selectingCategories && selectedCategories.Count > 0
+        ? new("remove_categories", Categories: library.Categories.Select(category => category.Name).Where(selectedCategories.Contains).ToArray()) : null;
+
+    private void DeleteSelectedCategories()
+    {
+        if (LibraryBusy || !OnGalleryPage || SelectedCategoryDeletion() is not { Categories: { } names } command) return;
+        if (FluentDialog.Confirm(this, library, UiLanguage.T("删除确认"),
+            UiLanguage.T("删除文件夹") + ":\n" + string.Join("\n", names)))
+            Run(command, UiLanguage.T("删除文件夹"));
+    }
 
     private FluentMenu CardMenu(Sticker[] items)
     {

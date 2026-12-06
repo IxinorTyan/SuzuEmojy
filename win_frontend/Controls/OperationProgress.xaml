@@ -5,7 +5,7 @@
   <UserControl.Resources>
     <ResourceDictionary Source="FluentFields.xaml"/>
   </UserControl.Resources>
-  <Border Background="{DynamicResource NoticeSurface}" BorderBrush="{DynamicResource Divider}"
+  <Border x:Name="Frame" Background="{DynamicResource NoticeSurface}" BorderBrush="{DynamicResource Divider}"
           BorderThickness="1" CornerRadius="8" Padding="12,10" MinWidth="220">
     <StackPanel>
       <TextBlock x:Name="Heading" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"

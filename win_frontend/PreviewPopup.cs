@@ -1,13 +1,11 @@
 using System;
 using System.Runtime.InteropServices;
-using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using SuzuEmojy.Windows.Controls;
 using Forms = System.Windows.Forms;
@@ -16,28 +14,26 @@ namespace SuzuEmojy.Windows;
 
 internal sealed class PreviewPopup : IDisposable
 {
-    internal const int HoverExitMilliseconds = 165;
     private const int ExtendedStyle = -20, TransparentStyle = 0x20;
     private readonly Window owner;
     private readonly DispatcherTimer delay;
-    private readonly GifPlayback playback;
-    private readonly ThumbnailDecoder thumbnails = new(1);
+    private readonly FilePreviewLoader media;
     private readonly Popup popup;
     private readonly StickerPreview content = new();
     private Sticker? candidate;
     private Button? target;
-    private CancellationTokenSource? stillRequest;
-    private int motionRevision;
     private bool fadingOut;
 
     internal PreviewPopup(Window owner, LibrarySnapshot library, LibraryCommands? commands = null)
+        : this(owner, commands) =>
+        Refresh(library.Number("preview_size", 320, 80, 800), library.Number("preview_delay", 500, 0, 5000));
+
+    internal PreviewPopup(Window owner, LibraryCommands? commands)
     {
         this.owner = owner;
-        playback = new(commands);
-        delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(library.Number("preview_delay", 500, 0, 5000)) };
+        media = new(content.Picture, commands);
+        delay = new DispatcherTimer();
         delay.Tick += Open;
-        content.FontFamily = owner.FontFamily;
-        content.Configure(library, owner.Resources);
         popup = new Popup {
             AllowsTransparency = true, Placement = PlacementMode.Custom, IsHitTestVisible = false,
             Focusable = false, StaysOpen = true, PopupAnimation = PopupAnimation.None,
@@ -65,12 +61,12 @@ internal sealed class PreviewPopup : IDisposable
 
     internal Popup Surface => popup;
 
-    internal void Refresh(LibrarySnapshot library)
+    internal void Refresh(int size, int delayMilliseconds)
     {
         content.FontFamily = owner.FontFamily;
-        var interval = TimeSpan.FromMilliseconds(library.Number("preview_delay", 500, 0, 5000));
+        var interval = TimeSpan.FromMilliseconds(delayMilliseconds);
         if (delay.Interval != interval) delay.Interval = interval;
-        content.Configure(library, owner.Resources);
+        content.Configure(size, owner.Resources);
     }
 
     internal void Schedule(Sticker item, Button card)
@@ -95,29 +91,16 @@ internal sealed class PreviewPopup : IDisposable
             return;
         }
         int pixels = (int)Math.Ceiling(content.PictureSide * VisualTreeHelper.GetDpi(owner).PixelsPerDip);
-        using var request = new CancellationTokenSource();
-        stillRequest = request;
-        try
+        await media.Load(item.Path, pixels, source =>
         {
-            var source = await thumbnails.LoadAsync(item.Path, pixels, request.Token);
-            if (request.IsCancellationRequested) return;
             if (!CanShow(card)) { HideHover(); return; }
             if (source is not null) Show(item, source);
-            playback.Play(content.Picture, item.Path, pixels, () =>
-            {
-                if (!ReferenceEquals(candidate, item) || !ReferenceEquals(target, card)) return;
-                if (!CanShow(card)) { HideHover(); return; }
-                if (content.Picture.Source is { } decoded) Show(item, decoded);
-            });
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        finally { if (ReferenceEquals(stillRequest, request)) stillRequest = null; }
+        });
     }
 
     private void Show(Sticker item, ImageSource source)
     {
         if (popup.IsOpen && !fadingOut) return; // Animated frames keep the existing anchor.
-        if (fadingOut) CloseSurface();
         var cursor = Forms.Cursor.Position;
         var work = Forms.Screen.FromPoint(cursor).WorkingArea;
         ShowAt(item, source, new Point(cursor.X, cursor.Y), new Rect(work.X, work.Y, work.Width, work.Height));
@@ -138,14 +121,14 @@ internal sealed class PreviewPopup : IDisposable
         content.UpdateLayout();
 
         // Keep one anchor for the lifetime of this hover, on the pointer's monitor.
-        popup.PlacementRectangle = new Rect(owner.PointFromScreen(cursor), new Size(0, 0));
         popup.CustomPopupPlacementCallback = (size, _, _) => [new(placement.Offset(size), PopupPrimaryAxis.None)];
-        ++motionRevision;
+        popup.PlacementRectangle = new Rect(owner.PointFromScreen(cursor), new Size(0, 0));
         fadingOut = false;
-        bool animate = FluentMotion.VisibleMotion(owner);
-        SetOpacity(1);
-        if (animate) content.BeginAnimation(UIElement.OpacityProperty, FluentMotion.Ease(0, 1, 100));
+        int duration = FluentMotion.SurfaceDuration(owner);
+        bool animate = duration != 0 && FluentMotion.VisibleMotion(owner);
+        if (!popup.IsOpen) SetOpacity(animate ? 0 : 1);
         popup.IsOpen = true;
+        FluentMotion.Fade(content, 1, duration, animate);
     }
 
     private bool CanShow(Button card) => CanOpen(owner.IsVisible && owner.IsEnabled, owner.WindowState,
@@ -163,16 +146,7 @@ internal sealed class PreviewPopup : IDisposable
         if (!popup.IsOpen || !FluentMotion.VisibleMotion(owner)) { CloseSurface(); return; }
         if (fadingOut) return;
         fadingOut = true;
-        int current = ++motionRevision;
-        double opacity = content.Opacity;
-        SetOpacity(0);
-        if (opacity <= .001) { CloseSurface(); return; }
-        var fade = FluentMotion.Ease(opacity, 0, HoverExitMilliseconds, EasingMode.EaseInOut);
-        fade.Completed += (_, _) =>
-        {
-            if (current == motionRevision) CloseSurface();
-        };
-        content.BeginAnimation(UIElement.OpacityProperty, fade);
+        FluentMotion.Fade(content, 0, FluentMotion.SurfaceDuration(owner), true, CloseSurface);
     }
 
     internal void Hide()
@@ -183,26 +157,18 @@ internal sealed class PreviewPopup : IDisposable
 
     private void CloseSurface()
     {
-        ++motionRevision;
         fadingOut = false;
         popup.IsOpen = false;
         SetOpacity(0);
         content.Picture.Source = null;
     }
 
-    private void SetOpacity(double opacity)
-    {
-        content.BeginAnimation(UIElement.OpacityProperty, null);
-        // The child is reparented to a separate HWND; keep the opacity base value local.
-        content.Opacity = opacity;
-    }
+    private void SetOpacity(double opacity) => FluentMotion.Fade(content, opacity, 0, false);
 
     private void StopCandidate()
     {
         delay.Stop();
-        stillRequest?.Cancel();
-        stillRequest = null;
-        playback.Stop(restoreStill: false);
+        media.Stop(restoreStill: false);
         candidate = null;
         target = null;
     }

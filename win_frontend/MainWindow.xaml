@@ -4,7 +4,7 @@
         xmlns:controls="clr-namespace:SuzuEmojy.Windows.Controls"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="SuzuEmojy" Icon="ico.ico" Width="860" Height="640" MinWidth="400" MinHeight="300"
-        WindowStyle="None" WindowStartupLocation="CenterScreen" UseLayoutRounding="True"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent" WindowStartupLocation="CenterScreen" UseLayoutRounding="True"
         FontFamily="Segoe UI, Microsoft YaHei" FontSize="13">
   <shell:WindowChrome.WindowChrome>
     <shell:WindowChrome CaptionHeight="32" ResizeBorderThickness="5"
@@ -56,22 +56,7 @@
         </Grid.RowDefinitions>
         <StackPanel x:Name="Toolbar" Orientation="Horizontal" HorizontalAlignment="Right"
                     Margin="16,8,16,8">
-          <Border x:Name="SearchFrame" Width="240" Height="32" Background="{DynamicResource SearchSurface}"
-                  BorderBrush="{DynamicResource Divider}" BorderThickness="1,1,1,0" CornerRadius="5">
-            <Grid ClipToBounds="True">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="32"/></Grid.ColumnDefinitions>
-              <Border Grid.ColumnSpan="2" VerticalAlignment="Bottom" Height="1" IsHitTestVisible="False"
-                      Background="{DynamicResource SearchUnderline}"/>
-              <TextBlock x:Name="SearchHint" Text="搜索表情关键词..." IsHitTestVisible="False" FontSize="14"
-                         Foreground="{DynamicResource Hint}" Margin="11,0,0,0" VerticalAlignment="Center"/>
-              <TextBox x:Name="Search" AutomationProperties.Name="搜索表情关键词..." FontSize="14"
-                       Foreground="{DynamicResource Ink}" CaretBrush="{DynamicResource Ink}"
-                       Background="Transparent" BorderThickness="0" Padding="10,0,0,0"
-                       VerticalContentAlignment="Center"/>
-              <Button x:Name="SearchAction" Grid.Column="1" Width="30" Height="30"
-                      Style="{StaticResource ToolButton}"/>
-            </Grid>
-          </Border>
+          <controls:GallerySearchBox x:Name="SearchBox" Width="240" Height="32"/>
         </StackPanel>
         <controls:FluentScrollViewer x:Name="GalleryScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
                       Template="{StaticResource FluentScrollTemplate}" controls:FluentScroll.OverlayVerticalBar="True"

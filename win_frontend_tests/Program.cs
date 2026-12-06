@@ -227,8 +227,11 @@ internal static class Program
             {
                 if (fluentInput)
                 {
+                    DesktopTests.Run();
                     await FluentInputTests.Run();
                     await CheckQuickPanelSendHandoff();
+                    await CheckQuickPanelTransitions();
+                    await CheckCategoryBatchDeletion();
                     Console.WriteLine("Fluent input tests passed.");
                 }
                 else if (longGallery) await CheckLongGallery(args);
@@ -248,6 +251,12 @@ internal static class Program
                     await CheckGalleryScrollContinuity(motionLibrary);
                     await CheckGalleryMotion(motionLibrary);
                     await CheckSidebarZoomMotion(motionLibrary);
+                    // These flows pass file paths back to the native runtime,
+                    // like the real file picker, so their fixtures use absolute paths.
+                    var componentOutput = Path.GetFullPath(args[2]);
+                    await CheckQuickPanel(motionLibrary, componentOutput);
+                    await CheckWallpaper(motionLibrary, args[0], componentOutput);
+                    await CheckSimilarityPage(motionLibrary, args[0], componentOutput);
                     await HoverPreviewTests.Run(fixture);
                     DragPreviewTests.Run(fixture);
                     Console.WriteLine("Gallery interactions passed.");
@@ -368,13 +377,13 @@ internal static class Program
 
             // Raise only managed events on our non-displayed controls.
             var category = window.Categories.Children.OfType<Button>().Single(button => Equals(button.ToolTip, "动图"));
-            category.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "批量选择"))
-                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            category.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            EnterStickerSelection(window);
             int animatedCount = library.Images.Count(image => image.Categories.Contains("动图"));
             await WaitForCards(window, animatedCount);
             Require(window.SelectionBar.Visibility == Visibility.Visible && window.SelectionCount.Text == "已选择 0 项" &&
                 window.Gallery.Items.All(image => image.Categories.Contains("动图") && image.Animated),
-                "Category context selection must enter batch mode on that category without implicitly selecting files.");
+                "The gallery selection tool must select stickers within the current category.");
             window.SelectAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Require(window.SelectionCount.Text == $"已选择 {animatedCount} 项", "Select All must be limited to that category.");
             window.LeaveSelection.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -524,18 +533,23 @@ internal static class Program
 
     private static async Task CheckStickerCopyDuringFocusChange(LibrarySnapshot snapshot, string repository, string output)
     {
-        snapshot = snapshot with { Settings = new(snapshot.Settings) { ["convert_static_to_gif"] = JsonSerializer.SerializeToElement(false) } };
-        var window = new MainWindow(snapshot, offscreen: true);
+        snapshot = snapshot with { Settings = new(snapshot.Settings) {
+            ["convert_static_to_gif"] = JsonSerializer.SerializeToElement(false),
+            ["hide_main_after_paste"] = JsonSerializer.SerializeToElement(false),
+        } };
+        var window = new MainWindow(snapshot, offscreen: true)
+            { Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false };
         var platform = new StartupPastePlatform();
         var session = new DesktopSession(window, snapshot, output, new LibraryCommands(repository, output),
-            input: platform, writeClipboard: platform.Copy);
+            input: platform, writeClipboard: platform.Copy, displays: () => []);
         try
         {
             await WaitForCards(window, snapshot.Images.Length);
             var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
             const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
-            var buttons = window.Cards.Children.OfType<Button>().Take(2).ToArray();
-            void Click(int index = 0) => buttons[index].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            // This test owns the paste platform, not the user's physical Shift/Ctrl state.
+            void Click(int index = 0) => typeof(DesktopSession).GetMethod("CopyMainSticker", privateInstance)!
+                .Invoke(session, [window.Gallery.Items[index]]);
             void PanelEvent(string name) => typeof(Window).GetMethod(name, privateInstance)!.Invoke(window, [EventArgs.Empty]);
             void OpenFromFakeHotkey(bool notifyActivation = true)
             {
@@ -545,10 +559,10 @@ internal static class Program
                 if (notifyActivation) PanelEvent("OnActivated");
             }
 
-            platform.Foreground = StartupPastePlatform.Target;
+            platform.Foreground = handle;
             Click();
             await Until(() => platform.Media.Count == 1);
-            Require(platform.Pastes == 0, "A click without a foreground handoff must still copy, but not send input.");
+            Require(platform.Pastes == 0, "A direct click without a known external target must still copy, but not send input.");
 
             platform.Foreground = handle;
             platform.ClipboardBusy = true;
@@ -612,17 +626,21 @@ internal static class Program
 
             window.ShowActivated = false;
             window.Left = window.Top = -10000;
-            window.Show();
+            await session.MainPresentation.Show();
             platform.BlockForegroundRestore = true;
             int yields = 0;
             window.IsVisibleChanged += (_, _) =>
             {
                 if (window.IsVisible) return;
                 yields++;
-                platform.Foreground = StartupPastePlatform.Target;
+                platform.Foreground = 0; // Windows can release the gallery before restoring the recipient.
             };
             OpenFromFakeHotkey();
             Click();
+            await Until(() => yields == 1);
+            Require(!window.IsVisible && platform.Pastes == 2,
+                "The gallery must not reappear while Windows is still returning foreground to the recipient.");
+            platform.Foreground = StartupPastePlatform.Target;
             await Until(() => platform.Pastes == 3);
             Require(yields == 1 && window.IsVisible && !window.IsActive && platform.Media.Count == 6 &&
                 platform.Foreground == StartupPastePlatform.Target,
@@ -633,6 +651,46 @@ internal static class Program
             await Until(() => platform.Media.Count == 7);
             Require(window.GalleryNotice.Visibility == Visibility.Visible && platform.Pastes == 3,
                 "A successful background copy needs feedback but cannot reuse the previous paste target.");
+
+            OpenFromFakeHotkey();
+            Click();
+            await Until(() => yields == 2);
+            platform.Foreground = 99;
+            await Until(() => window.IsVisible);
+            Require(!window.IsActive && platform.Media.Count == 8 && platform.Pastes == 3 && platform.Foreground == 99,
+                "When Windows returns to a different app, restore gallery visibility without activating it or pasting.");
+
+            void Observe(nint foreground)
+            {
+                platform.Foreground = foreground;
+                typeof(DesktopSession).GetMethod("ObservePasteForeground", privateInstance)!.Invoke(session, [foreground]);
+            }
+            platform.BlockForegroundRestore = false;
+            Observe(StartupPastePlatform.OtherTarget); // A later external app replaces the old hotkey target.
+            Observe(handle); // Direct activation, without BeginActivation or a hotkey wake.
+            PanelEvent("OnActivated");
+            Click();
+            await Until(() => platform.Pastes == 4);
+            Require(platform.Foreground == StartupPastePlatform.OtherTarget && platform.Media.Count == 9,
+                "A direct gallery click must paste to the most recent external input without a hotkey.");
+
+            Observe(handle);
+            PanelEvent("OnActivated");
+            platform.BlockForegroundRestore = true;
+            platform.AllowHandoffRetry = true;
+            Click(index: 1);
+            await Until(() => platform.Pastes == 5);
+            Require(platform.Foreground == StartupPastePlatform.OtherTarget && platform.Media.Count == 10 &&
+                platform.Media[9].Path == window.Gallery.Items[1].Path && window.IsVisible && yields == 2 &&
+                platform.HandoffRetries == 3,
+                "Recovering a blocked focus transfer on a second direct click must paste without a hotkey or hiding the gallery.");
+
+            Observe(99); // An unrelated external shell window is not eligible to receive a paste.
+            Observe(handle);
+            Click();
+            await Until(() => platform.Media.Count == 11);
+            Require(platform.Pastes == 5 && platform.Foreground == handle,
+                "An ineligible foreground window must not leave a stale external target for the next click.");
         }
         finally
         {
@@ -673,27 +731,28 @@ internal static class Program
             quick.Left = -10000;
             quick.Top = -10000;
             var handle = new System.Windows.Interop.WindowInteropHelper(quick).EnsureHandle();
-            var abortedShow = quick.ShowWithMotion();
-            Require(quick.Root.Opacity == 1, "Reduced motion must show its prepared first frame at full opacity.");
-            quick.Hide();
+            var abortedShow = quick.Presentation.Show();
+            Require(quick.Root.Opacity == 0, "Reduced motion must still start on a transparent first frame.");
+            quick.Presentation.HideImmediately();
             await abortedShow;
-            Require(!quick.IsVisible && quick.Root.Opacity == 1,
+            Require(!quick.IsVisible && quick.Root.Opacity == 0,
                 "A closed panel must not reveal the queued first frame after it has hidden.");
-            await quick.ShowWithMotion();
+            await quick.Presentation.Show();
             await Until(() => quick.Gallery.LoadedThumbnails == 2);
-            quick.Hide();
+            quick.Dismiss();
             Require(quick.Gallery.LoadedThumbnails == 2, "A hidden quick panel must keep its realized thumbnails for the next wake.");
-            await quick.ShowWithMotion();
+            await quick.Presentation.Show();
             Require(quick.Root.Opacity == 1 && quick.Gallery.LoadedThumbnails == 2,
                 "Reduced-motion reopening must reveal the prepared gallery directly.");
-            quick.Hide();
+            quick.Dismiss();
             var target = new PasteTarget(StartupPastePlatform.Target, new(1, 2), 0);
-            void Open()
+            async Task Open()
             {
-                quick.Show();
-                typeof(DesktopSession).GetMethod("BeginActivation", privateInstance)!.Invoke(session, [quick, handle, target]);
+                var gate = (Task<bool>)typeof(DesktopSession).GetMethod("BeginActivation", privateInstance)!.Invoke(session, [quick, handle, target])!;
+                var revealing = quick.Presentation.Show(activation: gate);
                 platform.Foreground = handle;
                 typeof(Window).GetMethod("OnActivated", privateInstance)!.Invoke(quick, [EventArgs.Empty]);
+                await revealing;
             }
             void Click() => typeof(DesktopSession).GetMethod("CopySticker", privateInstance)!
                 .Invoke(session, [quick, snapshot.Images[0], true]);
@@ -705,7 +764,7 @@ internal static class Program
                 deactivated = true;
                 keptVisible = quick.IsVisible;
             };
-            Open();
+            await Open();
             Click();
             await Until(() => platform.Pastes == 1 && !quick.IsVisible);
             Require(deactivated && keptVisible && platform.Media.Count == 1,
@@ -713,7 +772,7 @@ internal static class Program
             Require(!quick.IsDismissing, "Reduced motion must hide without retaining a departing window.");
 
             platform.BlockForegroundRestore = true;
-            Open();
+            await Open();
             Click();
             await Until(() => platform.Media.Count == 2 && !quick.IsVisible);
             Require(!quick.IsDismissing && platform.Pastes == 1,
@@ -724,7 +783,7 @@ internal static class Program
             Require(platform.Pastes == 1, "Switching to another application must not send the pending sticker.");
 
             // Let a committed copy retry while the old quick panel is replaced.
-            Open();
+            await Open();
             platform.ClipboardBusy = true;
             int beforeAttempts = platform.CopyAttempts;
             Click();
@@ -733,7 +792,7 @@ internal static class Program
             platform.Foreground = 99;
             typeof(Window).GetMethod("OnDeactivated", privateInstance)!.Invoke(old, [EventArgs.Empty]);
             int attempts = 0;
-            quick = session.PrepareQuickPanelForWake(old, candidate => ++attempts != 1 && candidate.PrepareForWake());
+            quick = session.PrepareQuickPanelForWake(old, candidate => ++attempts != 1 && candidate.Presentation.PrepareForWake());
             Require(attempts == 2 && quick is not null && !ReferenceEquals(old, quick) &&
                 !quick.IsVisible && !Application.Current.Windows.OfType<QuickPanel>().Contains(old),
                 "A failed restoration must retire the old window and use a fresh hidden panel.");
@@ -768,21 +827,208 @@ internal static class Program
         }
     }
 
+    private static async Task CheckQuickPanelTransitions()
+    {
+        var fixture = Path.Combine(Path.GetTempPath(), $"suzu-quick-wake-{Guid.NewGuid():N}");
+        NativeGalleryFixture.Create(fixture, 3, dark: false);
+        var data = Path.Combine(fixture, "data");
+        var snapshot = await LibrarySnapshot.ReadAsync(data);
+        snapshot = snapshot with { Wallpaper = new(snapshot.Images.First(item => !item.Animated).Path, "transition-fixture") };
+        var commands = new LibraryCommands(fixture, data);
+        var main = new MainWindow(snapshot, offscreen: true, commands: commands)
+            { Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false };
+        var platform = new StartupPastePlatform();
+        var session = new DesktopSession(main, snapshot, data, commands, input: platform, writeClipboard: platform.Copy,
+            displays: () => []);
+        var quick = (QuickPanel)typeof(DesktopSession).GetMethod("CreateQuickPanel", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(session, null)!;
+        quick.Left = quick.Top = -10000;
+        var quickHandle = new System.Windows.Interop.WindowInteropHelper(quick).EnsureHandle();
+        const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+        try
+        {
+            bool animate = FluentMotion.Enabled(quick.Root);
+            var mainShow = session.MainPresentation.Show();
+            if (animate) Require(main.IsVisible && main.Root.Opacity == 0,
+                "The main panel must share the transparent first-frame contract with the quick panel.");
+            await mainShow;
+            if (animate) Require(main.Root.Opacity == 0 && main.Wallpaper.HasImage,
+                "The main entrance must start with the configured wallpaper, not an opaque placeholder.");
+            await Until(() => main.Root.Opacity == 1);
+            session.MainPresentation.Dismiss();
+            if (animate) await Until(() => main.IsVisible && main.Root.Opacity is > 0 and < 1);
+            await Until(() => !main.IsVisible);
+
+            await CheckRejectedWake();
+            var firstShow = BeginQuickWake();
+            Require(quick.IsVisible && quick.Root.Opacity == 0 && !firstShow.IsCompleted,
+                "A quick wake with a custom wallpaper must not expose an opaque placeholder while focus is pending.");
+            ConfirmQuickWake();
+            await firstShow;
+            if (animate)
+            {
+                Require(quick.Root.Opacity == 0 && quick.Wallpaper.HasImage,
+                    "Starting the fade clock must keep the transparent first frame until the clock advances.");
+                await Until(() => quick.Root.Opacity is > 0 and < 1);
+            }
+            await Until(() => quick.Root.Opacity == 1);
+            Require(quick.Wallpaper.HasImage, "The first fully visible frame must include the configured wallpaper.");
+
+            session.ToggleQuickPanel();
+            if (animate)
+            {
+                Require(quick.IsVisible && quick.IsDismissing, "The same hotkey must go through the quick fade-out path.");
+                await Until(() => quick.IsVisible && quick.Root.Opacity is > 0 and < 1);
+            }
+            await Until(() => !quick.IsVisible);
+            Require(quick.Presentation.PrepareForWake(), "The hidden quick panel must accept another wake.");
+            var reopen = quick.Presentation.Show();
+            if (animate) Require(quick.Root.Opacity == 0, "A warm wake must not reuse the previous opaque frame.");
+            await reopen;
+            await Until(() => quick.Root.Opacity == 1);
+
+            var source = System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(quick).Handle);
+            var escape = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+            quick.RaiseEvent(escape);
+            Require(escape.Handled && (animate ? quick.IsDismissing && quick.IsVisible : !quick.IsVisible),
+                "Escape must use the same quick fade-out path or hide immediately with reduced motion.");
+            await Until(() => !quick.IsVisible);
+
+            Require(FluentMotion.SurfaceDuration(main.Root) == 100 && FluentMotion.SurfaceDuration(quick.Root) == 100,
+                "Both panels must default to 100 ms without a saved duration.");
+            main.ShowSettings();
+            Layout(main, 400);
+            var page = (SettingsPage)main.Pages.Page!;
+            var durationRail = page.Groups.Children.OfType<StackPanel>()
+                .SelectMany(group => group.Children.OfType<SettingCard>())
+                .SelectMany(card => ((Grid)card.Child).Children.OfType<StackPanel>())
+                .SelectMany(inputs => inputs.Children.OfType<Slider>())
+                .Single(rail => System.Windows.Automation.AutomationProperties.GetName(rail) == "显隐动画时长（毫秒）");
+            Require(durationRail.Visibility == Visibility.Visible && durationRail.ActualWidth > 0 &&
+                durationRail.Value == 100 && durationRail.Minimum == 0 && durationRail.Maximum == 300,
+                "The duration setting must show a usable slider even at the main panel's minimum width.");
+            durationRail.Value = 260;
+            main.FlushSettings();
+            await Until(() => FluentMotion.SurfaceDuration(main.Root) == 260 && FluentMotion.SurfaceDuration(quick.Root) == 260);
+            var persisted = await LibrarySnapshot.ReadAsync(data);
+            Require(persisted.SurfaceDuration == 260 && persisted.Settings.ContainsKey(LibrarySnapshot.SurfaceDurationKey),
+                "A slider change must reach both panels and survive reading config.json again.");
+
+            await quick.Presentation.Show();
+            await Until(() => quick.Root.Opacity == 1);
+            if (animate)
+            {
+                quick.Dismiss();
+                await Until(() => quick.Root.Opacity is > .25 and < .9);
+                var current = quick.Root.Opacity;
+                var reversal = quick.Presentation.Show();
+                Require(quick.Root.Opacity == current, "A custom duration must preserve the sampled frame during reversal.");
+                await reversal;
+                await Until(() => quick.Root.Opacity == 1);
+            }
+            quick.Presentation.HideImmediately();
+
+            durationRail.Value = 0;
+            main.FlushSettings();
+            await Until(() => FluentMotion.SurfaceDuration(main.Root) == 0 && FluentMotion.SurfaceDuration(quick.Root) == 0);
+            persisted = await LibrarySnapshot.ReadAsync(data);
+            Require(persisted.SurfaceDuration == 0 && persisted.Settings[LibrarySnapshot.SurfaceDurationKey].GetInt32() == 0,
+                "Zero duration must persist instead of reverting to the default or clamping upwards.");
+            Require(main.ShowGalleryPage(), "Saving the duration must leave settings navigation usable.");
+
+            await CheckRejectedWake();
+            var zeroWake = BeginQuickWake();
+            Require(quick.Root.Opacity == 0 && !zeroWake.IsCompleted, "Zero duration must not bypass activation.");
+            ConfirmQuickWake();
+            await zeroWake;
+            Require(quick.IsVisible && quick.Root.Opacity == 1 && !quick.Root.HasAnimatedProperties && quick.Wallpaper.HasImage,
+                "Zero duration must reveal the first ready frame without an opacity clock.");
+            session.ToggleQuickPanel();
+            Require(!quick.IsVisible, "Zero duration must dismiss without waiting for a fade clock.");
+
+            quick.SetValue(FluentMotion.DisabledProperty, true);
+            Require(quick.Presentation.PrepareForWake(), "The cached panel must still be reusable with reduced motion.");
+            quick.SetValue(FluentMotion.SurfaceDurationProperty, 100);
+            var reduced = quick.Presentation.Show();
+            await reduced;
+            Require(quick.IsVisible && quick.Root.Opacity == 1 && !quick.Root.HasAnimatedProperties && quick.Wallpaper.HasImage,
+                "A cached reduced-motion wake must reveal the prepared wallpaper without a fade clock.");
+            session.ToggleQuickPanel();
+            Require(!quick.IsVisible, "The reduced-motion hotkey dismissal must hide immediately.");
+        }
+        finally
+        {
+            session.Dispose();
+            quick.Close();
+            main.Close();
+            try { Directory.Delete(fixture, recursive: true); }
+            catch (IOException) { }
+        }
+
+        Task BeginQuickWake()
+        {
+            platform.Foreground = StartupPastePlatform.Target;
+            var target = new PasteTarget(platform.Foreground, new(1, 2), 0);
+            var gate = (Task<bool>)typeof(DesktopSession).GetMethod("BeginActivation", privateInstance)!
+                .Invoke(session, [quick, quickHandle, target])!;
+            return quick.Presentation.Show(activation: gate);
+        }
+
+        void ConfirmQuickWake()
+        {
+            platform.Foreground = quickHandle;
+            typeof(Window).GetMethod("OnActivated", privateInstance)!.Invoke(quick, [EventArgs.Empty]);
+        }
+
+        async Task CheckRejectedWake()
+        {
+            int pendingFrames = 0;
+            double highestOpacity = 0;
+            void RecordPendingFrame(object? sender, EventArgs e)
+            {
+                if (!quick.IsVisible) return;
+                pendingFrames++;
+                highestOpacity = Math.Max(highestOpacity, quick.Root.Opacity);
+            }
+            CompositionTarget.Rendering += RecordPendingFrame;
+            try
+            {
+                var rejected = BeginQuickWake();
+                await Until(() => rejected.IsCompleted);
+                await rejected;
+                Require(pendingFrames > 0 && highestOpacity == 0 && !quick.IsVisible && quick.Root.Opacity == 0,
+                    "A foreground timeout must leave every pending frame transparent and hide the panel without a flash.");
+            }
+            finally { CompositionTarget.Rendering -= RecordPendingFrame; }
+        }
+
+        static async Task Until(Func<bool> condition)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!condition())
+            {
+                Require(clock.Elapsed < TimeSpan.FromSeconds(3), "Timed out waiting for a quick-panel transition frame.");
+                await Task.Delay(8);
+            }
+        }
+    }
+
     private sealed class StartupPastePlatform : IPastePlatform
     {
         internal static readonly nint Target = (nint)42;
+        internal static readonly nint OtherTarget = (nint)43;
         internal readonly List<ClipboardMedia> Media = [];
         internal int Pastes;
-        internal int CopyAttempts, SupersededCopies;
+        internal int CopyAttempts, SupersededCopies, HandoffRetries;
         internal nint LastCopyOwner;
-        internal bool ClipboardBusy, BlockForegroundRestore;
+        internal bool ClipboardBusy, BlockForegroundRestore, AllowHandoffRetry;
         internal Action? ForegroundRestored;
         public nint Foreground { get; set; }
         public uint ClipboardSequence { get; private set; } = 1;
         public bool ModifiersDown => false;
         public uint OwnProcess => 1;
-        public WindowIdentity? Identify(nint window) => window == 0 ? null : new(1, window == Target ? 2u : OwnProcess);
-        public bool IsPasteTarget(nint window) => window == Target;
+        public WindowIdentity? Identify(nint window) => window == 0 ? null : new(1, IsPasteTarget(window) || window == 99 ? 2u : OwnProcess);
+        public bool IsPasteTarget(nint window) => window == Target || window == OtherTarget;
         public nint FocusedControl(PasteTarget target) => Foreground == target.Handle ? target.Handle : 0;
         public void RestoreForeground(nint window)
         {
@@ -790,7 +1036,15 @@ internal static class Program
             Foreground = window;
             ForegroundRestored?.Invoke();
         }
-        public void RestoreControlFocus(PasteTarget target, uint sequence) =>
+        public void RetryForegroundHandoff(PasteTarget target, nint source, uint sequence)
+        {
+            Require(Foreground == source && Identify(source)?.Process == OwnProcess &&
+                Identify(target.Handle) == target.Identity && ClipboardSequence == sequence,
+                "A foreground retry must not escape the originally captured handoff.");
+            HandoffRetries++;
+            if (AllowHandoffRetry) Foreground = target.Handle;
+        }
+        public bool TryRestoreControlFocus(PasteTarget target, uint sequence) =>
             throw new InvalidOperationException("A self-focused window must not enter native child recovery.");
         public bool SendPaste() { Pastes++; return true; }
         internal uint ReplaceClipboard() => ++ClipboardSequence;
@@ -1062,10 +1316,12 @@ internal static class Program
             Layout(window);
             SavePng(window.Root, 860, 640, Path.Combine(output, "wpf-similarity-idle.png"));
             Click(page.Scan);
-            Require(page.IsScanning && page.CancelScan.IsEnabled, "Scanning should start explicitly and expose cancel.");
+            Require(page.IsScanning && page.CancelScan.IsEnabled && page.Progress.Visibility == Visibility.Visible,
+                "Scanning should start explicitly and expose cancel and compact progress.");
             Click(page.CancelScan);
             await Until(() => !page.IsScanning);
-            Require(page.Status.Text.StartsWith("已取消") && Directory.GetFiles(images).Length == 38,
+            Require(page.Status.Text.StartsWith("已取消") && Directory.GetFiles(images).Length == 38 &&
+                !page.CancelScan.IsEnabled && page.Progress.Visibility == Visibility.Collapsed,
                 "Cancel must return control without mutating the library.");
             await page.ScanResults(rematching: false);
             Layout(window);
@@ -1107,7 +1363,8 @@ internal static class Program
                 "Back from confirmation should cancel it without clearing the selection.");
             Click(page.DeleteSelection);
             Click(page.ConfirmDelete);
-            Require(page.IsDeleting && !window.ShowGalleryPage(), "Deletion must protect the page from being torn down mid-write.");
+            Require(page.IsDeleting && !page.CancelScan.IsEnabled && page.Progress.Visibility == Visibility.Visible &&
+                !window.ShowGalleryPage(), "Deletion must show progress without offering cancellation or closing the page mid-write.");
             await Until(() => !page.IsDeleting && !page.IsScanning && page.Status.Text.StartsWith("扫描完成"));
             Require(!File.Exists(Path.Combine(images, "motion-0.gif")) && File.Exists(Path.Combine(images, "motion-1.gif")) &&
                 File.Exists(animation) && page.Status.Text.Contains("1 组") && window.Gallery.Items.Count == 37,
@@ -1147,7 +1404,7 @@ internal static class Program
         Require(!hoverSurface.IsHitTestVisible && hoverSurface.Visibility == Visibility.Hidden,
             "The thumbnail's static hover layer must not take input or appear when unhovered.");
         var preview = new StickerPreview { FontFamily = window.FontFamily };
-        preview.Configure(library, window.Resources);
+        preview.Configure(library.Number("preview_size", 320, 80, 800), window.Resources);
         var sticker = library.Images.First(item => item.Name.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
         var source = MediaThumbnail.Load(sticker.Path, (int)preview.PictureSide);
         Require(source is not null, "Could not decode the preview fixture PNG.");
@@ -1774,8 +2031,7 @@ internal static class Program
                     var survivor = Card(survivorName);
                     if (count > 1)
                     {
-                        var batch = steady.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "批量选择"));
-                        batch.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        EnterStickerSelection(window);
                         foreach (var item in moved) Card(item.Name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     }
                     var changed = new TaskCompletionSource<LibrarySnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1815,6 +2071,70 @@ internal static class Program
         }
     }
 
+    private static void EnterStickerSelection(MainWindow window) => window.Toolbar.Children.OfType<Button>()
+        .Single(button => Equals(button.ToolTip, UiLanguage.T("批量选择"))).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    private static async Task CheckCategoryBatchDeletion()
+    {
+        var fixture = Path.Combine(Path.GetTempPath(), $"suzu-batch-categories-{Guid.NewGuid():N}");
+        NativeGalleryFixture.Create(fixture, 8, dark: false);
+        var data = Path.Combine(fixture, "data");
+        var commands = new LibraryCommands(fixture, data);
+        var library = await LibrarySnapshot.ReadAsync(data);
+        var window = new MainWindow(library, offscreen: true, commands: commands);
+        try
+        {
+            await WaitForCards(window, library.Images.Length);
+            Button Folder(string name) => window.Categories.Children.OfType<Button>().Single(button => Equals(button.ToolTip, name));
+            static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            void Start(string name) => Folder(name).ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "批量选择"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            void RequireFolders(params string[] names) => Require(window.SelectedCategoryDeletion()?.Categories?.ToHashSet().SetEquals(names) == true &&
+                window.Categories.Children.OfType<Button>().Where(Selector.GetIsSelected).Select(button => (string)button.ToolTip).ToHashSet().SetEquals(names),
+                "Only the chosen category folders should be checked and included in the deletion command.");
+
+            Start("静态");
+            RequireFolders("静态");
+            Require(window.SelectionBar.Visibility == Visibility.Visible && Equals(window.SelectionActions.Content, UiLanguage.T("批量删除")) &&
+                window.Gallery.Items.Count == library.Images.Length, "Folder batch selection must not navigate the gallery or expose sticker actions.");
+            int stickerClicks = 0;
+            window.StickerActivated += _ => stickerClicks++;
+            Click(window.Cards.Children.OfType<Button>().First());
+            RequireFolders("静态");
+            Require(stickerClicks == 0 && window.Gallery.ContextMenuFor!(library.Images[0]) is null,
+                "Sticker clicks and context menus must not operate on stickers in folder selection mode.");
+            Click(Folder("动图"));
+            RequireFolders("静态", "动图");
+            Click(Folder("静态"));
+            RequireFolders("动图");
+            Click(window.SelectAll);
+            RequireFolders("收藏", "静态", "动图");
+            Click(window.LeaveSelection);
+            Require(window.SelectedCategoryDeletion() is null && Selector.GetIsSelected(Folder("全部表情")),
+                "Leaving folder selection must clear the batch and restore the original gallery highlight.");
+
+            Start("静态");
+            Click(Folder("动图"));
+            var command = window.SelectedCategoryDeletion()!;
+            Require(command.Paths is null && !command.DeleteImages, "Folder batch deletion must never request deletion of sticker files.");
+            var result = await commands.Run(command, reload: true);
+            var saved = result.Snapshot!;
+            Require(result.Result.Count == 2 && saved.Categories.Select(category => category.Name).SequenceEqual(["收藏"]) &&
+                saved.Images.Select(item => item.Path).ToHashSet().SetEquals(library.Images.Select(item => item.Path)) &&
+                saved.Images.All(item => File.Exists(item.Path) && item.Categories.All(name => name == "收藏")),
+                "The write must remove only the selected folders and their memberships and keep all image files.");
+            window.AcceptSnapshot(saved, null, updateSettings: false, animateEdit: true);
+            Require(window.SelectedCategoryDeletion() is null && window.Gallery.Items.Count == library.Images.Length,
+                "A committed batch deletion must clear folder selection and leave the gallery intact.");
+        }
+        finally
+        {
+            window.Close();
+            try { Directory.Delete(fixture, recursive: true); }
+            catch (IOException) { }
+        }
+    }
+
     private static async Task CheckCategorySubmenuCommands(LibrarySnapshot fixture, string repo, string output)
     {
         var data = Path.Combine(output, $"category-submenu-{Guid.NewGuid():N}");
@@ -1848,8 +2168,7 @@ internal static class Program
                 added.Images[1].Categories.SequenceEqual([source]),
                 "Clicking a one-image Add destination must write directly and keep its source membership.");
 
-            sourceButton.ContextMenu.Items.OfType<MenuItem>().Single(row => Equals(row.Header, "批量选择"))
-                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            EnterStickerSelection(window);
             window.SelectAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Require(window.SelectionCount.Text == "已选择 2 项", "Batch submenu must receive both selected images.");
             var moved = await Choose(window.Gallery.ContextMenuFor(added.Images[0])!, "移动到分类", target);
@@ -1919,7 +2238,7 @@ internal static class Program
             Require(remove.IsEnabled && !window.Wallpaper.IsHitTestVisible && page.WallpaperOptions.Visibility == Visibility.Visible &&
                 window.Wallpaper.Overlay.Opacity == .2, "A loaded wallpaper should reveal its adjustments and default overlay.");
             Require(window.Caption.Background is null && window.SidebarChrome.Background is null && window.Pages.Background is null &&
-                Equals(window.SearchFrame.Background, window.FindResource("SearchSurface")),
+                Equals(window.SearchBox.Frame.Background, window.FindResource("SearchSurface")),
                 "Wallpaper must not add separate tinted blocks to window chrome, sidebar, pages or search.");
             Slider Rail(string label) => page.WallpaperOptions.Children.OfType<SettingCard>()
                 .SelectMany(card => ((Grid)card.Child).Children.OfType<StackPanel>())
@@ -1999,6 +2318,17 @@ internal static class Program
                     quick.Wallpaper.BrightnessVeil.Opacity == .5 && quick.Wallpaper.Overlay.Opacity == .35 &&
                     quick.Root.Effect is null && quick.Search.Effect is null,
                     "Quick panel tone and overlay must match the main window without blurring the controls.");
+                var fontOnly = persisted with { Settings = new(persisted.Settings) };
+                fontOnly.Settings["use_system_font"] = JsonSerializer.SerializeToElement(true);
+                var wallpaperReady = quick.Wallpaper.ImageReady;
+                var wallpaperBrush = quick.Wallpaper.Texture.Background;
+                var paletteBrush = quick.Resources["CanvasColor"];
+                quick.RefreshAppearance(fontOnly);
+                Require(Equals(quick.FontFamily, SystemFonts.MessageFontFamily) &&
+                    ReferenceEquals(wallpaperReady, quick.Wallpaper.ImageReady) &&
+                    ReferenceEquals(wallpaperBrush, quick.Wallpaper.Texture.Background) &&
+                    ReferenceEquals(paletteBrush, quick.Resources["CanvasColor"]),
+                    "A font-only update must leave the palette and decoded wallpaper untouched.");
                 reopened.ShowSettings();
                 var reopenedPage = (SettingsPage)reopened.Pages.Page!;
                 Require(reopened.Wallpaper.Texture.Effect is System.Windows.Media.Effects.BlurEffect { Radius: 15 } &&

@@ -8,7 +8,6 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shell;
-using System.Windows.Threading;
 using SuzuEmojy.Windows.Controls;
 
 namespace SuzuEmojy.Windows;
@@ -23,16 +22,22 @@ public partial class MainWindow : Window
     private readonly Button filterButton, settingsButton, multiSelectButton, similarityButton, exchangeButton;
     private readonly VirtualGallery gallery;
     private readonly PreviewPopup preview;
+    private readonly PanelAppearance appearance;
     private readonly MotionReveal selectionMotion;
-    private readonly DispatcherTimer searchTimer;
+    internal TextBox Search => SearchBox.Input;
     private readonly List<(Button Button, Category Category)> categoryButtons = new();
     private readonly HashSet<Sticker> selected = new();
+    private readonly HashSet<string> selectedCategories = new(StringComparer.Ordinal);
     private readonly MenuItem[] filters;
     internal FluentMenuPalette MenuPalette { get; }
-    internal bool AppliedDark { get; private set; }
+    internal bool AppliedDark => appearance.Dark;
     private Category? current;
     private string? anchor;
-    private bool selecting, gridCategories;
+    private enum SelectionMode { None, Stickers, Categories }
+    private SelectionMode selectionMode;
+    private bool selecting => selectionMode == SelectionMode.Stickers;
+    private bool selectingCategories => selectionMode == SelectionMode.Categories;
+    private bool gridCategories;
     internal VirtualGallery Gallery => gallery;
     internal event Action<Sticker>? StickerActivated;
 
@@ -41,23 +46,24 @@ public partial class MainWindow : Window
         this.library = library;
         preferences = new(library);
         MenuPalette = new FluentMenuPalette(library);
-        AppliedDark = library.Dark;
         this.commands = commands;
         this.offscreen = offscreen;
         imports = new(RunImport, UpdateImportQueueCount);
         InitializeComponent();
-        SearchHint.Text = UiLanguage.T("搜索表情关键词...");
-        System.Windows.Automation.AutomationProperties.SetName(Search, SearchHint.Text);
+        SearchBox.Configure(UiLanguage.T("搜索表情关键词..."), 300, separateActions: false);
         System.Windows.Automation.AutomationProperties.SetName(Cards, UiLanguage.T("全部表情"));
         SelectAll.Content = UiLanguage.T("全选");
         SelectionActions.Content = UiLanguage.T("批量操作");
         LeaveSelection.Content = UiLanguage.T("退出多选");
-        selectionMotion = new(GalleryPage, SelectionBar, () => new Vector(0, 8), enterMilliseconds: 130, exitMilliseconds: 110);
+        selectionMotion = new(GalleryPage, SelectionBar, () => new Vector(0, 8));
         FluentMotion.Observe(SelectionBar, () => { if (!FluentMotion.Enabled(SelectionBar)) selectionMotion.Snap(); });
         sidebarExits = new(SidebarMotionLayer);
         SetupPageTransitions();
         layoutSave.Tick += (_, _) => FlushLayoutSettings();
-        FluentTheme.Apply(this, library);
+        preview = new PreviewPopup(this, commands);
+        appearance = new(this, Wallpaper, preview);
+        Wallpaper.ImageVisibilityChanged += UpdateWallpaperSettings;
+        RefreshAppearance();
         FluentMotion.Observe(Categories, () =>
         {
             if (FluentMotion.Enabled(Categories)) return;
@@ -65,13 +71,11 @@ public partial class MainWindow : Window
             foreach (var (button, _) in categoryButtons)
             {
                 button.RenderTransform = Transform.Identity;
-                button.BeginAnimation(OpacityProperty, null);
+                FluentMotion.Fade(button, 1, 0, false);
                 if (button.Template?.FindName("CategoryArrival", button) is Border glow) glow.BeginAnimation(OpacityProperty, null);
             }
         });
         SidebarScroll.ScrollChanged += (_, e) => { if (e.VerticalChange != 0) sidebarExits.Clear(); };
-        Wallpaper.ImageVisibilityChanged += UpdateWallpaperSettings;
-        RefreshWallpaper();
         Topmost = library.Flag("always_on_top", true);
         gridCategories = library.Flag("sidebar_is_grid_mode", false);
         SetSidebarWidth();
@@ -91,7 +95,7 @@ public partial class MainWindow : Window
             max.Content = FluentGlyph.Create(WindowState == WindowState.Maximized ? "restore" : "maximize", 14, max);
         };
 
-        multiSelectButton = AddTool("tiles", UiLanguage.T("批量选择"), () => SetSelection(!selecting));
+        multiSelectButton = AddTool("tiles", UiLanguage.T("批量选择"), () => SetSelection(selectionMode == SelectionMode.None));
         multiSelectButton.Visibility =
             library.Flag("show_multi_select_button", true) ? Visibility.Visible : Visibility.Collapsed;
         filterButton = AddTool("filter", UiLanguage.T("筛选"), null, active: true);
@@ -102,43 +106,26 @@ public partial class MainWindow : Window
             library.Flag("show_setting_button", true) ? Visibility.Visible : Visibility.Collapsed;
         filters = CreateFilterMenu(filterButton);
 
-        searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
-        searchTimer.Tick += (_, _) => { searchTimer.Stop(); FilterSearch(); };
-        SearchAction.Content = FluentGlyph.Create("search", 11, SearchAction);
-        SearchAction.Click += (_, _) => {
-            if (Search.Text.Length != 0) Search.Clear();
-            else Search.Focus();
-        };
-        Search.TextChanged += (_, _) => {
-            SearchHint.Visibility = Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            SearchAction.Content = FluentGlyph.Create(Search.Text.Length == 0 ? "search" : "close", 11, SearchAction);
-            searchTimer.Stop();
-            searchTimer.Start();
-        };
-        Search.KeyDown += (_, e) => {
-            if (e.Key == Key.Enter) { searchTimer.Stop(); FilterSearch(); e.Handled = true; }
-        };
-        preview = new PreviewPopup(this, library, commands);
+        SearchBox.Submitted += FilterSearch;
         GalleryScroll.MiddleScrollStarted += preview.Hide;
         Caption.MouseEnter += (_, _) => GalleryScroll.StopMiddleScroll();
         gallery = new VirtualGallery(GalleryScroll, Cards, library.Number("thumbnail_size", 120, 40, 300), GalleryLayout.Main,
             ActivateSticker, (item, card) =>
             {
-                if (!Refurbishing && !selecting) preview.Schedule(item, card);
+                if (!Refurbishing && selectionMode == SelectionMode.None) preview.Schedule(item, card);
             }, preview.Hide, offscreen, GalleryMotion);
         gallery.HoverLeft = preview.LeaveCard;
         gallery.SizeChanged += preview.Hide;
         gallery.ZoomChanged += size => SetLayoutSetting("thumbnail_size", size);
         if (commands is not null) EnableLibraryActions();
-        SelectAll.Click += (_, _) => { selected.UnionWith(gallery.Items); RefreshSelection(); };
+        SelectAll.Click += (_, _) => SelectAllInMode();
         LeaveSelection.Click += (_, _) => SetSelection(false);
         PreviewKeyDown += (_, e) => {
             if (!OnGalleryPage) return;
-            if (selecting && e.Key == Key.Escape) { SetSelection(false); e.Handled = true; }
-            if (selecting && e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control && !Search.IsKeyboardFocusWithin)
+            if (selectionMode != SelectionMode.None && e.Key == Key.Escape) { SetSelection(false); e.Handled = true; }
+            if (selectionMode != SelectionMode.None && e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control && !Search.IsKeyboardFocusWithin)
             {
-                selected.UnionWith(gallery.Items);
-                RefreshSelection();
+                SelectAllInMode();
                 e.Handled = true;
             }
         };
@@ -146,7 +133,7 @@ public partial class MainWindow : Window
         {
             Pages.TryClose();
             pageTransition.Reset();
-            searchTimer.Stop();
+            SearchBox.CancelPending();
             layoutSave.Stop();
             GalleryNotice.Dismiss();
             preview.Dispose();
@@ -319,15 +306,20 @@ public partial class MainWindow : Window
             MaxWidth = size, MaxHeight = size, Margin = new Thickness(5), IsHitTestVisible = false,
         } : row;
         button.Click += (_, _) => {
+            if (selectingCategories)
+            {
+                if (category.Name is not ("全部表情" or "新建分类")) ToggleCategorySelection(category.Name);
+                return;
+            }
             if (category.Name == "新建分类") { CreateCategory(); return; }
-            ShowCategory(category.Name == "全部表情" ? null : category, batch: false);
+            ShowCategory(category.Name == "全部表情" ? null : category);
         };
         if (commands is not null && category.Name is not ("全部表情" or "新建分类"))
             ConfigureCategoryButton(button, category);
         if (category.Name == "全部表情")
             button.MouseDoubleClick += (_, e) =>
             {
-                if (e.ChangedButton != MouseButton.Left) return;
+                if (selectingCategories || e.ChangedButton != MouseButton.Left) return;
                 e.Handled = true;
                 ToggleCategoryGrid();
             };
@@ -408,14 +400,15 @@ public partial class MainWindow : Window
     private void MarkCategory()
     {
         foreach (var (button, category) in categoryButtons)
-            Selector.SetIsSelected(button, (current?.Name ?? "全部表情") == category.Name);
+            Selector.SetIsSelected(button, selectingCategories ? selectedCategories.Contains(category.Name) :
+                (current?.Name ?? "全部表情") == category.Name);
     }
 
-    private void ShowCategory(Category? category, bool batch)
+    private void ShowCategory(Category? category)
     {
         bool changed = current?.Name != category?.Name;
         current = category;
-        SetSelection(batch);
+        SetSelection(false);
         MarkCategory();
         FilterGallery(categoryChange: changed);
     }
@@ -447,12 +440,17 @@ public partial class MainWindow : Window
         RefreshSelection();
     }
 
-    private void SetSelection(bool value)
+    private void SetSelection(bool value) => SetSelectionMode(value ? SelectionMode.Stickers : SelectionMode.None);
+
+    private void SetSelectionMode(SelectionMode mode)
     {
+        bool value = mode != SelectionMode.None;
         if (value) preview.Hide();
-        selecting = value;
+        selectionMode = mode;
         selected.Clear();
+        selectedCategories.Clear();
         anchor = null;
+        MarkCategory();
         SelectionBar.IsEnabled = value;
         SelectionBar.IsHitTestVisible = value;
         if (value) selectionMotion.Show(() => SelectionBar.Visibility = Visibility.Visible);
@@ -463,14 +461,36 @@ public partial class MainWindow : Window
 
     private void RefreshSelection()
     {
-        SelectionCount.Text = string.Format(UiLanguage.T("已选择 {0} 项"), selected.Count);
-        SelectionActions.IsEnabled = selected.Count > 0;
+        int count = selectingCategories ? selectedCategories.Count : selected.Count;
+        SelectionCount.Text = string.Format(UiLanguage.T("已选择 {0} 项"), count);
+        SelectionActions.Content = UiLanguage.T(selectingCategories ? "批量删除" : "批量操作");
+        SelectionActions.IsEnabled = count > 0;
         gallery.ApplySelection(selected);
+    }
+
+    private void SelectAllInMode()
+    {
+        if (selectingCategories)
+        {
+            selectedCategories.UnionWith(library.Categories.Select(category => category.Name));
+            MarkCategory();
+        }
+        else if (selecting) selected.UnionWith(gallery.Items);
+        RefreshSelection();
+    }
+
+    private void ToggleCategorySelection(string name)
+    {
+        if (LibraryBusy || !OnGalleryPage || !library.Categories.Any(category => category.Name == name)) return;
+        if (!selectingCategories) SetSelectionMode(SelectionMode.Categories);
+        if (!selectedCategories.Add(name)) selectedCategories.Remove(name);
+        MarkCategory();
+        RefreshSelection();
     }
 
     private void ActivateSticker(Sticker item)
     {
-        if (GalleryActionBusy || !OnGalleryPage) return;
+        if (GalleryActionBusy || !OnGalleryPage || selectingCategories) return;
         bool range = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         if (selecting || range || Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
         {

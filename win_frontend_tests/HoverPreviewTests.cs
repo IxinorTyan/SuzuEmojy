@@ -17,6 +17,7 @@ internal static class HoverPreviewTests
     {
         CheckGeometry();
         await CheckThumbnailDecoder(library);
+        await CheckPreviewReplacement(library);
         var monitor = WindowPlacementNative.Displays().Single(display => display.Primary).WorkArea;
         var work = new Rect(monitor.X, monitor.Y, monitor.Width, monitor.Height);
         var owner = new Window { Width = 160, Height = 120, Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
@@ -37,6 +38,38 @@ internal static class HoverPreviewTests
             {
                 await CheckExit(preview.HideHover);
                 await CheckExit(() => preview.Schedule(library.Images.First(), new Button()));
+                await CheckReversal();
+            }
+
+            async Task CheckReversal()
+            {
+                var item = library.Images.First();
+                var position = new Point(work.Left + 3, work.Top + 3);
+                preview.ShowAt(item, sample, position, work);
+                var child = (FrameworkElement)preview.Surface.Child;
+                var source = PresentationSource.FromVisual(child);
+                Require(child.Opacity == 0, "A new hover preview must start with a transparent frame.");
+                await WaitFor(() => child.Opacity == 1);
+                preview.HideHover();
+                Require(child.Opacity == 1, "Hover dismissal must keep the visible first frame.");
+                await WaitFor(() => child.Opacity is > .2 and < .8);
+                double current = child.Opacity;
+                preview.ShowAt(item, sample, position, work);
+                Require(child.Opacity == current && source == PresentationSource.FromVisual(child),
+                    "Reopening during fade-out must not reset opacity or recreate the preview window.");
+                await WaitFor(() => child.Opacity == 1);
+                Require(preview.Surface.IsOpen, "The old exit must not close a reopened preview.");
+                preview.Hide();
+            }
+
+            static async Task WaitFor(Func<bool> ready)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                while (!ready())
+                {
+                    Require(clock.Elapsed < TimeSpan.FromSeconds(2), "Timed out waiting for a hover animation frame.");
+                    await Task.Delay(8);
+                }
             }
 
             async Task CheckExit(Action leave)
@@ -82,6 +115,23 @@ internal static class HoverPreviewTests
             }
         }
         finally { owner.Close(); }
+    }
+
+    private static async Task CheckPreviewReplacement(LibrarySnapshot library)
+    {
+        var image = new Image();
+        var slot = new FilePreviewLoader(image, null);
+        var still = library.Images.First(item => !item.Animated).Path;
+        int discarded = 0, presented = 0;
+        var old = slot.Load(still, 32, _ => discarded++);
+        var latest = slot.Load(still, 64, source => { image.Source = source; presented++; });
+        await Task.WhenAll(old, latest);
+        Require(discarded == 0 && presented == 1 && image.Source is not null,
+            "Replacing a preview must publish only the newest file request.");
+        var closing = slot.Load(still, 32, _ => discarded++);
+        slot.Stop();
+        await closing;
+        Require(discarded == 0, "Closing a preview must suppress pending first frames.");
     }
 
     private static async Task CheckThumbnailDecoder(LibrarySnapshot library)

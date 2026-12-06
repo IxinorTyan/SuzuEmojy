@@ -15,7 +15,9 @@ internal interface IPastePlatform
     bool IsPasteTarget(nint window);
     nint FocusedControl(PasteTarget target);
     void RestoreForeground(nint window);
-    void RestoreControlFocus(PasteTarget target, uint sequence);
+    void RetryForegroundHandoff(PasteTarget target, nint source, uint sequence);
+    // True once a native recovery was attempted; false if the recipient isn't ready yet.
+    bool TryRestoreControlFocus(PasteTarget target, uint sequence);
     bool SendPaste();
 }
 
@@ -37,12 +39,17 @@ internal sealed class AutoPaste(IPastePlatform platform, TimeProvider clock)
     internal PasteTarget? CaptureForeground()
     {
         var handle = platform.Foreground;
+        var target = CaptureWindow(handle);
+        return platform.Foreground == handle ? target : null;
+    }
+
+    internal PasteTarget? CaptureWindow(nint handle)
+    {
         var identity = platform.Identify(handle);
         if (identity is not { } owner || owner.Process == platform.OwnProcess || !platform.IsPasteTarget(handle))
             return null;
         var target = new PasteTarget(handle, owner, 0);
-        var focused = platform.FocusedControl(target);
-        return platform.Foreground == handle ? target with { FocusedControl = focused } : null;
+        return target with { FocusedControl = platform.FocusedControl(target) };
     }
 
     internal bool Begin(PasteTarget target, nint source, uint sequence, Action? yieldSource = null)
@@ -58,12 +65,17 @@ internal sealed class AutoPaste(IPastePlatform platform, TimeProvider clock)
         {
             if (foreground != source || platform.Foreground != source) return false;
             platform.RestoreForeground(target.Handle);
+            // 1.x also retried the captured foreground handoff with attached
+            // input queues. For a keep-open panel, do that before it has to hide.
+            if (yieldSource is not null && platform.Foreground == source &&
+                !platform.ModifiersDown && IsCurrent(request))
+                platform.RetryForegroundHandoff(target, source, sequence);
         }
 
         // Activation may complete after the source panel hides. Wait without sending or
         // forcing focus again; passing through an unrelated foreground cancels the handoff.
         foreground = platform.Foreground;
-        if (!IsHandoffWindow(foreground, request)) return false;
+        if (!IsHandoffWindow(foreground, request) || !IsCurrent(request)) return false;
         pending = request;
         this.yieldSource = yieldSource;
         if (foreground == target.Handle && FocusOf(target) == ControlFocus.Expected)
@@ -120,10 +132,7 @@ internal sealed class AutoPaste(IPastePlatform platform, TimeProvider clock)
             // captured native child can be restored; never route to a new control.
             if (!focusRestoreTried && !modifiersDown && request.Target.FocusedControl != 0 &&
                 request.Target.FocusedControl != request.Target.Handle && clock.GetElapsedTime(missingSince.Value) >= Settle)
-            {
-                focusRestoreTried = true;
-                platform.RestoreControlFocus(request.Target, request.Sequence);
-            }
+                focusRestoreTried = platform.TryRestoreControlFocus(request.Target, request.Sequence);
             return PasteStatus.Waiting;
         }
         missingSince = null;

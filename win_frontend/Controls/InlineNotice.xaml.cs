@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
-using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
 namespace SuzuEmojy.Windows.Controls;
@@ -18,7 +17,7 @@ public partial class InlineNotice : UserControl
     public InlineNotice()
     {
         InitializeComponent();
-        reveal = new(this, NoticeCard, RightOffset, enterMilliseconds: 235, exitMilliseconds: 205, exitEasing: EasingMode.EaseIn);
+        reveal = new(this, NoticeCard, RightOffset, enterMilliseconds: 235, exitMilliseconds: 205);
         FluentMotion.Observe(this, () => { if (sliding) reveal.Snap(); });
         timer.Tick += (_, _) => Close(immediate: false);
         Unloaded += (_, _) => Dismiss();

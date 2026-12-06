@@ -21,11 +21,13 @@ public partial class SimilarityPage : UserControl
     private readonly Action<LibrarySnapshot> publishLibrary;
     private readonly FluentChoice scope, kind;
     private readonly DispatcherTimer rematch = new() { Interval = TimeSpan.FromMilliseconds(180) };
-    private readonly GifPlayback hoverPlayback, inspectorPlayback;
+    private readonly GifPlayback hoverPlayback;
+    private readonly FilePreviewLoader inspectorMedia;
+    private readonly ThumbnailDecoder thumbnailDecoder = new(1);
     private readonly HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
     private readonly OperationScope work = new();
     internal OperationScope PageWork => work;
-    private CancellationTokenSource? thumbnailCancellation, pictureCancellation;
+    private CancellationTokenSource? thumbnailCancellation;
     private Image? hovered;
     private Dictionary<string, Sticker> stickers;
     private SimilarityImage[][] groups = [];
@@ -46,10 +48,10 @@ public partial class SimilarityPage : UserControl
     {
         this.commands = commands;
         hoverPlayback = new(commands);
-        inspectorPlayback = new(commands);
         this.publishLibrary = publishLibrary;
         stickers = ByPath(library);
         InitializeComponent();
+        inspectorMedia = new(LargePicture, commands);
         var choiceStyle = (Style)FindResource("FluentChoiceButton");
         scope = new FluentChoice(menuPalette, choiceStyle, "", new[] { new FluentChoiceOption("", UiLanguage.T("全部资源"), CategoryIcon.All) }
             .Concat(library.Categories.Select(FluentChoiceOption.ForCategory)));
@@ -64,7 +66,7 @@ public partial class SimilarityPage : UserControl
             choice.ValueChanged += InvalidateScan;
         }
         Scan.Click += async (_, _) => await ScanResults(rematching: false);
-        CancelScan.Click += (_, _) => CancelActiveScan();
+        Progress.UseCompactLayout(CancelScan);
         rematch.Tick += async (_, _) => await ScanResults(rematching: true);
         Threshold.ValueChanged += (_, _) =>
         {
@@ -86,8 +88,8 @@ public partial class SimilarityPage : UserControl
         PreviewKeyDown += InspectorKeys;
         IsVisibleChanged += (_, _) =>
         {
-            if (IsVisible && Reviewing) PlayLargePicture();
-            if (!IsVisible) { StopHover(); inspectorPlayback.Stop(); }
+            inspectorMedia.SetPlaybackEnabled(IsVisible);
+            if (!IsVisible) StopHover();
         };
         RenderPage();
     }
@@ -130,7 +132,7 @@ public partial class SimilarityPage : UserControl
     private void CancelActiveScan()
     {
         if (!work.RequestCancel()) return;
-        CancelScan.IsEnabled = false;
+        Progress.ShowCancelling();
         Status.Text = UiLanguage.T("正在取消…");
     }
 
@@ -143,7 +145,7 @@ public partial class SimilarityPage : UserControl
         selected.Clear();
         Status.ToolTip = null;
         Status.Text = rematching ? UiLanguage.T("正在重新匹配…") : UiLanguage.T("正在扫描…");
-        Progress.Value = 0;
+        Progress.Begin("", "", CancelActiveScan);
         ReplaceGroups([]);
         try
         {
@@ -170,6 +172,7 @@ public partial class SimilarityPage : UserControl
         finally
         {
             operation.Dispose();
+            Progress.Dismiss();
             if (!left) UpdateControls();
         }
     }
@@ -178,7 +181,7 @@ public partial class SimilarityPage : UserControl
     {
         var phase = update.Phase switch { "scan" => UiLanguage.T("扫描"), "match" => UiLanguage.T("匹配"), _ => UiLanguage.T("正在删除所选图片…") };
         Status.Text = $"{phase}：{update.Current} / {update.Total}";
-        Progress.Value = update.Total > 0 ? 100.0 * update.Current / update.Total : 0;
+        Progress.Report(update);
     }
 
     private void ReplaceGroups(SimilarityImage[][] results)
@@ -200,8 +203,6 @@ public partial class SimilarityPage : UserControl
     {
         scope.IsEnabled = kind.IsEnabled = Threshold.IsEnabled = Scan.IsEnabled = !Busy && !Confirming;
         ResultScroll.IsEnabled = !Busy && !Confirming;
-        CancelScan.IsEnabled = work.CanCancel;
-        Progress.Visibility = Busy ? Visibility.Visible : Visibility.Collapsed;
         PreviousPage.IsEnabled = !Busy && !Confirming && page > 0;
         NextPage.IsEnabled = !Busy && !Confirming && page + 1 < PageCount;
         ClearSelection.IsEnabled = DeleteSelection.IsEnabled = !Busy && !Confirming && selected.Count > 0;
@@ -232,7 +233,7 @@ public partial class SimilarityPage : UserControl
         var paths = selected.OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
         using var operation = work.Begin(LeavePolicy.FinishBeforeLeaving);
         SetConfirmation(false);
-        Progress.Value = 0;
+        Progress.Begin("", "");
         Status.ToolTip = null;
         Status.Text = UiLanguage.T("正在删除所选图片…");
         bool refreshMatches = false;
@@ -260,6 +261,7 @@ public partial class SimilarityPage : UserControl
         finally
         {
             operation.Dispose();
+            Progress.Dismiss();
             selected.Clear();
             UpdateControls();
         }
@@ -368,7 +370,7 @@ public partial class SimilarityPage : UserControl
         {
             foreach (var (picture, missing, path) in pictures)
             {
-                var source = await Task.Run(() => MediaThumbnail.Load(path, 200), token);
+                var source = await thumbnailDecoder.LoadAsync(path, 200, token);
                 token.ThrowIfCancellationRequested();
                 picture.Source = source;
                 missing.Visibility = source is null ? Visibility.Visible : Visibility.Collapsed;
@@ -429,23 +431,12 @@ public partial class SimilarityPage : UserControl
         PictureDetails.Text = UiLanguage.F("{0} / {1}  ·  相似组 {2}  ·  ", index + 1, entries.Length, entry.Group + 1)
             + $"{entry.Index + 1} / {groups[entry.Group].Length}  ·  {Path.GetFileName(item.Path)}\n" + Description(item);
         MissingLarge.Visibility = Visibility.Collapsed;
-        var operation = new CancellationTokenSource();
-        pictureCancellation = operation;
-        var token = operation.Token;
-        int pixels = PreviewPixels(680);
-        try
+        inspectorMedia.SetPlaybackEnabled(IsVisible);
+        await inspectorMedia.Load(item.Path, PreviewPixels(680), source =>
         {
-            var source = await Task.Run(() => MediaThumbnail.Load(item.Path, pixels), token);
-            token.ThrowIfCancellationRequested();
             LargePicture.Source = source;
-            if (IsVisible) PlayLargePicture();
-            MissingLarge.Visibility = LargePicture.Source is null ? Visibility.Visible : Visibility.Collapsed;
-        }
-        catch (OperationCanceledException) { }
-        finally
-        {
-            if (ReferenceEquals(pictureCancellation, operation)) { pictureCancellation = null; operation.Dispose(); }
-        }
+            MissingLarge.Visibility = source is null ? Visibility.Visible : Visibility.Collapsed;
+        });
     }
 
     private void InspectorKeys(object sender, KeyEventArgs e)
@@ -465,13 +456,6 @@ public partial class SimilarityPage : UserControl
 
     private int PreviewPixels(int size) => (int)Math.Ceiling(size * VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
-    private void PlayLargePicture()
-    {
-        if (Reviewing)
-            inspectorPlayback.Play(LargePicture, entries[pictureIndex].Image.Path, PreviewPixels(680),
-                () => MissingLarge.Visibility = Visibility.Collapsed);
-    }
-
     private void PlayHover(Image picture, string path)
     {
         StopHover();
@@ -490,10 +474,7 @@ public partial class SimilarityPage : UserControl
 
     private void CancelPicture()
     {
-        pictureCancellation?.Cancel();
-        pictureCancellation?.Dispose();
-        pictureCancellation = null;
-        inspectorPlayback.Stop();
+        inspectorMedia.Stop(restoreStill: false);
         LargePicture.Source = null;
     }
 }

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -8,9 +10,17 @@ namespace SuzuEmojy.Windows.Controls;
 // Inherited from each window. System reduced-motion preferences still apply.
 internal static class FluentMotion
 {
+    private static readonly SineEase SurfaceEasing = new() { EasingMode = EasingMode.EaseInOut };
+    private static readonly ConditionalWeakTable<DependencyObject, Dictionary<DependencyProperty, DoubleAnimation>> Transitions = new();
+
+    static FluentMotion() => SurfaceEasing.Freeze();
+
     internal static readonly DependencyProperty DisabledProperty = DependencyProperty.RegisterAttached(
         "Disabled", typeof(bool), typeof(FluentMotion), new FrameworkPropertyMetadata(false,
             FrameworkPropertyMetadataOptions.Inherits, (sender, _) => (sender.GetValue(MotionChangedProperty) as Action)?.Invoke()));
+    internal static readonly DependencyProperty SurfaceDurationProperty = DependencyProperty.RegisterAttached(
+        "SurfaceDuration", typeof(int), typeof(FluentMotion), new FrameworkPropertyMetadata(
+            LibrarySnapshot.DefaultSurfaceDuration, FrameworkPropertyMetadataOptions.Inherits));
     private static readonly DependencyProperty MotionChangedProperty = DependencyProperty.RegisterAttached(
         "MotionChanged", typeof(Action), typeof(FluentMotion), new PropertyMetadata(null));
 
@@ -19,35 +29,59 @@ internal static class FluentMotion
 
     internal static bool Enabled(DependencyObject host) => !(bool)host.GetValue(DisabledProperty) && SystemParameters.ClientAreaAnimation;
     internal static bool VisibleMotion(FrameworkElement host) => host.IsLoaded && host.IsVisible && Enabled(host);
+    internal static int SurfaceDuration(DependencyObject host) => (int)host.GetValue(SurfaceDurationProperty);
 
     internal static DoubleAnimation Ease(double from, double to, int ms, EasingMode easing = EasingMode.EaseOut) => new(from, to, TimeSpan.FromMilliseconds(ms))
     {
         FillBehavior = FillBehavior.Stop, EasingFunction = new CubicEase { EasingMode = easing }
     };
 
-    internal static void Fade(UIElement element, double to, int ms, bool animate, Action? finished = null,
-        EasingMode easing = EasingMode.EaseOut)
+    internal static void Fade(UIElement element, double to, int ms, bool animate, Action? finished = null) =>
+        Transition(element, UIElement.OpacityProperty, element.BeginAnimation, to, ms, animate, finished);
+
+    internal static void Animate(Animatable target, DependencyProperty property, double to, int ms, bool animate) =>
+        Transition(target, property, target.BeginAnimation, to, ms, animate, null);
+
+    internal static void Slide(TranslateTransform offset, Vector to, int ms, bool animate)
     {
-        var from = element.Opacity;
-        element.BeginAnimation(UIElement.OpacityProperty, null);
-        element.SetCurrentValue(UIElement.OpacityProperty, to);
-        if (!animate || Math.Abs(from - to) < .001) { finished?.Invoke(); return; }
-        var fade = Ease(from, to, ms, easing);
-        if (finished is not null) fade.Completed += (_, _) => finished();
-        element.BeginAnimation(UIElement.OpacityProperty, fade);
+        Animate(offset, TranslateTransform.XProperty, to.X, ms, animate);
+        Animate(offset, TranslateTransform.YProperty, to.Y, ms, animate);
     }
 
-    internal static void Slide(TranslateTransform offset, Vector to, int ms, bool animate, EasingMode easing = EasingMode.EaseOut)
+    private static void Transition(DependencyObject target, DependencyProperty property,
+        Action<DependencyProperty, AnimationTimeline?> begin, double to, int ms, bool animate, Action? finished)
     {
-        SlideAxis(TranslateTransform.XProperty, offset.X, to.X);
-        SlideAxis(TranslateTransform.YProperty, offset.Y, to.Y);
-
-        void SlideAxis(DependencyProperty axis, double from, double destination)
+        double from = (double)target.GetValue(property);
+        if (!animate || ms == 0 || from == to)
         {
-            offset.BeginAnimation(axis, null);
-            offset.SetCurrentValue(axis, destination);
-            if (animate && Math.Abs(from - destination) > .001)
-                offset.BeginAnimation(axis, Ease(from, destination, ms, easing));
+            if (Transitions.TryGetValue(target, out var previous)) previous.Remove(property);
+            Commit(to);
+            finished?.Invoke();
+            return;
+        }
+
+        // Keep the current frame as the base value until the clock commits its
+        // end frame. A reversal consequently starts at the value on screen.
+        var active = Transitions.GetOrCreateValue(target);
+        var animation = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(ms))
+            { FillBehavior = FillBehavior.HoldEnd, EasingFunction = SurfaceEasing };
+        active[property] = animation;
+        Commit(from);
+        animation.Completed += (_, _) =>
+        {
+            if (!active.TryGetValue(property, out var current) || current != animation) return;
+            active.Remove(property);
+            Commit(to);
+            finished?.Invoke();
+        };
+        begin(property, animation);
+
+        void Commit(double value)
+        {
+            // These channels are owned by motion, not data-bound. Set a local
+            // base so clearing a WPF clock cannot restore a coerced style value.
+            target.SetValue(property, value);
+            begin(property, null);
         }
     }
 
@@ -101,11 +135,10 @@ internal static class FluentMotion
 // Expand/collapse a surface without changing its hit region mid-animation.
 // Its owner decides when it should actually be attached/visible.
 internal sealed class MotionReveal(FrameworkElement policy, FrameworkElement surface, Func<Vector>? hiddenOffset = null,
-    int enterMilliseconds = 145, int exitMilliseconds = 115, EasingMode exitEasing = EasingMode.EaseOut)
+    int? enterMilliseconds = null, int? exitMilliseconds = null)
 {
     private readonly TranslateTransform offset = new();
     private bool visible;
-    private int revision;
     private Action? finishHide;
     private Vector HiddenOffset => hiddenOffset?.Invoke() ?? new Vector(0, 5);
 
@@ -113,7 +146,6 @@ internal sealed class MotionReveal(FrameworkElement policy, FrameworkElement sur
     {
         if (visible && !restart) return;
         visible = true;
-        revision++;
         surface.RenderTransform = offset;
         if (finishHide is null || restart)
         {
@@ -123,8 +155,9 @@ internal sealed class MotionReveal(FrameworkElement policy, FrameworkElement sur
         finishHide = null;
         show();
         bool animated = FluentMotion.VisibleMotion(policy);
-        FluentMotion.Slide(offset, default, enterMilliseconds, animated);
-        FluentMotion.Fade(surface, 1, enterMilliseconds, animated);
+        int duration = enterMilliseconds ?? FluentMotion.SurfaceDuration(policy);
+        FluentMotion.Slide(offset, default, duration, animated);
+        FluentMotion.Fade(surface, 1, duration, animated);
     }
 
     internal void Hide(Action hide, bool immediate = false)
@@ -132,16 +165,15 @@ internal sealed class MotionReveal(FrameworkElement policy, FrameworkElement sur
         if (!visible && finishHide is null) { hide(); return; }
         if (!visible && !immediate) return;
         visible = false;
-        int current = ++revision;
         finishHide = hide;
         bool animated = !immediate && FluentMotion.VisibleMotion(policy);
-        FluentMotion.Slide(offset, HiddenOffset, exitMilliseconds, animated, exitEasing);
-        FluentMotion.Fade(surface, 0, exitMilliseconds, animated, () => { if (current == revision) CompleteHide(); }, exitEasing);
+        int duration = exitMilliseconds ?? FluentMotion.SurfaceDuration(policy);
+        FluentMotion.Slide(offset, HiddenOffset, duration, animated);
+        FluentMotion.Fade(surface, 0, duration, animated, CompleteHide);
     }
 
     internal void Snap()
     {
-        revision++;
         FluentMotion.Fade(surface, visible ? 1 : 0, 0, false);
         FluentMotion.Slide(offset, visible ? default : HiddenOffset, 0, false);
         CompleteHide();
@@ -171,10 +203,13 @@ internal sealed class PageMotion
 
     internal void Show(bool animate = true)
     {
-        Reset();
         if (animate && FluentMotion.VisibleMotion(surface))
-            surface.BeginAnimation(UIElement.OpacityProperty, FluentMotion.Ease(.86, 1, 130));
+        {
+            FluentMotion.Fade(surface, .86, 0, false);
+            FluentMotion.Fade(surface, 1, FluentMotion.SurfaceDuration(surface), true);
+        }
+        else Reset();
     }
 
-    internal void Reset() => surface.BeginAnimation(UIElement.OpacityProperty, null);
+    internal void Reset() => FluentMotion.Fade(surface, 1, 0, false);
 }

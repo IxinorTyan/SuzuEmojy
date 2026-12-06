@@ -17,7 +17,10 @@ internal sealed record LibrarySnapshot(Dictionary<string, JsonElement> Settings,
     Dictionary<string, Palette> Themes, Category[] Categories, Sticker[] Images, string[] Recent, WallpaperAsset? Wallpaper = null)
 {
     internal const int MaxRecentLimit = 999;
+    internal const string SurfaceDurationKey = "surface_animation_duration";
+    internal const int DefaultSurfaceDuration = 100, MinSurfaceDuration = 0, MaxSurfaceDuration = 300;
     internal int RecentLimit => Number("recent_limit", 30, 1, MaxRecentLimit);
+    internal int SurfaceDuration => Number(SurfaceDurationKey, DefaultSurfaceDuration, MinSurfaceDuration, MaxSurfaceDuration);
 
     internal static Task<LibrarySnapshot> ReadAsync(string data, CancellationToken cancellation = default) =>
         Task.Run(() => LibrarySnapshotReader.Read(data, cancellation), cancellation);

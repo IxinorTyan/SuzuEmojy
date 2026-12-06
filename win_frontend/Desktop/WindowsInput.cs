@@ -45,6 +45,13 @@ internal sealed class WindowsInput : IPastePlatform
 
     internal static bool AllowsPasteClass(string name) => !ShellClasses.Contains(name);
 
+    internal static bool IsTaskbarWindow(nint window)
+    {
+        var name = new StringBuilder(256);
+        return GetClassNameW(window, name, name.Capacity) != 0 &&
+            name.ToString() is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+    }
+
     public nint FocusedControl(PasteTarget target)
     {
         if (!ReadThreadInfo(target.Identity.Thread, out var info)) return 0;
@@ -59,10 +66,28 @@ internal sealed class WindowsInput : IPastePlatform
 
     public void RestoreForeground(nint window) => SetForegroundWindow(window);
 
-    public void RestoreControlFocus(PasteTarget target, uint sequence)
+    public void RetryForegroundHandoff(PasteTarget target, nint source, uint sequence)
     {
         uint current = GetCurrentThreadId(), destination = target.Identity.Thread;
-        if (!CanRestore() || !AttachThreadInput(current, destination, true)) return;
+        if (Identify(source) != new WindowIdentity(current, OwnProcess) || current == destination ||
+            !CanRestore() || !AttachThreadInput(current, destination, true)) return;
+        try
+        {
+            if (CanRestore()) SetForegroundWindow(target.Handle);
+        }
+        finally { AttachThreadInput(current, destination, false); }
+
+        bool CanRestore() => Foreground == source && sequence == ClipboardSequence && !ModifiersDown &&
+            Identify(target.Handle) == target.Identity && IsPasteTarget(target.Handle) && !IsHungAppWindow(target.Handle);
+    }
+
+    public bool TryRestoreControlFocus(PasteTarget target, uint sequence)
+    {
+        uint current = GetCurrentThreadId(), destination = target.Identity.Thread;
+        // The foreground HWND can change before the receiving queue is active.
+        // Don't spend the one native attempt until that queue is ready.
+        if (!CanRestore()) return false;
+        if (!AttachThreadInput(current, destination, true)) return true;
         try
         {
             // SetFocus requires a shared input queue. Detach before AutoPaste
@@ -70,6 +95,7 @@ internal sealed class WindowsInput : IPastePlatform
             if (CanRestore()) SetFocus(target.FocusedControl);
         }
         finally { AttachThreadInput(current, destination, false); }
+        return true;
 
         bool CanRestore()
         {

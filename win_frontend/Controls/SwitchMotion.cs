@@ -1,11 +1,15 @@
+using System;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace SuzuEmojy.Windows.Controls;
 
 // The switch keeps the same rail and hit target while its knob slides.
 public static class SwitchMotion
 {
+    // 41 DIP rail minus two border pixels, a 12 DIP knob and two 4 DIP margins.
+    private const double Travel = 19;
     public static readonly DependencyProperty CheckedProperty = DependencyProperty.RegisterAttached(
         "Checked", typeof(bool), typeof(SwitchMotion), new PropertyMetadata(false, OnCheckedChanged));
 
@@ -19,15 +23,19 @@ public static class SwitchMotion
         {
             offset = new TranslateTransform();
             knob.RenderTransform = offset;
-            FluentMotion.Observe(knob, () => Update(knob, offset, false));
-            knob.IsVisibleChanged += (_, _) => Update(knob, offset, false);
+            FluentMotion.Observe(knob, Snap);
+            knob.IsVisibleChanged += (_, _) => Snap();
         }
-        Update(knob, offset, FluentMotion.VisibleMotion(knob));
-    }
 
-    private static void Update(FrameworkElement knob, TranslateTransform offset, bool animate)
-    {
-        // 41 DIP rail minus two border pixels, 12 DIP knob and two 4 DIP margins.
-        FluentMotion.Slide(offset, new Vector(GetChecked(knob) ? 19 : 0, 0), 120, animate);
+        // IsChecked places the knob at its final edge in the template. Animate only
+        // the difference from the current visual position back to that fixed edge.
+        double from = offset.X + ((bool)args.NewValue ? -Travel : Travel);
+        Snap();
+        if (!FluentMotion.VisibleMotion(knob) || Math.Abs(from) < .001) return;
+        var clock = FluentMotion.Ease(from, 0, 120).CreateClock();
+        offset.ApplyAnimationClock(TranslateTransform.XProperty, clock);
+        clock.Controller!.SeekAlignedToLastTick(TimeSpan.Zero, TimeSeekOrigin.BeginTime);
+
+        void Snap() => offset.BeginAnimation(TranslateTransform.XProperty, null);
     }
 }

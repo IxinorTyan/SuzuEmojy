@@ -36,7 +36,7 @@
         </Grid>
         <TextBlock x:Name="Status" Text="{loc:LocalizedText '选择范围后点击开始扫描。'}" TextWrapping="Wrap"
                    AutomationProperties.LiveSetting="Polite" Margin="0,2,0,6"/>
-        <ProgressBar x:Name="Progress" Height="3" Visibility="Collapsed" Foreground="{DynamicResource Accent}" Margin="0,0,0,5"/>
+        <fluent:OperationProgress x:Name="Progress" Margin="0,0,0,5"/>
       </StackPanel>
       <Border Grid.Row="1" Background="{DynamicResource SettingCardSurface}" BorderBrush="{DynamicResource SettingCardEdge}"
               BorderThickness="1" CornerRadius="8" Padding="10,4,4,4">

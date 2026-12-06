@@ -17,7 +17,7 @@ public partial class SettingsPage : UserControl
     private readonly Dictionary<string, object> pending = new();
     private readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly FluentMenuPalette menuPalette;
-    private readonly List<(TextBox Number, Slider Rail)> ranges = new();
+    private readonly List<(TextBox Number, Slider Rail, bool KeepSlider)> ranges = new();
     private readonly List<SettingCard> wideCards = new();
     private readonly List<Action> commitInputs = new();
     private readonly Dictionary<string, TextBox> hotkeyFields = new();
@@ -84,6 +84,9 @@ public partial class SettingsPage : UserControl
         Card("主题颜色", "为浅色和深色模式分别设置强调色和背景色", PaletteIcon, palettes, wide: true);
         Flag(library, "use_system_font", "使用系统默认字体", null, Font, false);
         Flag(library, "disable_animations", "关闭动画", null, Hide, false);
+        Range(library, LibrarySnapshot.SurfaceDurationKey, "显隐动画时长（毫秒）", null, Clock,
+            LibrarySnapshot.DefaultSurfaceDuration, LibrarySnapshot.MinSurfaceDuration, LibrarySnapshot.MaxSurfaceDuration, 10,
+            keepSlider: true);
         Range(library, "thumbnail_size", "缩略图大小", null, Zoom, 120, 40, 300, 10);
         Range(library, "sidebar_icon_size", "列表模式下侧边栏图标大小", "设置左侧分类列表图标的尺寸", Folder, 20, 12, 40, 1);
         Flag(library, "show_setting_button", "显示设置入口", "在主面板右上角显示快速进入设置的按钮", Paint, true);
@@ -231,7 +234,7 @@ public partial class SettingsPage : UserControl
     }
 
     private void Range(LibrarySnapshot library, string key, string label, string? details, string icon,
-        int fallback, int low, int high, int step, Action<int>? preview = null, Panel? container = null)
+        int fallback, int low, int high, int step, Action<int>? preview = null, Panel? container = null, bool keepSlider = false)
     {
         var value = library.Number(key, fallback, low, high);
         var number = Field(value.ToString(CultureInfo.InvariantCulture), 200);
@@ -286,18 +289,18 @@ public partial class SettingsPage : UserControl
         var inputs = new StackPanel { Orientation = Orientation.Horizontal };
         inputs.Children.Add(spin);
         inputs.Children.Add(rail);
-        ranges.Add((number, rail));
-        Card(label, details, icon, inputs, container: container);
+        ranges.Add((number, rail, keepSlider));
+        Card(label, details, icon, inputs, wide: keepSlider, container: container);
     }
 
     private void AdjustLayout()
     {
         foreach (var card in wideCards) card.SetCompact(ActualWidth < 540);
-        foreach (var (number, rail) in ranges)
+        foreach (var (number, rail, keepSlider) in ranges)
         {
             number.Width = RuntimePrimitives.Clamp(ActualWidth - 540, 122, 200);
             rail.Width = RuntimePrimitives.Clamp(ActualWidth - 614, 95, 246);
-            rail.Visibility = ActualWidth >= 680 ? Visibility.Visible : Visibility.Collapsed;
+            rail.Visibility = keepSlider || ActualWidth >= 680 ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 

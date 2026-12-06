@@ -10,9 +10,9 @@ public partial class StickerPreview : UserControl
 
     internal StickerPreview() => InitializeComponent();
 
-    internal void Configure(LibrarySnapshot library, System.Windows.ResourceDictionary palette)
+    internal void Configure(int size, System.Windows.ResourceDictionary palette)
     {
-        Width = library.Number("preview_size", 320, 80, 800);
+        Width = size;
         Picture.Width = Picture.Height = Width - FrameInset;
         // Popups render in a separate window; copy only the brushes this view uses.
         foreach (string key in new[] { "PreviewSurface", "PreviewEdge", "Ink" })

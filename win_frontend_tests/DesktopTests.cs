@@ -344,12 +344,14 @@ internal static class DesktopTests
 
         CheckLostControl(false);
         CheckLostControl(true);
+        CheckLostControl(true, queueBecomesReadyLate: true);
 
-        void CheckLostControl(bool restorationSucceeds)
+        void CheckLostControl(bool restorationSucceeds, bool queueBecomesReadyLate = false)
         {
             // Start with a fresh controller: the first selection has no previous
             // handoff to leave the editor focused. Win32 returns only the root.
-            var first = new FakePlatform { Foreground = 2, FocusHandle = 22, RestoreControlAllowed = restorationSucceeds };
+            var first = new FakePlatform { Foreground = 2, FocusHandle = 22, RestoreControlAllowed = restorationSucceeds,
+                ControlQueueReady = !queueBecomesReadyLate };
             var timer = new FakeClock();
             var handoff = new AutoPaste(first, timer);
             var captured = handoff.CaptureForeground()!.Value;
@@ -358,11 +360,18 @@ internal static class DesktopTests
             Require(handoff.Begin(captured, 1, 11) && handoff.Tick() == PasteStatus.Waiting && first.ControlRestores == 0,
                 "The recipient should get a chance to restore its own input control.");
             timer.Now = 60;
+            if (queueBecomesReadyLate)
+            {
+                Require(handoff.Tick() == PasteStatus.Waiting && first.ControlRestores == 0 && first.Pastes == 0,
+                    "A foreground HWND with an inactive input queue is not ready for focus recovery.");
+                timer.Now = 120;
+                first.ControlQueueReady = true;
+            }
             Require(handoff.Tick() == PasteStatus.Waiting && first.ControlRestores == 1 && first.Pastes == 0,
                 "A cold handoff that restored only the top-level window must try the original child exactly once.");
-            timer.Now = 80;
+            timer.Now += 20;
             Require(handoff.Tick() == PasteStatus.Waiting, "The actual focus must be verified and settled after recovery.");
-            timer.Now = 140;
+            timer.Now += 60;
             Require(handoff.Tick() == (restorationSucceeds ? PasteStatus.Pasted : PasteStatus.Waiting) &&
                 first.Pastes == (restorationSucceeds ? 1 : 0) && first.ControlRestores == 1,
                 "A failed focus restoration must not retry or inject keys without confirmation.");
@@ -383,7 +392,7 @@ internal static class DesktopTests
     {
         internal Dictionary<nint, WindowIdentity> Windows = new() { [1] = new(1, 1), [2] = new(2, 2), [3] = new(3, 3), [4] = new(1, 1) };
         internal nint FocusHandle;
-        internal bool Allowed = true, RestoreAllowed = true, ModifiersDown, RestoreControlAllowed;
+        internal bool Allowed = true, RestoreAllowed = true, ModifiersDown, RestoreControlAllowed, ControlQueueReady = true;
         internal Func<bool>? ModifierRead;
         internal int Pastes, Restores, ControlRestores;
         public uint OwnProcess => 1;
@@ -398,12 +407,15 @@ internal static class DesktopTests
             Restores++;
             if (RestoreAllowed) Foreground = window;
         }
-        public void RestoreControlFocus(PasteTarget target, uint sequence)
+        public void RetryForegroundHandoff(PasteTarget target, nint source, uint sequence) { }
+        public bool TryRestoreControlFocus(PasteTarget target, uint sequence)
         {
             Require(Foreground == target.Handle && ClipboardSequence == sequence &&
                 (FocusHandle == 0 || FocusHandle == target.Handle), "Focus recovery escaped the original handoff.");
+            if (!ControlQueueReady) return false;
             ControlRestores++;
             if (RestoreControlAllowed) FocusHandle = target.FocusedControl;
+            return true;
         }
         public bool SendPaste() { Pastes++; return true; }
     }
