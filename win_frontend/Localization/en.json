@@ -36,6 +36,8 @@
   "在资源管理器中显示": "Show in File Explorer",
   "复制文件路径": "Copy file path",
   "已复制文件路径": "File path copied",
+  "已复制表情": "Sticker copied",
+  "可使用 Ctrl+V 粘贴。": "Press Ctrl+V to paste.",
   "无法打开资源管理器": "Unable to open File Explorer",
   "资源包切割分卷": "Split resource package",
   "将已导出的资源包按完整图片分卷，每卷不超过 100 MB；逐卷导入后自动合并分类": "Split an exported package into volumes up to 100 MB without changing images; import each volume to merge categories",

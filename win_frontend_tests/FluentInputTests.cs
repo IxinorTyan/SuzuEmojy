@@ -234,6 +234,10 @@ internal static class FluentInputTests
             foreach (var (code, expected) in new[] { ("en", "OK"), ("ja", "OK"), ("zh_TW", "確定") })
             {
                 UiLanguage.Initialize(code);
+                var pasteHint = UiLanguage.T("可使用 Ctrl+V 粘贴。");
+                Require(UiLanguage.T("已复制表情") != "已复制表情" &&
+                    pasteHint != "可使用 Ctrl+V 粘贴。" && pasteHint.Contains("Ctrl+V"),
+                    "The copy confirmation and its keyboard hint must use the selected language.");
                 const string userCategory = "新建分类";
                 var localized = FluentDialog.CreateTextInput(window, library,
                     UiLanguage.T("重命名"), UiLanguage.T("请输入新的分类名称："), userCategory, false,
