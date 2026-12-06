@@ -10,9 +10,10 @@ namespace SuzuEmojy.Windows.Controls;
 
 public partial class InlineNotice : UserControl
 {
+    internal static readonly TimeSpan NoticeDuration = TimeSpan.FromSeconds(4);
     private readonly DispatcherTimer timer = new(DispatcherPriority.Background);
     private readonly MotionReveal reveal;
-    private bool sliding, warningVisible;
+    private bool sliding, warningVisible, copyVisible;
 
     public InlineNotice()
     {
@@ -26,7 +27,11 @@ public partial class InlineNotice : UserControl
     internal void ShowCopyConfirmation(string title, string message)
     {
         if (warningVisible && Visibility == Visibility.Visible) return;
+        bool repeat = copyVisible && reveal.IsShown;
         Show(title, message, slideFromRight: true);
+        copyVisible = true;
+        if (repeat && FluentMotion.VisibleMotion(this))
+            NoticeCard.BeginAnimation(OpacityProperty, FluentMotion.Ease(.72, 1, 180));
     }
 
     internal void Show(string title, string message, bool warning = false, bool persistent = false, bool slideFromRight = false)
@@ -34,6 +39,7 @@ public partial class InlineNotice : UserControl
         timer.Stop();
         if (sliding && !slideFromRight) Close(immediate: true);
         warningVisible = warning;
+        copyVisible = false;
         Heading.Text = title;
         Detail.Text = message;
         Symbol.Text = warning ? "!" : "✓";
@@ -49,7 +55,7 @@ public partial class InlineNotice : UserControl
         }
         if (AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
             UIElementAutomationPeer.CreatePeerForElement(this)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-        timer.Interval = TimeSpan.FromSeconds(warning ? 6 : 2);
+        timer.Interval = warning ? TimeSpan.FromSeconds(6) : NoticeDuration;
         if (!persistent) timer.Start();
     }
 
@@ -66,6 +72,7 @@ public partial class InlineNotice : UserControl
     {
         sliding = false;
         warningVisible = false;
+        copyVisible = false;
         Visibility = Visibility.Collapsed;
     }
 

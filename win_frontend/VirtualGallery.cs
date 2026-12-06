@@ -79,7 +79,8 @@ internal sealed class VirtualGallery : IDisposable
     private readonly record struct ViewAnchor(int Index, double Fraction, double ViewY);
 
     internal VirtualGallery(FluentScrollViewer scroll, Canvas surface, int size, GalleryLayout layout,
-        Action<Sticker> activate, Action<Sticker, Button> hover, Action unhover, bool offscreen = false, Canvas? motionLayer = null)
+        Action<Sticker> activate, Action<Sticker, Button> hover, Action unhover, bool offscreen = false,
+        Canvas? motionLayer = null, bool keepCardsWhenHidden = false)
     {
         this.layout = layout;
         this.scroll = scroll;
@@ -102,7 +103,12 @@ internal sealed class VirtualGallery : IDisposable
             if (e.VerticalChange != 0 || e.ViewportWidthChange != 0 || e.ViewportHeightChange != 0) Schedule();
         };
         scroll.PreviewMouseWheel += (_, e) => e.Handled = ApplyWheel(e.Delta, Keyboard.Modifiers, e.GetPosition(scroll));
-        scroll.IsVisibleChanged += (_, _) => { if (scroll.IsVisible || offscreen) Schedule(); else Clear(); };
+        scroll.IsVisibleChanged += (_, _) =>
+        {
+            if (scroll.IsVisible || offscreen) Schedule();
+            else if (keepCardsWhenHidden) ClearExits();
+            else Clear();
+        };
         FluentMotion.Observe(surface, () =>
         {
             if (FluentMotion.Enabled(surface)) return;

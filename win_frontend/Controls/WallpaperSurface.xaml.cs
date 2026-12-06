@@ -24,6 +24,7 @@ public partial class WallpaperSurface : UserControl
     private readonly BitmapCache layerCache = new();
     internal event Action<bool>? ImageVisibilityChanged;
     internal bool HasImage => Texture.Background is not null;
+    internal Task ImageReady { get; private set; } = Task.CompletedTask;
 
     public static readonly DependencyProperty ClipRadiusProperty = DependencyProperty.Register(
         nameof(ClipRadius), typeof(double), typeof(WallpaperSurface),
@@ -52,7 +53,7 @@ public partial class WallpaperSurface : UserControl
         int version = ++generation;
         imageRequest = asset is null ? null : GetImage(asset);
         if (imageRequest is null) SetImage(null);
-        else _ = FinishLoad(imageRequest, version);
+        ImageReady = imageRequest is null ? Task.CompletedTask : FinishLoad(imageRequest, version);
     }
 
     // Keep a single decoded bitmap shared by the two surfaces, and let it go when neither uses it.

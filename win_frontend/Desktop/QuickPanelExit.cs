@@ -57,8 +57,10 @@ internal sealed class QuickPanelExit
 
     internal bool PrepareForWake()
     {
-        if (IsDismissing) window.Hide();
-        return RestoreInput();
+        if (!RestoreInput()) return false;
+        if (IsDismissing) FluentMotion.Fade(surface, surface.Opacity, 0, false);
+        StopDismissal();
+        return true;
     }
 
     private void Finish(int current)
@@ -70,16 +72,18 @@ internal sealed class QuickPanelExit
 
     private void Reset()
     {
+        if (IsDismissing) FluentMotion.Fade(surface, 0, 0, false);
+        StopDismissal();
+        RestoreInput();
+    }
+
+    private void StopDismissal()
+    {
         revision++;
         watchdog.Stop();
-        bool wasDismissing = IsDismissing;
+        if (!IsDismissing) return;
         IsDismissing = false;
-        if (wasDismissing)
-        {
-            FluentMotion.Fade(surface, 1, 0, false);
-            surface.IsHitTestVisible = oldHitTest;
-        }
-        RestoreInput();
+        surface.IsHitTestVisible = oldHitTest;
     }
 
     private bool TryBlockInput()

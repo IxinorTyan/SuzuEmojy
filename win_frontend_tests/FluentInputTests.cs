@@ -44,7 +44,7 @@ internal static class FluentInputTests
             "Unsupported languages and missing keys must fall back safely.");
         await CheckQuickPanelExit();
         CheckSwitchMotion();
-        CheckNoticePriority();
+        await CheckNoticeLifetime();
         var content = new Canvas { Height = 2500 };
         var scroll = CreateScroll(content);
         Layout(scroll);
@@ -286,14 +286,17 @@ internal static class FluentInputTests
                 "The departing layered window must remain visible but not accept native or WPF input.");
             exit.Begin(animate: true); // Duplicate dismissal must not restart or corrupt the transition.
             await WaitHidden();
-            Require(!exit.IsDismissing && surface.Opacity == 1 && surface.IsHitTestVisible &&
+            Require(!exit.IsDismissing && surface.Opacity == 0 && surface.IsHitTestVisible &&
                 (GetWindowLongW(handle, -20) & blockInput) == (original & blockInput),
-                "Completing the fade must restore the reusable window and its input styles.");
+                "Completing the fade must restore input without making the surface flash opaque as it hides.");
 
+            FluentMotion.Fade(surface, 1, 0, false);
             window.Show();
             exit.Begin(animate: true);
+            await Task.Delay(25);
             Require(exit.PrepareForWake(), "A new wake must restore input before showing.");
-            window.Show();
+            Require(window.IsVisible && surface.IsHitTestVisible, "Reversing a fade must reuse the already visible window.");
+            FluentMotion.Fade(surface, 1, 130, true);
             await Task.Delay(350);
             Require(window.IsVisible && !exit.IsDismissing && surface.Opacity == 1 &&
                 (GetWindowLongW(handle, -20) & blockInput) == (original & blockInput),
@@ -316,7 +319,7 @@ internal static class FluentInputTests
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern int GetWindowLongW(nint window, int index);
 
-    private static void CheckNoticePriority()
+    private static async Task CheckNoticeLifetime()
     {
         var notice = new InlineNotice();
         notice.SetValue(FluentMotion.DisabledProperty, true);
@@ -328,6 +331,14 @@ internal static class FluentInputTests
         notice.ShowCopyConfirmation("已复制表情", "可使用 Ctrl+V 粘贴。");
         Require(System.Windows.Automation.AutomationProperties.GetName(notice).Contains("已复制表情"),
             "Copy confirmation must resume after the warning is dismissed.");
+        await Task.Delay(1300);
+        notice.ShowCopyConfirmation("已复制表情", "可使用 Ctrl+V 粘贴。");
+        await Task.Delay(2900);
+        Require(notice.Visibility == Visibility.Visible,
+            "A later copy must restart the four-second dwell instead of using the first copy's deadline.");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (notice.Visibility == Visibility.Visible && clock.Elapsed < TimeSpan.FromSeconds(3)) await Task.Delay(30);
+        Require(notice.Visibility == Visibility.Collapsed, "The repeated confirmation must dismiss on its new deadline.");
         notice.Dismiss();
     }
 

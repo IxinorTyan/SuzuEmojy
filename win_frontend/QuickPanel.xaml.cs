@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -16,6 +17,7 @@ public partial class QuickPanel : Window
     private readonly PreviewPopup preview;
     private readonly DispatcherTimer searchTimer;
     private readonly QuickPanelExit dismissal;
+    private int showRevision;
     internal bool IsDismissing => dismissal.IsDismissing;
     private PanelAppearance appearance;
     internal VirtualGallery Gallery => gallery;
@@ -38,7 +40,8 @@ public partial class QuickPanel : Window
         preview = new PreviewPopup(this, library, commands);
         RefreshWallpaper(library);
         gallery = new VirtualGallery(GalleryScroll, Cards, ReadThumbnailSize(library), GalleryLayout.Quick,
-            item => { if (!IsDismissing) StickerActivated?.Invoke(item); }, preview.Schedule, preview.Hide, offscreen, GalleryMotion);
+            item => { if (!IsDismissing) StickerActivated?.Invoke(item); }, preview.Schedule, preview.Hide, offscreen, GalleryMotion,
+            keepCardsWhenHidden: true);
         gallery.HoverLeft = preview.HideHover;
         gallery.SizeChanged += preview.Hide;
         gallery.ZoomChanged += size => ThumbnailSizeChanged?.Invoke(size);
@@ -61,21 +64,40 @@ public partial class QuickPanel : Window
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) return;
-            FluentMotion.Fade(Root, 1, 0, false);
+            showRevision++;
             searchTimer.Stop();
             preview.Hide();
         };
         Closed += (_, _) => { searchTimer.Stop(); gallery.Dispose(); preview.Dispose(); Wallpaper.Release(); };
-        FluentMotion.Observe(Root, () => { if (!IsDismissing && !FluentMotion.Enabled(Root)) FluentMotion.Fade(Root, 1, 0, false); });
+        FluentMotion.Observe(Root, () =>
+        {
+            if (IsVisible && !IsDismissing && Wallpaper.ImageReady.IsCompleted && !FluentMotion.Enabled(Root))
+                FluentMotion.Fade(Root, 1, 0, false);
+        });
         ResetSearch();
     }
 
-    internal void ShowWithMotion()
+    internal async Task ShowWithMotion()
     {
-        bool animate = FluentMotion.Enabled(Root);
-        FluentMotion.Fade(Root, animate ? 0 : 1, 0, false);
-        Show();
-        FluentMotion.Fade(Root, 1, 130, animate && FluentMotion.VisibleMotion(Root));
+        int current = ++showRevision;
+        if (!IsVisible)
+        {
+            // Activate immediately, but don't expose a fallback background or stale gallery layout.
+            FluentMotion.Fade(Root, 0, 0, false);
+            Show();
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
+        }
+        while (current == showRevision && IsVisible && !IsDismissing)
+        {
+            var wallpaper = Wallpaper.ImageReady;
+            if (wallpaper.IsCompleted)
+            {
+                // An interrupted exit resumes at its current opacity without hiding the HWND.
+                FluentMotion.Fade(Root, 1, 130, FluentMotion.Enabled(Root));
+                return;
+            }
+            await wallpaper;
+        }
     }
 
     internal void DismissAfterFocusLoss()
@@ -114,12 +136,13 @@ public partial class QuickPanel : Window
 
     internal static int ReadThumbnailSize(LibrarySnapshot library) => library.Number(ThumbnailSizeKey, 72, 40, 200);
 
-    internal void RefreshFromLibrary(LibrarySnapshot library, int? effectiveThumbnailSize = null)
+    internal void RefreshFromLibrary(LibrarySnapshot library, int? effectiveThumbnailSize = null, bool resetSearch = false)
     {
         ApplySize(library);
         RefreshAppearance(library);
         gallery.SetSize(effectiveThumbnailSize ?? ReadThumbnailSize(library));
-        RefreshResults(preserveScroll: true);
+        if (resetSearch) ResetSearch();
+        else RefreshResults(preserveScroll: true);
     }
 
     private void ApplySize(LibrarySnapshot library)

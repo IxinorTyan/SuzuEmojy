@@ -33,6 +33,32 @@ internal static class HoverPreviewTests
             Require(reduced.Width < full.Width && restored.Size == full.Size,
                 "A quickly reopened preview must shrink and then restore its usual size before it is shown.");
 
+            if (FluentMotion.VisibleMotion(owner))
+            {
+                preview.ShowAt(library.Images.First(), sample, new Point(work.Left + 3, work.Top + 3), work);
+                var child = (FrameworkElement)preview.Surface.Child;
+                var entrance = System.Diagnostics.Stopwatch.StartNew();
+                while (child.Opacity < .95 && entrance.Elapsed < TimeSpan.FromSeconds(2)) await Task.Delay(15);
+                bool wasOpen = preview.Surface.IsOpen;
+                double wasOpacity = child.Opacity;
+                Require(wasOpen && wasOpacity >= .95,
+                    $"Hover entrance did not finish: {wasOpen}/{wasOpacity}, visual: {child.IsLoaded}/{child.IsVisible}, " +
+                    $"animated: {child.HasAnimatedProperties}, base: {child.GetAnimationBaseValue(UIElement.OpacityProperty)}.");
+                preview.HideHover();
+                Require(preview.Surface.IsOpen && child.HasAnimatedProperties,
+                    $"Hover exit did not start: before {wasOpen}/{wasOpacity}, after {preview.Surface.IsOpen}/{child.Opacity}, " +
+                    $"animated: {child.HasAnimatedProperties}, owner: {owner.IsLoaded}/{owner.IsVisible}/{FluentMotion.Enabled(owner)}.");
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                bool sawPartialOpacity = false;
+                while (preview.Surface.IsOpen && clock.Elapsed < TimeSpan.FromSeconds(2))
+                {
+                    await Task.Delay(15);
+                    sawPartialOpacity |= child.Opacity is > .08 and < .92;
+                }
+                Require(sawPartialOpacity && !preview.Surface.IsOpen,
+                    "The hover popup must paint at an intermediate opacity and then close.");
+            }
+
             Rect Open(Rect area, Point cursor)
             {
                 preview.ShowAt(library.Images.First(), sample, cursor, area);

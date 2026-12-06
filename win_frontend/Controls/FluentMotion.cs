@@ -108,6 +108,7 @@ internal sealed class MotionReveal(FrameworkElement policy, FrameworkElement sur
     private int revision;
     private Action? finishHide;
     private Vector HiddenOffset => hiddenOffset?.Invoke() ?? new Vector(0, 5);
+    internal bool IsShown => visible;
 
     internal void Show(Action show)
     {

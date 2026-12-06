@@ -7,6 +7,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using SuzuEmojy.Windows.Controls;
 using Forms = System.Windows.Forms;
@@ -15,6 +16,7 @@ namespace SuzuEmojy.Windows;
 
 internal sealed class PreviewPopup : IDisposable
 {
+    internal const int HoverExitMilliseconds = 165;
     private const int ExtendedStyle = -20, TransparentStyle = 0x20;
     private readonly Window owner;
     private readonly DispatcherTimer delay;
@@ -46,7 +48,6 @@ internal sealed class PreviewPopup : IDisposable
             // IsHitTestVisible only applies to the WPF tree, not the layered popup HWND.
             var hwnd = ((HwndSource)PresentationSource.FromVisual(content)!).Handle;
             SetWindowLongW(hwnd, ExtendedStyle, GetWindowLongW(hwnd, ExtendedStyle) | TransparentStyle);
-            if (!fadingOut) FluentMotion.Fade(content, 1, 100, FluentMotion.VisibleMotion(owner));
         };
         owner.LocationChanged += OwnerMoved;
         owner.StateChanged += OwnerMoved;
@@ -135,8 +136,11 @@ internal sealed class PreviewPopup : IDisposable
         popup.CustomPopupPlacementCallback = (size, _, _) => [new(placement.Offset(size), PopupPrimaryAxis.None)];
         ++motionRevision;
         fadingOut = false;
-        FluentMotion.Fade(content, FluentMotion.VisibleMotion(owner) ? 0 : 1, 0, false);
+        bool animate = FluentMotion.VisibleMotion(owner);
+        FluentMotion.Fade(content, animate ? 0 : 1, 0, false);
         popup.IsOpen = true;
+        // WPF can reuse a closing popup HWND without raising Opened again.
+        FluentMotion.Fade(content, 1, 100, animate);
     }
 
     private bool CanShow(Button card) => CanOpen(owner.IsVisible && owner.IsEnabled, owner.WindowState,
@@ -155,10 +159,10 @@ internal sealed class PreviewPopup : IDisposable
         StopCandidate();
         fadingOut = true;
         int current = ++motionRevision;
-        FluentMotion.Fade(content, 0, 85, true, () =>
+        FluentMotion.Fade(content, 0, HoverExitMilliseconds, true, () =>
         {
             if (current == motionRevision) Hide();
-        });
+        }, EasingMode.EaseInOut);
     }
 
     internal void Hide()
@@ -167,7 +171,7 @@ internal sealed class PreviewPopup : IDisposable
         fadingOut = false;
         StopCandidate();
         popup.IsOpen = false;
-        FluentMotion.Fade(content, 1, 0, false);
+        FluentMotion.Fade(content, 0, 0, false);
         content.Picture.Source = null;
     }
 

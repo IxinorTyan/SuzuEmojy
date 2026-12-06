@@ -289,16 +289,14 @@ internal sealed class DesktopSession : IDisposable
         ClearWake();
         var panel = quickPanel ?? CreateQuickPanel();
         if (panel.IsVisible && !panel.IsDismissing) { panel.Hide(); return; }
-        // A hotkey during the fade is a new wake, not a toggle of the old surface.
-        if (panel.IsDismissing) panel.Hide();
+        // A hotkey during the fade reverses it without hiding the window first.
         var prepared = PrepareQuickPanelForWake(panel);
         if (prepared is null) return;
         panel = prepared;
-        panel.RefreshFromLibrary(settings, window.QuickThumbnailSize);
-        panel.ResetSearch();
+        panel.RefreshFromLibrary(settings, window.QuickThumbnailSize, resetSearch: true);
         var panelHandle = CursorPlacement.Move(panel, panel.RequestedSize);
         BeginActivation(panel, panelHandle, target);
-        panel.ShowWithMotion();
+        _ = panel.ShowWithMotion();
         ActivateFromHotkey(panel, panelHandle);
     }
 
@@ -356,7 +354,7 @@ internal sealed class DesktopSession : IDisposable
     {
         // Invoke synchronously from WM_HOTKEY, while Windows is processing the user's gesture.
         if (input.Foreground != panelHandle) input.RestoreForeground(panelHandle);
-        panel.Activate();
+        if (input.Foreground != panelHandle) panel.Activate();
         ConfirmActivation(panel);
     }
 
@@ -447,7 +445,8 @@ internal sealed class DesktopSession : IDisposable
         sendingQuickPanel = quick;
         try
         {
-            armed = ownsPanel && copy.Target is { } destination && paste.Begin(destination, panelHandle, sequence);
+            armed = ownsPanel && copy.Target is { } destination && paste.Begin(destination, panelHandle, sequence,
+                !hide && ReferenceEquals(panel, window) && window.IsVisible ? YieldMainForPaste : null);
         }
         finally { sendingQuickPanel = null; }
         if (hide && ownsPanel && panel.IsVisible)
@@ -460,11 +459,22 @@ internal sealed class DesktopSession : IDisposable
                 quick.DismissAfterSend();
             else panel.Hide();
         }
-        if (!hide && ownsPanel && ReferenceEquals(panel, window) && window.IsVisible)
+        if (!hide && ReferenceEquals(panel, window) && window.IsVisible)
             window.GalleryNotice.ShowCopyConfirmation(UiLanguage.T("已复制表情"), UiLanguage.T("可使用 Ctrl+V 粘贴。"));
         if (armed) timer.Start();
         else if (copy.Target is not null) tray?.NotifyPasteSkipped();
         SaveRecent(sticker);
+    }
+
+    private void YieldMainForPaste()
+    {
+        // Only used if Windows left this panel foreground after the normal handoff.
+        // Let the desktop return focus, then bring the gallery back without taking focus.
+        bool activate = window.ShowActivated;
+        window.ShowActivated = false;
+        window.Hide();
+        window.Show();
+        window.ShowActivated = activate;
     }
 
     private async void SaveRecent(Sticker sticker)

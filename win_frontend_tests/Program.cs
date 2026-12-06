@@ -609,6 +609,30 @@ internal static class Program
             await Until(() => platform.Pastes == 2);
             Require(platform.Media.Count == 5 && platform.Foreground == StartupPastePlatform.Target,
                 "A delayed Activated event for the same wake must not turn the first click into clipboard-only.");
+
+            window.ShowActivated = false;
+            window.Left = window.Top = -10000;
+            window.Show();
+            platform.BlockForegroundRestore = true;
+            int yields = 0;
+            window.IsVisibleChanged += (_, _) =>
+            {
+                if (window.IsVisible) return;
+                yields++;
+                platform.Foreground = StartupPastePlatform.Target;
+            };
+            OpenFromFakeHotkey();
+            Click();
+            await Until(() => platform.Pastes == 3);
+            Require(yields == 1 && window.IsVisible && !window.IsActive && platform.Media.Count == 6 &&
+                platform.Foreground == StartupPastePlatform.Target,
+                "A sticky foreground must allow one main-panel handoff, then leave the nonactivating gallery visible.");
+
+            window.GalleryNotice.Dismiss();
+            Click(index: 1); // The copy can commit while the main panel is visible but still in the background.
+            await Until(() => platform.Media.Count == 7);
+            Require(window.GalleryNotice.Visibility == Visibility.Visible && platform.Pastes == 3,
+                "A successful background copy needs feedback but cannot reuse the previous paste target.");
         }
         finally
         {
@@ -633,6 +657,7 @@ internal static class Program
         NativeGalleryFixture.Create(fixture, 2, dark: false);
         var data = Path.Combine(fixture, "data");
         var snapshot = await LibrarySnapshot.ReadAsync(data);
+        await HoverPreviewTests.Run(snapshot);
         snapshot.Settings["convert_static_to_gif"] = JsonSerializer.SerializeToElement(false);
         snapshot.Settings["disable_animations"] = JsonSerializer.SerializeToElement(true);
         var window = new MainWindow(snapshot, offscreen: true);
@@ -648,6 +673,19 @@ internal static class Program
             quick.Left = -10000;
             quick.Top = -10000;
             var handle = new System.Windows.Interop.WindowInteropHelper(quick).EnsureHandle();
+            var abortedShow = quick.ShowWithMotion();
+            quick.Hide();
+            await abortedShow;
+            Require(!quick.IsVisible && quick.Root.Opacity == 0,
+                "A closed panel must not reveal the queued first frame after it has hidden.");
+            await quick.ShowWithMotion();
+            await Until(() => quick.Gallery.LoadedThumbnails == 2);
+            quick.Hide();
+            Require(quick.Gallery.LoadedThumbnails == 2, "A hidden quick panel must keep its realized thumbnails for the next wake.");
+            await quick.ShowWithMotion();
+            Require(quick.Root.Opacity == 1 && quick.Gallery.LoadedThumbnails == 2,
+                "Reduced-motion reopening must reveal the prepared gallery directly.");
+            quick.Hide();
             var target = new PasteTarget(StartupPastePlatform.Target, new(1, 2), 0);
             void Open()
             {
@@ -706,6 +744,7 @@ internal static class Program
                 !Application.Current.Windows.OfType<QuickPanel>().Any(),
                 "A replacement that cannot be prepared must also be retired without displaying it.");
             quick = null;
+            await CheckStickerCopyDuringFocusChange(snapshot, fixture, Path.Combine(fixture, "main-handoff"));
         }
         finally
         {

@@ -25,12 +25,14 @@ internal enum PasteStatus { Idle, Waiting, Pasted, Skipped }
 internal sealed class AutoPaste(IPastePlatform platform, TimeProvider clock)
 {
     private static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(60);
+    private static readonly TimeSpan SourceYieldDelay = TimeSpan.FromMilliseconds(120);
     private static readonly TimeSpan Deadline = TimeSpan.FromMilliseconds(800);
     private enum ControlFocus { Expected, Pending, Changed }
     private readonly record struct Request(PasteTarget Target, nint Source, uint Sequence, long Started);
     private Request? pending;
     private long? focusedSince, missingSince;
     private bool focusRestoreTried;
+    private Action? yieldSource;
 
     internal PasteTarget? CaptureForeground()
     {
@@ -43,7 +45,7 @@ internal sealed class AutoPaste(IPastePlatform platform, TimeProvider clock)
         return platform.Foreground == handle ? target with { FocusedControl = focused } : null;
     }
 
-    internal bool Begin(PasteTarget target, nint source, uint sequence)
+    internal bool Begin(PasteTarget target, nint source, uint sequence, Action? yieldSource = null)
     {
         Cancel();
         var request = new Request(target, source, sequence, clock.GetTimestamp());
@@ -63,6 +65,7 @@ internal sealed class AutoPaste(IPastePlatform platform, TimeProvider clock)
         foreground = platform.Foreground;
         if (!IsHandoffWindow(foreground, request)) return false;
         pending = request;
+        this.yieldSource = yieldSource;
         if (foreground == target.Handle && FocusOf(target) == ControlFocus.Expected)
             focusedSince = clock.GetTimestamp();
         return true;
@@ -73,6 +76,7 @@ internal sealed class AutoPaste(IPastePlatform platform, TimeProvider clock)
         pending = null;
         focusedSince = missingSince = null;
         focusRestoreTried = false;
+        yieldSource = null;
     }
 
     internal PasteStatus Tick()
@@ -99,8 +103,15 @@ internal sealed class AutoPaste(IPastePlatform platform, TimeProvider clock)
         if (foreground != request.Target.Handle)
         {
             focusedSince = missingSince = null;
+            if (foreground == request.Source && !modifiersDown && yieldSource is { } release &&
+                clock.GetElapsedTime(request.Started) >= SourceYieldDelay)
+            {
+                yieldSource = null;
+                release();
+            }
             return PasteStatus.Waiting;
         }
+        yieldSource = null;
         if (focus == ControlFocus.Pending)
         {
             focusedSince = null;
