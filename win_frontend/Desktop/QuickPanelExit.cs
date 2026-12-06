@@ -17,6 +17,7 @@ internal sealed class QuickPanelExit
     private const int Layered = 0x00080000;
     private const int Transparent = 0x00000020;
     private const int NoActivate = 0x08000000;
+    private const int DisableTransitions = 3; // DWMWA_TRANSITIONS_FORCEDISABLED
     private readonly Window window;
     private readonly FrameworkElement surface;
     private readonly DispatcherTimer watchdog;
@@ -34,6 +35,12 @@ internal sealed class QuickPanelExit
         watchdog = new DispatcherTimer(DispatcherPriority.Background, window.Dispatcher)
             { Interval = TimeSpan.FromMilliseconds(250) };
         watchdog.Tick += (_, _) => Finish(revision);
+        window.SourceInitialized += (_, _) =>
+        {
+            // WPF owns the fade; don't let the desktop animate the same HWND on show or hide.
+            int enabled = 1;
+            DwmSetWindowAttribute(new WindowInteropHelper(window).Handle, DisableTransitions, ref enabled, sizeof(int));
+        };
         window.IsVisibleChanged += (_, _) => { if (!window.IsVisible) Reset(); };
         window.Closed += (_, _) => { Reset(); blockedHandle = 0; addedStyles = 0; };
         FluentMotion.Observe(surface, () => { if (IsDismissing && !FluentMotion.Enabled(surface)) Finish(revision); });
@@ -130,4 +137,7 @@ internal sealed class QuickPanelExit
     private static extern int SetWindowLongW(nint window, int index, int value);
     [DllImport("user32.dll")]
     private static extern bool IsWindow(nint window);
+
+    [DllImport("dwmapi.dll", ExactSpelling = true)]
+    private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
 }

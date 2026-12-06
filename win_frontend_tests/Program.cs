@@ -674,9 +674,10 @@ internal static class Program
             quick.Top = -10000;
             var handle = new System.Windows.Interop.WindowInteropHelper(quick).EnsureHandle();
             var abortedShow = quick.ShowWithMotion();
+            Require(quick.Root.Opacity == 1, "Reduced motion must show its prepared first frame at full opacity.");
             quick.Hide();
             await abortedShow;
-            Require(!quick.IsVisible && quick.Root.Opacity == 0,
+            Require(!quick.IsVisible && quick.Root.Opacity == 1,
                 "A closed panel must not reveal the queued first frame after it has hidden.");
             await quick.ShowWithMotion();
             await Until(() => quick.Gallery.LoadedThumbnails == 2);

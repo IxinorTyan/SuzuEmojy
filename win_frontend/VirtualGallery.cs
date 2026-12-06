@@ -54,7 +54,7 @@ internal sealed class VirtualGallery : IDisposable
     private bool disposed;
     private int size;
     internal IReadOnlyList<Sticker> Items => items;
-    internal Action? HoverLeft { get; set; }
+    internal Action<Button>? HoverLeft { get; set; }
     internal event Action? SizeChanged;
     internal event Action<int>? ZoomChanged;
     internal int CardSize => size;
@@ -430,7 +430,7 @@ internal sealed class VirtualGallery : IDisposable
         var card = new Card(item, button, frame, mark, image);
         FluentMotion.Press(button, frame);
         button.MouseEnter += (_, _) => { if (!scroll.IsContinuousScrolling) hover(card.Item, button); };
-        button.MouseLeave += (_, _) => { if (HoverLeft is { } leave) leave(); else unhover(); };
+        button.MouseLeave += (_, _) => { if (HoverLeft is { } leave) leave(button); else unhover(); };
         button.Click += (_, _) => { unhover(); activate(card.Item); };
         // Create lazily and retain it only on the currently realized card.
         if (ContextMenuFor is not null) button.ContextMenuOpening += (_, args) =>

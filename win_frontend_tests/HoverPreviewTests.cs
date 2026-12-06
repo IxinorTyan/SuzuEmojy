@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using SuzuEmojy.Windows;
@@ -24,7 +25,6 @@ internal static class HoverPreviewTests
         try
         {
             using var preview = new PreviewPopup(owner, library);
-            preview.Surface.Child.Opacity = 0;
             var sample = new DrawingImage(new GeometryDrawing(Brushes.Red, null, new RectangleGeometry(new Rect(0, 0, 12, 12))));
             var full = Open(work, new Point(work.Right - 3, work.Bottom - 3));
             var compact = new Rect(work.Left + 10, work.Top + 10, Math.Min(360, work.Width / 2), Math.Min(240, work.Height / 2));
@@ -35,6 +35,12 @@ internal static class HoverPreviewTests
 
             if (FluentMotion.VisibleMotion(owner))
             {
+                await CheckExit(preview.HideHover);
+                await CheckExit(() => preview.Schedule(library.Images.First(), new Button()));
+            }
+
+            async Task CheckExit(Action leave)
+            {
                 preview.ShowAt(library.Images.First(), sample, new Point(work.Left + 3, work.Top + 3), work);
                 var child = (FrameworkElement)preview.Surface.Child;
                 var entrance = System.Diagnostics.Stopwatch.StartNew();
@@ -44,7 +50,7 @@ internal static class HoverPreviewTests
                 Require(wasOpen && wasOpacity >= .95,
                     $"Hover entrance did not finish: {wasOpen}/{wasOpacity}, visual: {child.IsLoaded}/{child.IsVisible}, " +
                     $"animated: {child.HasAnimatedProperties}, base: {child.GetAnimationBaseValue(UIElement.OpacityProperty)}.");
-                preview.HideHover();
+                leave();
                 Require(preview.Surface.IsOpen && child.HasAnimatedProperties,
                     $"Hover exit did not start: before {wasOpen}/{wasOpacity}, after {preview.Surface.IsOpen}/{child.Opacity}, " +
                     $"animated: {child.HasAnimatedProperties}, owner: {owner.IsLoaded}/{owner.IsVisible}/{FluentMotion.Enabled(owner)}.");
@@ -57,6 +63,7 @@ internal static class HoverPreviewTests
                 }
                 Require(sawPartialOpacity && !preview.Surface.IsOpen,
                     "The hover popup must paint at an intermediate opacity and then close.");
+                preview.Hide();
             }
 
             Rect Open(Rect area, Point cursor)

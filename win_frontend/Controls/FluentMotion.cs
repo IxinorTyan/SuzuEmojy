@@ -108,17 +108,16 @@ internal sealed class MotionReveal(FrameworkElement policy, FrameworkElement sur
     private int revision;
     private Action? finishHide;
     private Vector HiddenOffset => hiddenOffset?.Invoke() ?? new Vector(0, 5);
-    internal bool IsShown => visible;
 
-    internal void Show(Action show)
+    internal void Show(Action show, bool restart = false)
     {
-        if (visible) return;
+        if (visible && !restart) return;
         visible = true;
         revision++;
         surface.RenderTransform = offset;
-        if (finishHide is null)
+        if (finishHide is null || restart)
         {
-            surface.Opacity = 0;
+            FluentMotion.Fade(surface, 0, 0, false);
             FluentMotion.Slide(offset, HiddenOffset, 0, false);
         }
         finishHide = null;

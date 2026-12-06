@@ -10,10 +10,10 @@ namespace SuzuEmojy.Windows.Controls;
 
 public partial class InlineNotice : UserControl
 {
-    internal static readonly TimeSpan NoticeDuration = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan CopyDuration = TimeSpan.FromSeconds(4);
     private readonly DispatcherTimer timer = new(DispatcherPriority.Background);
     private readonly MotionReveal reveal;
-    private bool sliding, warningVisible, copyVisible;
+    private bool sliding, warningVisible;
 
     public InlineNotice()
     {
@@ -27,26 +27,25 @@ public partial class InlineNotice : UserControl
     internal void ShowCopyConfirmation(string title, string message)
     {
         if (warningVisible && Visibility == Visibility.Visible) return;
-        bool repeat = copyVisible && reveal.IsShown;
-        Show(title, message, slideFromRight: true);
-        copyVisible = true;
-        if (repeat && FluentMotion.VisibleMotion(this))
-            NoticeCard.BeginAnimation(OpacityProperty, FluentMotion.Ease(.72, 1, 180));
+        ShowCore(title, message, false, false, true, CopyDuration, restartEntrance: true);
     }
 
-    internal void Show(string title, string message, bool warning = false, bool persistent = false, bool slideFromRight = false)
+    internal void Show(string title, string message, bool warning = false, bool persistent = false, bool slideFromRight = false) =>
+        ShowCore(title, message, warning, persistent, slideFromRight, TimeSpan.FromSeconds(warning ? 6 : 2));
+
+    private void ShowCore(string title, string message, bool warning, bool persistent, bool slideFromRight,
+        TimeSpan duration, bool restartEntrance = false)
     {
         timer.Stop();
         if (sliding && !slideFromRight) Close(immediate: true);
         warningVisible = warning;
-        copyVisible = false;
         Heading.Text = title;
         Detail.Text = message;
         Symbol.Text = warning ? "!" : "✓";
         Symbol.SetResourceReference(TextBlock.ForegroundProperty, warning ? "NoticeWarning" : "NoticeSuccess");
         AutomationProperties.SetName(this, $"{title}。{message}");
         sliding = slideFromRight;
-        if (sliding) reveal.Show(() => Visibility = Visibility.Visible);
+        if (sliding) reveal.Show(() => Visibility = Visibility.Visible, restartEntrance);
         else
         {
             NoticeCard.RenderTransform = System.Windows.Media.Transform.Identity;
@@ -55,7 +54,7 @@ public partial class InlineNotice : UserControl
         }
         if (AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
             UIElementAutomationPeer.CreatePeerForElement(this)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-        timer.Interval = warning ? TimeSpan.FromSeconds(6) : NoticeDuration;
+        timer.Interval = duration;
         if (!persistent) timer.Start();
     }
 
@@ -72,7 +71,6 @@ public partial class InlineNotice : UserControl
     {
         sliding = false;
         warningVisible = false;
-        copyVisible = false;
         Visibility = Visibility.Collapsed;
     }
 

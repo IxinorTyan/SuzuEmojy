@@ -340,6 +340,35 @@ internal static class FluentInputTests
         while (notice.Visibility == Visibility.Visible && clock.Elapsed < TimeSpan.FromSeconds(3)) await Task.Delay(30);
         Require(notice.Visibility == Visibility.Collapsed, "The repeated confirmation must dismiss on its new deadline.");
         notice.Dismiss();
+
+        var animated = new InlineNotice { MaxWidth = 280 };
+        var owner = new Window { ShowActivated = false, ShowInTaskbar = false, Left = -10000, Top = -10000,
+            Width = 320, Height = 180, Content = animated };
+        try
+        {
+            owner.Show();
+            await owner.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
+            if (!FluentMotion.VisibleMotion(owner)) return;
+            animated.ShowCopyConfirmation("已复制表情", "可使用 Ctrl+V 粘贴。");
+            var card = (Border)animated.FindName("NoticeCard");
+            var slide = (System.Windows.Media.TranslateTransform)card.RenderTransform;
+            await CheckMovingRightOffset("The first copy confirmation must enter from the right.");
+            var entrance = System.Diagnostics.Stopwatch.StartNew();
+            while (slide.X > 1 && entrance.Elapsed < TimeSpan.FromSeconds(2)) await Task.Delay(15);
+            Require(slide.X <= 1, "The original slide-in must reach its destination.");
+            animated.ShowCopyConfirmation("已复制表情", "可使用 Ctrl+V 粘贴。");
+            Require(ReferenceEquals(card.RenderTransform, slide), "The copy must reuse the original slide transform.");
+            await CheckMovingRightOffset("Repeating a copy must replay the right-slide entrance, not an opacity-only pulse.");
+
+            async Task CheckMovingRightOffset(string message)
+            {
+                Require(slide.HasAnimatedProperties, message);
+                var frames = System.Diagnostics.Stopwatch.StartNew();
+                while (slide.X <= 1 && frames.Elapsed < TimeSpan.FromMilliseconds(235)) await Task.Delay(10);
+                Require(slide.X > 1, message);
+            }
+        }
+        finally { owner.Close(); }
     }
 
     private static void CheckSwitchMotion()

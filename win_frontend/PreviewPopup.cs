@@ -58,7 +58,7 @@ internal sealed class PreviewPopup : IDisposable
             if (!FluentMotion.Enabled(owner))
             {
                 if (fadingOut) Hide();
-                else FluentMotion.Fade(content, 1, 0, false);
+                else if (popup.IsOpen) SetOpacity(1);
             }
         });
     }
@@ -75,10 +75,15 @@ internal sealed class PreviewPopup : IDisposable
 
     internal void Schedule(Sticker item, Button card)
     {
-        Hide();
+        HideHover();
         candidate = item;
         target = card;
         delay.Start();
+    }
+
+    internal void LeaveCard(Button card)
+    {
+        if (ReferenceEquals(target, card)) HideHover();
     }
 
     private async void Open(object? sender, EventArgs e)
@@ -86,7 +91,7 @@ internal sealed class PreviewPopup : IDisposable
         delay.Stop();
         if (candidate is not Sticker item || target is not { } card || !CanShow(card))
         {
-            Hide();
+            HideHover();
             return;
         }
         int pixels = (int)Math.Ceiling(content.PictureSide * VisualTreeHelper.GetDpi(owner).PixelsPerDip);
@@ -96,12 +101,12 @@ internal sealed class PreviewPopup : IDisposable
         {
             var source = await thumbnails.LoadAsync(item.Path, pixels, request.Token);
             if (request.IsCancellationRequested) return;
-            if (!CanShow(card)) { Hide(); return; }
+            if (!CanShow(card)) { HideHover(); return; }
             if (source is not null) Show(item, source);
             playback.Play(content.Picture, item.Path, pixels, () =>
             {
                 if (!ReferenceEquals(candidate, item) || !ReferenceEquals(target, card)) return;
-                if (!CanShow(card)) { Hide(); return; }
+                if (!CanShow(card)) { HideHover(); return; }
                 if (content.Picture.Source is { } decoded) Show(item, decoded);
             });
         }
@@ -111,7 +116,8 @@ internal sealed class PreviewPopup : IDisposable
 
     private void Show(Sticker item, ImageSource source)
     {
-        if (popup.IsOpen) return; // Animated frames update the image without repositioning its window.
+        if (popup.IsOpen && !fadingOut) return; // Animated frames keep the existing anchor.
+        if (fadingOut) CloseSurface();
         var cursor = Forms.Cursor.Position;
         var work = Forms.Screen.FromPoint(cursor).WorkingArea;
         ShowAt(item, source, new Point(cursor.X, cursor.Y), new Rect(work.X, work.Y, work.Width, work.Height));
@@ -137,10 +143,9 @@ internal sealed class PreviewPopup : IDisposable
         ++motionRevision;
         fadingOut = false;
         bool animate = FluentMotion.VisibleMotion(owner);
-        FluentMotion.Fade(content, animate ? 0 : 1, 0, false);
+        SetOpacity(1);
+        if (animate) content.BeginAnimation(UIElement.OpacityProperty, FluentMotion.Ease(0, 1, 100));
         popup.IsOpen = true;
-        // WPF can reuse a closing popup HWND without raising Opened again.
-        FluentMotion.Fade(content, 1, 100, animate);
     }
 
     private bool CanShow(Button card) => CanOpen(owner.IsVisible && owner.IsEnabled, owner.WindowState,
@@ -154,25 +159,42 @@ internal sealed class PreviewPopup : IDisposable
 
     internal void HideHover()
     {
-        if (!popup.IsOpen || !FluentMotion.VisibleMotion(owner)) { Hide(); return; }
-        if (fadingOut) return;
         StopCandidate();
+        if (!popup.IsOpen || !FluentMotion.VisibleMotion(owner)) { CloseSurface(); return; }
+        if (fadingOut) return;
         fadingOut = true;
         int current = ++motionRevision;
-        FluentMotion.Fade(content, 0, HoverExitMilliseconds, true, () =>
+        double opacity = content.Opacity;
+        SetOpacity(0);
+        if (opacity <= .001) { CloseSurface(); return; }
+        var fade = FluentMotion.Ease(opacity, 0, HoverExitMilliseconds, EasingMode.EaseInOut);
+        fade.Completed += (_, _) =>
         {
-            if (current == motionRevision) Hide();
-        }, EasingMode.EaseInOut);
+            if (current == motionRevision) CloseSurface();
+        };
+        content.BeginAnimation(UIElement.OpacityProperty, fade);
     }
 
     internal void Hide()
     {
+        StopCandidate();
+        CloseSurface();
+    }
+
+    private void CloseSurface()
+    {
         ++motionRevision;
         fadingOut = false;
-        StopCandidate();
         popup.IsOpen = false;
-        FluentMotion.Fade(content, 0, 0, false);
+        SetOpacity(0);
         content.Picture.Source = null;
+    }
+
+    private void SetOpacity(double opacity)
+    {
+        content.BeginAnimation(UIElement.OpacityProperty, null);
+        // The child is reparented to a separate HWND; keep the opacity base value local.
+        content.Opacity = opacity;
     }
 
     private void StopCandidate()

@@ -42,7 +42,7 @@ public partial class QuickPanel : Window
         gallery = new VirtualGallery(GalleryScroll, Cards, ReadThumbnailSize(library), GalleryLayout.Quick,
             item => { if (!IsDismissing) StickerActivated?.Invoke(item); }, preview.Schedule, preview.Hide, offscreen, GalleryMotion,
             keepCardsWhenHidden: true);
-        gallery.HoverLeft = preview.HideHover;
+        gallery.HoverLeft = preview.LeaveCard;
         gallery.SizeChanged += preview.Hide;
         gallery.ZoomChanged += size => ThumbnailSizeChanged?.Invoke(size);
         searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
@@ -82,10 +82,13 @@ public partial class QuickPanel : Window
         int current = ++showRevision;
         if (!IsVisible)
         {
-            // Activate immediately, but don't expose a fallback background or stale gallery layout.
-            FluentMotion.Fade(Root, 0, 0, false);
+            bool ready = Wallpaper.ImageReady.IsCompleted;
+            bool animate = FluentMotion.Enabled(Root);
+            // Reduced motion shows a ready panel directly, without a transparent first frame.
+            FluentMotion.Fade(Root, ready && !animate ? 1 : 0, 0, false);
             Show();
-            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
+            if (ready && !animate) return;
+            if (animate) await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
         }
         while (current == showRevision && IsVisible && !IsDismissing)
         {

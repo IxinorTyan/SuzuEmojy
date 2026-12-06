@@ -126,7 +126,7 @@ public partial class MainWindow : Window
             {
                 if (!Refurbishing && !selecting) preview.Schedule(item, card);
             }, preview.Hide, offscreen, GalleryMotion);
-        gallery.HoverLeft = preview.HideHover;
+        gallery.HoverLeft = preview.LeaveCard;
         gallery.SizeChanged += preview.Hide;
         gallery.ZoomChanged += size => SetLayoutSetting("thumbnail_size", size);
         if (commands is not null) EnableLibraryActions();
