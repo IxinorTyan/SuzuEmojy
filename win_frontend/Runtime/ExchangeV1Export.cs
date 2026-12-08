@@ -18,6 +18,9 @@ namespace SuzuEmojy.Windows;
 // and publishes only after both the payload and manifest have been written.
 internal static class ExchangeV1Export
 {
+    private const int PackageProgressUnits = 1000;
+    private const int WritingStart = 500;
+    private const int SavingStart = 950;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -43,15 +46,16 @@ internal static class ExchangeV1Export
         for (int i = 0; i < names.Length; i++)
         {
             string name = names[i];
-            progress?.Report(new("exchange", i, names.Length, name));
+            var packageProgress = progress is null ? null : new BatchExportProgress(progress, i, names.Length, name);
             int end = 0;
             for (int chars = 0; chars < 60 && end < name.Length; chars++) end += char.IsSurrogatePair(name, end) ? 2 : 1;
             string stem = UniqueStickerFile.PackageStem(name.Substring(0, end));
-            var result = TryRun(data, Path.Combine(directory, stem + ".zip"), [name], token, null, uniqueName: true)!;
+            var result = TryRun(data, Path.Combine(directory, stem + ".zip"), [name], token, packageProgress, uniqueName: true)!;
             skipped += result.Skipped;
             warnings.AddRange(result.Warnings!);
         }
-        progress?.Report(new("exchange", names.Length, names.Length, UiLanguage.T("导出完成")));
+        int total = names.Length * PackageProgressUnits;
+        progress?.Report(new("exchange", total, total, UiLanguage.F("已导出 {0} 个资源包", names.Length)));
         return new(names.Length, skipped, 0, directory, warnings.ToArray(), null, null);
     }
 
@@ -60,6 +64,7 @@ internal static class ExchangeV1Export
         SyncAssets? syncAssets = null, IReadOnlyDictionary<string, List<string>>? syncPaths = null, bool uniqueName = false)
     {
         if (selection is { Length: 0 }) throw new ArgumentException("请至少选择一个分类夹");
+        progress?.Report(new("exchange", 0, PackageProgressUnits, UiLanguage.T("正在读取分类夹和表情列表…")));
         var root = Path.GetFullPath(data);
         if (Directory.Exists(root)) root = RuntimePrimitives.ExistingPath(root);
         var parent = Path.GetDirectoryName(Path.GetFullPath(destination))!;
@@ -140,12 +145,12 @@ internal static class ExchangeV1Export
                     (wantedKeys is null || file.Extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
                      file.Extension.Equals(".gif", StringComparison.OrdinalIgnoreCase))).OrderBy(file => file.Name, Unicode).ToArray()
             : [];
-        int steps = Math.Max(files.Length, 1);
         for (int i = 0; i < files.Length; i++)
         {
             token.ThrowIfCancellationRequested();
             var file = files[i];
-            progress?.Report(new("exchange", i, steps * 2, $"正在解析表情: {file.Name}"));
+            progress?.Report(new("exchange", (int)((long)i * WritingStart / files.Length), PackageProgressUnits,
+                UiLanguage.F("已检查 {0}/{1} 张表情", i, files.Length) + "\n" + file.Name));
             var references = memberships.TryGetValue(file.Name, out var refs) ? refs.ToArray() : [];
             if (!withKeywords && references.Length == 0) continue;
             using var stream = OpenOriginal(file.FullName);
@@ -254,6 +259,7 @@ internal static class ExchangeV1Export
         var temporary = Path.Combine(parent, $".suzu-exchange-{Guid.NewGuid():N}.part");
         try
         {
+            progress?.Report(new("exchange", WritingStart, PackageProgressUnits, UiLanguage.T("正在写入清单和图标…")));
             using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
             {
                 using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
@@ -269,10 +275,11 @@ internal static class ExchangeV1Export
                     for (int i = 0; i < ordered.Length; i++)
                     {
                         var resource = ordered[i];
-                        progress?.Report(new("exchange", steps + (int)((long)i * steps / ordered.Length),
-                            steps * 2, $"正在打包表情: {resource.DisplayName}"));
+                        progress?.Report(new("exchange", WritingStart + (int)((long)i * (SavingStart - WritingStart) / ordered.Length),
+                            PackageProgressUnits, UiLanguage.F("已写入 {0}/{1} 张表情", i, ordered.Length) + "\n" + resource.DisplayName));
                         CopyAsset(zip, assets[resource.AssetPath], token);
                     }
+                    progress?.Report(new("exchange", SavingStart, PackageProgressUnits, UiLanguage.T("正在完成并保存资源包…")));
                 }
                 output.Flush(flushToDisk: true);
             }
@@ -280,8 +287,21 @@ internal static class ExchangeV1Export
             else RuntimePrimitives.CommitFile(temporary, target, overwrite: true, token);
         }
         finally { RuntimePrimitives.DiscardTemporaryFile(temporary); }
-        progress?.Report(new("exchange", steps * 2, steps * 2, "打包完成"));
+        progress?.Report(new("exchange", PackageProgressUnits, PackageProgressUnits, UiLanguage.T("打包完成")));
         return new(ordered.Length, skipped.Count, 0, target, warnings.ToArray(), null, null);
+    }
+
+    private sealed class BatchExportProgress(IProgress<LibraryProgress> target, int index, int count, string name)
+        : IProgress<LibraryProgress>
+    {
+        private readonly string heading = UiLanguage.F("资源包 {0}/{1}：{2}", index + 1, count, name);
+
+        public void Report(LibraryProgress value) => target.Report(value with
+        {
+            Current = index * PackageProgressUnits + value.Current,
+            Total = count * PackageProgressUnits,
+            Detail = heading + "\n" + value.Detail
+        });
     }
 
     private static Dictionary<string, string> Keywords(string root, CancellationToken token)

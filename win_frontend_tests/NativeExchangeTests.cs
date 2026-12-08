@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -157,11 +158,24 @@ internal static class NativeExchangeTests
         File.WriteAllText(existing, "already there");
         Directory.CreateDirectory(Path.Combine(destination, "自定义 甲_1.zip"));
 
+        var progress = new ExportProgressRecorder();
         var (result, _) = await commands.Run(new("export_category_zips", Destination: destination,
-            Categories: ["自定义 甲", "自定义 乙", "空分类"]), reload: false);
+            Categories: ["自定义 甲", "自定义 乙", "空分类"]), reload: false, progress: progress);
 
         Require(result.Count == 3 && result.Destination == destination && Directory.GetFiles(destination).Length == 4 &&
             File.ReadAllText(existing) == "already there", "Separate export must write one pack per category without replacing files.");
+        var updates = progress.Updates;
+        Require(updates[0].Current == 0 && updates[^1].Current == updates[^1].Total &&
+            updates.All(update => update.Total == updates[^1].Total) &&
+            updates.Zip(updates.Skip(1), (before, after) => before.Current <= after.Current).All(inOrder => inOrder),
+            "Batch progress must advance through package boundaries without resetting.");
+        var second = updates.Where(update => update.Detail?.StartsWith("资源包 2/3：自定义 乙\n", StringComparison.Ordinal) == true).ToArray();
+        Require(second.Any(update => update.Detail!.Contains("已检查 1/2 张表情\n")) &&
+            second.Any(update => update.Detail!.Contains("已写入 1/2 张表情\n")) &&
+            second.Any(update => update.Detail!.Contains("正在完成并保存资源包…")),
+            "The current category must report per-image check and write counts and the final save.");
+        Require(updates.Any(update => update.Detail == "资源包 3/3：空分类\n正在完成并保存资源包…" &&
+            update.Current < update.Total), "An empty category must show the save stage without finishing the batch early.");
         foreach (var (name, file, resources) in new[] { ("自定义 甲", "自定义 甲_2.zip", 1), ("自定义 乙", "自定义 乙.zip", 2),
                      ("空分类", "空分类.zip", 0) })
         {
@@ -171,6 +185,12 @@ internal static class NativeExchangeTests
                 package.Categories[0]!["name"]!.GetValue<string>() == name,
                 "Each exported pack must be readable and contain only its own category and resources.");
         }
+    }
+
+    private sealed class ExportProgressRecorder : IProgress<LibraryProgress>
+    {
+        internal readonly List<LibraryProgress> Updates = new();
+        public void Report(LibraryProgress value) => Updates.Add(value);
     }
 
     private static void Inspect(string path, bool allScope)
