@@ -4,7 +4,7 @@
         xmlns:controls="clr-namespace:SuzuEmojy.Windows.Controls"
         Title="SuzuEmojy" Icon="ico.ico" Width="360" Height="480"
         Background="Transparent" AllowsTransparency="True" WindowStyle="None"
-        ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False" Topmost="True"
+        ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
         FontFamily="Segoe UI, Microsoft YaHei" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
     <ResourceDictionary>

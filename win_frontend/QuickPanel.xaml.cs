@@ -34,8 +34,7 @@ public partial class QuickPanel : Window
         appearance = new(this, Wallpaper, preview);
         appearance.Apply(library);
         gallery = new VirtualGallery(GalleryScroll, Cards, ReadThumbnailSize(library), GalleryLayout.Quick,
-            item => { if (!IsDismissing) StickerActivated?.Invoke(item); }, preview.Schedule, preview.Hide, offscreen, GalleryMotion,
-            keepCardsWhenHidden: true);
+            item => { if (!IsDismissing) StickerActivated?.Invoke(item); }, preview.Schedule, preview.Hide, offscreen, GalleryMotion);
         gallery.HoverLeft = preview.LeaveCard;
         gallery.SizeChanged += preview.Hide;
         gallery.ZoomChanged += size => ThumbnailSizeChanged?.Invoke(size);

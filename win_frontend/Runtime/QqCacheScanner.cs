@@ -168,7 +168,7 @@ internal static class QqCacheScanner
             Report();
         }
         return result;
-        void Report() => progress?.Report(new("qq_walk", directories, 0, $"已遍历 {directories} 个文件夹，发现 {result.Count} 个候选文件"));
+        void Report() => progress?.Report(new("qq_walk", directories, 0, $"已遍历 {directories} 个目录，发现 {result.Count} 个候选文件"));
     }
 
     private static string CategoryPath(string account, string kind)
@@ -183,12 +183,12 @@ internal static class QqCacheScanner
         string kind = request.Kind;
         if (request.Account is not { Length: > 0 } account || !Account.IsMatch(account) ||
             kind is "" or "." or ".." || kind.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            throw new ArgumentException("请选择 QQ 账号和缓存分类");
+            throw new ArgumentException("请选择 QQ 账号和缓存分组");
         var accountPath = Path.Combine(basePath, account);
         var expected = CategoryPath(accountPath, kind);
         var folder = RuntimePrimitives.ExistingPath(expected);
         if (!Directory.Exists(folder) || !RuntimePrimitives.IsWithin(accountPath, folder) ||
-            direct && !FileNames.Equals(expected, folder)) throw new IOException("QQ 缓存分类不存在");
+            direct && !FileNames.Equals(expected, folder)) throw new IOException("QQ 缓存分组不存在");
         return (folder, kind);
     }
 

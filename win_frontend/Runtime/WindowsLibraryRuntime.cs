@@ -37,6 +37,8 @@ internal static class WindowsLibraryRuntime
                 return new(new(warmup.Count, 0, 0, null, null, null, null));
             case "export_zip":
                 return new(ExchangeV1Export.TryRun(data, command.Value!, command.Categories, token, progress));
+            case "export_category_zips":
+                return new(ExchangeV1Export.ExportSeparately(data, command.Destination!, command.Categories!, token, progress));
             case "split_zip":
                 return new(ExchangeV1Split.TryRun(data, command.Value!, command.Destination!, token, progress));
             case "import_zip":

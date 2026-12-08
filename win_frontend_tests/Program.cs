@@ -176,6 +176,16 @@ internal static class Program
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }
+        if (args is ["--native-exchange-tests", var exchangeOutput])
+        {
+            try
+            {
+                NativeExchangeTests.Run(Path.GetFullPath(exchangeOutput)).GetAwaiter().GetResult();
+                Console.WriteLine("Native resource package tests passed.");
+                return 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
         if (args is ["--native-edits", var output])
         {
             try
@@ -740,6 +750,7 @@ internal static class Program
             await quick.Presentation.Show();
             await Until(() => quick.Gallery.LoadedThumbnails == 2);
             quick.Dismiss();
+            await Until(() => !quick.IsVisible);
             Require(quick.Gallery.LoadedThumbnails == 2, "A hidden quick panel must keep its realized thumbnails for the next wake.");
             await quick.Presentation.Show();
             Require(quick.Root.Opacity == 1 && quick.Gallery.LoadedThumbnails == 2,
@@ -835,9 +846,11 @@ internal static class Program
         var snapshot = await LibrarySnapshot.ReadAsync(data);
         snapshot = snapshot with { Wallpaper = new(snapshot.Images.First(item => !item.Animated).Path, "transition-fixture") };
         var commands = new LibraryCommands(fixture, data);
-        var main = new MainWindow(snapshot, offscreen: true, commands: commands)
+        var main = new MainWindow(snapshot, commands: commands)
             { Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false };
         var platform = new StartupPastePlatform();
+        var wakeAudit = new PanelWakeTrace(fixture);
+        PanelWakeTrace.Current = wakeAudit;
         var session = new DesktopSession(main, snapshot, data, commands, input: platform, writeClipboard: platform.Copy,
             displays: () => []);
         var quick = (QuickPanel)typeof(DesktopSession).GetMethod("CreateQuickPanel", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -848,29 +861,24 @@ internal static class Program
         try
         {
             bool animate = FluentMotion.Enabled(quick.Root);
-            var mainShow = session.MainPresentation.Show();
+            var mainShow = CheckSingleWake(main, main.Root, () => main.Wallpaper.HasImage, () => session.MainPresentation.Show());
             if (animate) Require(main.IsVisible && main.Root.Opacity == 0,
                 "The main panel must share the transparent first-frame contract with the quick panel.");
             await mainShow;
-            if (animate) Require(main.Root.Opacity == 0 && main.Wallpaper.HasImage,
-                "The main entrance must start with the configured wallpaper, not an opaque placeholder.");
-            await Until(() => main.Root.Opacity == 1);
+            await Until(() => main.Gallery.LoadedThumbnails == snapshot.Images.Length);
+            var realizedMainCard = main.Cards.Children[0];
             session.MainPresentation.Dismiss();
             if (animate) await Until(() => main.IsVisible && main.Root.Opacity is > 0 and < 1);
             await Until(() => !main.IsVisible);
+            Require(main.Gallery.LoadedThumbnails == snapshot.Images.Length && ReferenceEquals(main.Cards.Children[0], realizedMainCard),
+                "A hidden main panel must retain the same realized thumbnails as the quick panel does.");
 
             await CheckRejectedWake();
-            var firstShow = BeginQuickWake();
+            var firstShow = CheckSingleWake(quick, quick.Root, () => quick.Wallpaper.HasImage, BeginQuickWake);
             Require(quick.IsVisible && quick.Root.Opacity == 0 && !firstShow.IsCompleted,
                 "A quick wake with a custom wallpaper must not expose an opaque placeholder while focus is pending.");
             ConfirmQuickWake();
             await firstShow;
-            if (animate)
-            {
-                Require(quick.Root.Opacity == 0 && quick.Wallpaper.HasImage,
-                    "Starting the fade clock must keep the transparent first frame until the clock advances.");
-                await Until(() => quick.Root.Opacity is > 0 and < 1);
-            }
             await Until(() => quick.Root.Opacity == 1);
             Require(quick.Wallpaper.HasImage, "The first fully visible frame must include the configured wallpaper.");
 
@@ -890,9 +898,31 @@ internal static class Program
             var source = System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(quick).Handle);
             var escape = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
             quick.RaiseEvent(escape);
-            Require(escape.Handled && (animate ? quick.IsDismissing && quick.IsVisible : !quick.IsVisible),
-                "Escape must use the same quick fade-out path or hide immediately with reduced motion.");
+            Require(escape.Handled && quick.IsDismissing && quick.IsVisible,
+                "Escape must use the same quick exit path, even with reduced motion.");
             await Until(() => !quick.IsVisible);
+
+            if (animate)
+            {
+                foreach (var duration in new[] { 50, 100, 200 })
+                {
+                    main.Root.SetValue(FluentMotion.SurfaceDurationProperty, duration);
+                    quick.Root.SetValue(FluentMotion.SurfaceDurationProperty, duration);
+                    for (int trial = 0; trial < 3; trial++)
+                    {
+                        await CheckSingleWake(main, main.Root, () => main.Wallpaper.HasImage, () => session.MainPresentation.Show());
+                        session.MainPresentation.Dismiss();
+                        await Until(() => !main.IsVisible);
+                        var quickWake = CheckSingleWake(quick, quick.Root, () => quick.Wallpaper.HasImage, BeginQuickWake);
+                        ConfirmQuickWake();
+                        await quickWake;
+                        quick.Dismiss();
+                        await Until(() => !quick.IsVisible);
+                    }
+                }
+                main.Root.ClearValue(FluentMotion.SurfaceDurationProperty);
+                quick.Root.ClearValue(FluentMotion.SurfaceDurationProperty);
+            }
 
             Require(FluentMotion.SurfaceDuration(main.Root) == 100 && FluentMotion.SurfaceDuration(quick.Root) == 100,
                 "Both panels must default to 100 ms without a saved duration.");
@@ -925,6 +955,18 @@ internal static class Program
                 Require(quick.Root.Opacity == current, "A custom duration must preserve the sampled frame during reversal.");
                 await reversal;
                 await Until(() => quick.Root.Opacity == 1);
+
+                quick.Dismiss();
+                await Until(() => quick.Root.Opacity is > .5 and < .85);
+                var pendingFocus = new TaskCompletionSource<bool>();
+                var oldAlpha = quick.Root.Opacity;
+                var pendingReversal = quick.Presentation.Show(activation: pendingFocus.Task);
+                await Task.Delay(290);
+                Require(quick.IsVisible && quick.Root.Opacity == oldAlpha && !pendingReversal.IsCompleted,
+                    "A reversal awaiting activation must stop the old fade at its sampled opacity.");
+                pendingFocus.SetResult(true);
+                await pendingReversal;
+                await Until(() => quick.Root.Opacity == 1);
             }
             quick.Presentation.HideImmediately();
 
@@ -936,6 +978,24 @@ internal static class Program
                 "Zero duration must persist instead of reverting to the default or clamping upwards.");
             Require(main.ShowGalleryPage(), "Saving the duration must leave settings navigation usable.");
 
+            int mainActivationRequests = 0;
+            await session.MainPresentation.Show(requestActivation: () =>
+            {
+                mainActivationRequests++;
+                Require(main.IsVisible && main.Root.Opacity == 0 && !main.IsActive,
+                    "Main activation must be requested once, after a nonactivating transparent show.");
+            });
+            Require(mainActivationRequests == 1 && main.Root.Opacity == 1 && !main.Root.HasAnimatedProperties,
+                "The main panel must show at zero duration without an animation clock.");
+            session.MainPresentation.Dismiss();
+            Require(main.IsVisible && main.Root.Opacity == 0 && !main.Root.HasAnimatedProperties,
+                "A zero-duration main exit must submit a transparent frame before hiding.");
+            await session.MainPresentation.Show(); // A second hotkey before the hide frame completes.
+            Require(main.IsVisible && main.Root.Opacity == 1 && !main.Root.HasAnimatedProperties,
+                "A rapid zero-duration reversal must cancel the queued native hide.");
+            session.MainPresentation.Dismiss();
+            await Until(() => !main.IsVisible);
+
             await CheckRejectedWake();
             var zeroWake = BeginQuickWake();
             Require(quick.Root.Opacity == 0 && !zeroWake.IsCompleted, "Zero duration must not bypass activation.");
@@ -944,7 +1004,9 @@ internal static class Program
             Require(quick.IsVisible && quick.Root.Opacity == 1 && !quick.Root.HasAnimatedProperties && quick.Wallpaper.HasImage,
                 "Zero duration must reveal the first ready frame without an opacity clock.");
             session.ToggleQuickPanel();
-            Require(!quick.IsVisible, "Zero duration must dismiss without waiting for a fade clock.");
+            Require(quick.IsVisible && quick.Root.Opacity == 0 && !quick.Root.HasAnimatedProperties,
+                "Zero duration must snap to transparent before the HWND is hidden, without a fade clock.");
+            await Until(() => !quick.IsVisible);
 
             quick.SetValue(FluentMotion.DisabledProperty, true);
             Require(quick.Presentation.PrepareForWake(), "The cached panel must still be reusable with reduced motion.");
@@ -954,10 +1016,26 @@ internal static class Program
             Require(quick.IsVisible && quick.Root.Opacity == 1 && !quick.Root.HasAnimatedProperties && quick.Wallpaper.HasImage,
                 "A cached reduced-motion wake must reveal the prepared wallpaper without a fade clock.");
             session.ToggleQuickPanel();
-            Require(!quick.IsVisible, "The reduced-motion hotkey dismissal must hide immediately.");
+            Require(quick.Root.Opacity == 0 && !quick.Root.HasAnimatedProperties,
+                "The reduced-motion hotkey dismissal must finish opacity without a fade clock.");
+            await Until(() => !quick.IsVisible);
+
+            wakeAudit.Save();
+            var savedAudit = File.ReadAllLines(Directory.GetFiles(fixture, "panel-wake-*.tsv").Single());
+            Require(savedAudit.Any(row => row.Contains("\tMainWindow\tFadeInStarted\t")) &&
+                savedAudit.Any(row => row.Contains("\tQuickPanel\tActivationRejected\t")) &&
+                savedAudit.Any(row => row.Contains("\tQuickPanel\tWpfFrame\t")) &&
+                savedAudit.All(row => row.Split('\t').Length == 13 && !row.Contains(snapshot.Wallpaper!.Path)),
+                "The diagnostic report must include wake events and frame samples without recording the wallpaper path.");
+            int exitRequested = Array.FindLastIndex(savedAudit, row => row.Contains("\tMainWindow\tTransparentExitFrameRequested\t"));
+            int exitFrame = Array.FindIndex(savedAudit, exitRequested + 1, row => row.Contains("\tMainWindow\tFirstWpfFrame\t"));
+            int exitHidden = Array.FindIndex(savedAudit, exitRequested + 1, row => row.Contains("\tMainWindow\tIsVisibleChanged\t"));
+            Require(exitRequested >= 0 && exitFrame > exitRequested && exitHidden > exitFrame && savedAudit[exitFrame].Split('\t')[7] == "0.0000",
+                "The main window must pass a transparent WPF render callback before its native hide.");
         }
         finally
         {
+            PanelWakeTrace.Current = null;
             session.Dispose();
             quick.Close();
             main.Close();
@@ -1000,6 +1078,28 @@ internal static class Program
                     "A foreground timeout must leave every pending frame transparent and hide the panel without a flash.");
             }
             finally { CompositionTarget.Rendering -= RecordPendingFrame; }
+        }
+
+        static async Task CheckSingleWake(Window panel, FrameworkElement surface, Func<bool> hasWallpaper, Func<Task> show)
+        {
+            var frames = new List<(double Alpha, bool HasWallpaper)>();
+            void Sample(object? sender, EventArgs e)
+            {
+                if (panel.IsVisible) frames.Add((surface.Opacity, hasWallpaper()));
+            }
+            CompositionTarget.Rendering += Sample;
+            try
+            {
+                await show();
+                await Until(() => frames.Count != 0 && frames[^1].Alpha == 1);
+                Require(frames[0].Alpha == 0 && frames.Zip(frames.Skip(1), (a, b) => a.Alpha <= b.Alpha).All(value => value) &&
+                    frames.All(frame => frame.Alpha == 0 || frame.HasWallpaper),
+                    "A single wake must not dip in opacity or expose a frame without its wallpaper.");
+                var moving = frames.Count(frame => frame.Alpha is > 0 and < 1);
+                var maxStep = frames.Zip(frames.Skip(1), (a, b) => b.Alpha - a.Alpha).Max();
+                Console.WriteLine($"Wake audit: {panel.GetType().Name}, {FluentMotion.SurfaceDuration(surface)} ms, {moving} intermediate WPF frames, max opacity step {maxStep:F3}, monotonic, wallpaper ready.");
+            }
+            finally { CompositionTarget.Rendering -= Sample; }
         }
 
         static async Task Until(Func<bool> condition)
@@ -1517,9 +1617,9 @@ internal static class Program
 
     private static void CheckFluentDialogs(MainWindow window, LibrarySnapshot library, string output)
     {
-        var prompt = FluentDialog.CreateTextInput(window, library, "新建分类", "请输入分类名称：", "", false,
+        var prompt = FluentDialog.CreateTextInput(window, library, "新建分类夹", "请输入分类夹名称：", "", false,
             out var name, out var confirm);
-        var rename = FluentDialog.CreateTextInput(window, library, "重命名", "请输入新的分类名称：", "动图", false,
+        var rename = FluentDialog.CreateTextInput(window, library, "重命名", "请输入新的分类夹名称：", "动图", false,
             out var original, out var renameConfirm);
         var keywords = FluentDialog.CreateTextInput(window, library, "编辑关键词", "关键词", "示例", true,
             out var tag, out var tagConfirm);
@@ -1593,8 +1693,8 @@ internal static class Program
             Require(context.Items.OfType<MenuItem>().Where(row => ((string)row.Header).Contains(categories[0].Name))
                 .Select(row => IconCore(row.Icon)).ToArray() is [Image { Source: not null }, Image { Source: not null }],
                 "Sticker actions naming a folder should carry that folder's image.");
-            var addTo = CategorySubmenu(context, "添加到分类");
-            var moveTo = CategorySubmenu(context, "移动到分类");
+            var addTo = CategorySubmenu(context, "添加到分类夹");
+            var moveTo = CategorySubmenu(context, "移动到分类夹");
             foreach (var branch in new[] { addTo, moveTo })
             {
                 Require(branch.Role == MenuItemRole.SubmenuHeader && branch.Items.OfType<MenuItem>()
@@ -1664,7 +1764,7 @@ internal static class Program
 
             foreach (bool multiple in new[] { false, true })
             {
-                var picker = FluentDialog.CreateCategoryPicker(window, library, multiple ? "导出指定分类" : "选择分类",
+                var picker = FluentDialog.CreateCategoryPicker(window, library, multiple ? "导出指定分类夹" : "选择分类夹",
                     categories, multiple, out var selected);
                 try
                 {
@@ -1741,7 +1841,7 @@ internal static class Program
                     Raise(dropSurface, DragDrop.DragOverEvent, drag) == DragDropEffects.Copy,
                     "A thumbnail drag must be accepted immediately over real list rows and icon tiles.");
                 Require(Raise(Find("全部表情"), DragDrop.DragOverEvent, drag) == DragDropEffects.None &&
-                    Raise(Find("新建分类"), DragDrop.DropEvent, drag) == DragDropEffects.None &&
+                    Raise(Find("新建分类夹"), DragDrop.DropEvent, drag) == DragDropEffects.None &&
                     Raise(window.GalleryPage, DragDrop.DropEvent, drag) == DragDropEffects.None &&
                     window.GalleryNotice.Visibility == Visibility.Collapsed,
                     "Internal drops elsewhere must not fall through to the file importer or show success.");
@@ -1871,10 +1971,10 @@ internal static class Program
                 await Drop(window.SidebarScroll, folderGap, folderDrag,
                     DragDropEffects.Move, window.SidebarInsertionLayer, vertical: grid,
                     () => Sidebar().Children.OfType<Button>().Select(button => button.ToolTip).SequenceEqual(
-                        new object[] { "全部表情", category, "动图", "收藏", "新建分类" }));
+                        new object[] { "全部表情", category, "动图", "收藏", "新建分类夹" }));
                 CheckMotion(movingFolder);
                 Require(Sidebar().Children.OfType<Button>().Select(button => button.ToolTip).SequenceEqual(
-                        new object[] { "全部表情", category, "动图", "收藏", "新建分类" }) &&
+                        new object[] { "全部表情", category, "动图", "收藏", "新建分类夹" }) &&
                     (await LibrarySnapshot.ReadAsync(data)).Categories.Select(item => item.Name).SequenceEqual([category, "动图", "收藏"]) &&
                     Selector.GetIsSelected(CategoryButton(category)) && ReferenceEquals(movingFolder, CategoryButton("收藏")),
                     "A quiet folder reorder must persist, retain the selected folder, and reuse its controls.");
@@ -2010,7 +2110,7 @@ internal static class Program
                     try
                     {
                         var menu = window.Gallery.ContextMenuFor!(window.Gallery.Items[0])!;
-                        CategorySubmenu(menu, "移动到分类").Items.OfType<MenuItem>().Single(item => Equals(item.Header, "动图"))
+                        CategorySubmenu(menu, "移动到分类夹").Items.OfType<MenuItem>().Single(item => Equals(item.Header, "动图"))
                             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                         Require(window.LibraryBusy && window.Gallery.Items.Count == before.Length - 1,
                             "A pending move must start optimistically even if the writer later rejects it.");
@@ -2042,7 +2142,7 @@ internal static class Program
                         using var writerLock = WindowsSqlite.OpenForWrite(Path.Combine(data, "categories.db"));
                         writerLock.Execute("BEGIN IMMEDIATE", CancellationToken.None);
                         var menu = window.Gallery.ContextMenuFor!(moved[0])!;
-                        CategorySubmenu(menu, "移动到分类").Items.OfType<MenuItem>().Single(item => Equals(item.Header, "动图"))
+                        CategorySubmenu(menu, "移动到分类夹").Items.OfType<MenuItem>().Single(item => Equals(item.Header, "动图"))
                             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                         var glow = (Border)Folder("动图").Template.FindName("CategoryArrival", Folder("动图"));
                         Require(window.PageArea.IsEnabled && window.BusyProgress.Visibility == Visibility.Collapsed &&
@@ -2158,12 +2258,12 @@ internal static class Program
         {
             Layout(window);
             var all = window.Gallery.ContextMenuFor!(library.Images[0])!;
-            Require(CategorySubmenu(all, "添加到分类").Items.Count == 3 &&
-                !all.Items.OfType<MenuItem>().Any(row => Equals(row.Header, "移动到分类")),
+            Require(CategorySubmenu(all, "添加到分类夹").Items.Count == 3 &&
+                !all.Items.OfType<MenuItem>().Any(row => Equals(row.Header, "移动到分类夹")),
                 "All stickers has all add destinations and no move source.");
             var sourceButton = window.Categories.Children.OfType<Button>().Single(button => Equals(button.ToolTip, source));
             sourceButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var added = await Choose(window.Gallery.ContextMenuFor(library.Images[0])!, "添加到分类", keep);
+            var added = await Choose(window.Gallery.ContextMenuFor(library.Images[0])!, "添加到分类夹", keep);
             Require(added.Images[0].Categories.ToHashSet().SetEquals([source, keep]) &&
                 added.Images[1].Categories.SequenceEqual([source]),
                 "Clicking a one-image Add destination must write directly and keep its source membership.");
@@ -2171,7 +2271,7 @@ internal static class Program
             EnterStickerSelection(window);
             window.SelectAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Require(window.SelectionCount.Text == "已选择 2 项", "Batch submenu must receive both selected images.");
-            var moved = await Choose(window.Gallery.ContextMenuFor(added.Images[0])!, "移动到分类", target);
+            var moved = await Choose(window.Gallery.ContextMenuFor(added.Images[0])!, "移动到分类夹", target);
             Require(moved.Images[0].Categories.ToHashSet().SetEquals([keep, target]) &&
                 moved.Images[1].Categories.SequenceEqual([target]),
                 "Clicking the batch Move destination must move both files and not remove other memberships.");
@@ -2179,7 +2279,7 @@ internal static class Program
             window.AcceptSnapshot(moved with { Categories = [moved.Categories.Single(category => category.Name == source)] },
                 source, updateSettings: false);
             var none = window.Gallery.ContextMenuFor(moved.Images[0])!;
-            Require(!CategorySubmenu(none, "添加到分类").IsEnabled && !CategorySubmenu(none, "移动到分类").IsEnabled,
+            Require(!CategorySubmenu(none, "添加到分类夹").IsEnabled && !CategorySubmenu(none, "移动到分类夹").IsEnabled,
                 "Branches with no eligible destinations must be disabled.");
         }
         finally { window.Close(); }
@@ -2764,7 +2864,7 @@ internal static class Program
             .SelectMany(group => group.Children.OfType<SettingCard>()).ToArray();
         var actions = cards.Select(card => ((Grid)card.Child).Children.OfType<Button>().Single()).ToArray();
         Require(actions.All(action => action.IsEnabled) && actions.Select(System.Windows.Automation.AutomationProperties.GetName)
-            .SequenceEqual(new[] { "导入资源包", "导出全部资源包", "导出指定分类", "资源包切割分卷", "局域网同步", "导入图片", "导入文件夹",
+            .SequenceEqual(new[] { "导入资源包", "导出全部资源包", "导出指定分类夹", "按分类夹分别导出", "资源包切割分卷", "局域网同步", "导入图片", "导入目录",
                 "扫描 QQ 聊天表情", "下载 TG 贴纸" }),
             "The exchange page lost a package, local file, or external source entry point.");
         SavePng(window.Root, 860, 640, Path.Combine(output, "wpf-exchange-page.png"));
@@ -2829,7 +2929,7 @@ internal static class Program
         Require(Directory.GetFiles(exported) is [var copy] && Path.GetFileName(copy) == "snap.dat.gif" &&
             File.ReadAllBytes(copy).SequenceEqual(File.ReadAllBytes(gifPath)) && imported is null && !Directory.Exists(data) &&
             qq.Summary.Text.Contains("已选 1 张"), "QQ export must keep its source, selection and library unchanged.");
-        qq.Actions.Children.OfType<Button>().Single(button => Equals(button.Content, "新建分类"))
+        qq.Actions.Children.OfType<Button>().Single(button => Equals(button.Content, "新建分类夹"))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Render(qq, () => imported?.Categories.Any(item => item.Name == "QQ 新分类") == true && !qq.IsWriting);
         var qqDestination = qq.Actions.Children.OfType<StackPanel>().SelectMany(panel => panel.Children.OfType<FluentChoice>()).Single();
@@ -2890,7 +2990,7 @@ internal static class Program
         var scanning = cleanupPage.Scan();
         Require(cleanupPage.Work.Visibility == Visibility.Visible && cleanupPage.Work.Bar.IsIndeterminate && !cleanupPage.IsWriting,
             "QQ scan must immediately show an indeterminate progress bar while the candidate total is unknown.");
-        scannerProgress!.Report(new("qq_walk", 3, 0, "已遍历 3 个文件夹，发现 18 个候选文件"));
+        scannerProgress!.Report(new("qq_walk", 3, 0, "已遍历 3 个目录，发现 18 个候选文件"));
         await Render(cleanupPage, () => cleanupPage.Work.Detail.Text.Contains("18 个候选文件"));
         scannerProgress.Report(new("qq_check", 5, 18, "正在检查文件：5 / 18"));
         await Render(cleanupPage, () => !cleanupPage.Work.Bar.IsIndeterminate && cleanupPage.Work.Bar.Value == 5);
@@ -2991,7 +3091,7 @@ internal static class Program
         }, (_, category) => packageCategory = category, title =>
         {
             if (title == "选择资源包保存目录") packageFolderPicks++;
-            if (title == "选择下载文件夹") downloadFolderPicks++;
+            if (title == "选择下载目录") downloadFolderPicks++;
             return sandbox;
         }, [], null, packagePrompts: new(title =>
         {
@@ -3145,8 +3245,8 @@ internal static class Program
             finalUpdate is { Current: 3, Total: 3 } && updates.Any(update => update is { Phase: "import", Current: 0, Total: 3 }),
             "The real bridge must report scanning, start of the known total and a complete count.");
         var summary = MainWindow.FormatFolderImportResult(result, stats);
-        foreach (var line in new[] { "文件夹：合成目录", "扫描文件总数：4", "其中图片文件：3", "成功导入：1",
-            "重复跳过：1", "解析失败：1", "忽略非图片文件：1", "扫描子文件夹：1", "坏图.png" })
+        foreach (var line in new[] { "目录：合成目录", "扫描文件总数：4", "其中图片文件：3", "成功导入：1",
+            "重复跳过：1", "解析失败：1", "忽略非图片文件：1", "扫描子目录：1", "坏图.png" })
             Require(summary.Contains(line), $"Missing folder summary: {line}.");
         Require(response.Snapshot!.Images is [{ }] && stats.IssueCount == 1,
             "Only one image should be saved and the original error should appear in the summary.");
@@ -3163,7 +3263,7 @@ internal static class Program
             Require(progress.Visibility == Visibility.Collapsed && window.GalleryNotice.Visibility == Visibility.Collapsed &&
                 window.Gallery.Items.Count == 1 && window.Gallery.Items[0].Categories.Contains("子目录"),
                 "Folder import should refresh the gallery and use its own summary instead of an inline success notice.");
-            progress.Begin("正在导入", "正在扫描文件夹…");
+            progress.Begin("正在导入", "正在扫描目录…");
             progress.Report(originalUpdate);
             Require(progress.Bar.IsIndeterminate, "The folder discovery phase must not display a fake percentage.");
             progress.Report(finalUpdate with { Current = 2 });

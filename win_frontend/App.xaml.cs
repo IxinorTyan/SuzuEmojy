@@ -48,15 +48,17 @@ public partial class App : Application
             var data = install.Data;
             bool autostart = false;
             bool customData = false;
+            bool tracePanelWake = false;
             for (var i = 0; i < e.Args.Length; i++)
             {
                 if (e.Args[i] == "--autostart" && !autostart) autostart = true;
+                else if (e.Args[i] == "--trace-panel-wake" && !tracePanelWake) tracePanelWake = true;
                 else if (e.Args[i] == "--data" && !customData && i + 1 < e.Args.Length)
                 {
                     data = Path.GetFullPath(e.Args[++i]);
                     customData = true;
                 }
-                else throw new ArgumentException("Expected [--autostart] [--data <directory>].");
+                else throw new ArgumentException("Expected [--autostart] [--data <directory>] [--trace-panel-wake].");
             }
             libraryLease = LibraryRootLease.Acquire(data);
             var (library, misplaced) = await System.Threading.Tasks.Task.Run(() =>
@@ -77,6 +79,7 @@ public partial class App : Application
             UiLanguage.Initialize(library.String("language", "zh"));
             var commands = new LibraryCommands(root, data);
             var window = new MainWindow(library, commands: commands);
+            if (tracePanelWake) PanelWakeTrace.Current = new(root);
             window.StartupRegistration = LoginStartup.ForCurrentProcess(customData ? data : null, install.Launcher);
             MainWindow = window;
             desktop = new DesktopSession(window, library, data, commands,
@@ -95,6 +98,7 @@ public partial class App : Application
         try
         {
             desktop?.Dispose();
+            PanelWakeTrace.Current?.Save();
             base.OnExit(e);
         }
         finally { libraryLease?.Dispose(); instance?.Dispose(); }

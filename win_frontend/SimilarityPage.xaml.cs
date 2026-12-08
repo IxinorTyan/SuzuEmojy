@@ -213,7 +213,7 @@ public partial class SimilarityPage : UserControl
     private void ShowConfirmation()
     {
         if (Busy || selected.Count == 0) return;
-        DeleteWarning.Text = UiLanguage.T("将从资源库及所有相关分类中永久删除所选图片，此操作不可恢复。")
+        DeleteWarning.Text = UiLanguage.T("将从资源库及所有相关分类夹中永久删除所选图片，此操作不可恢复。")
             + UiLanguage.F("\n已选择 {0} 张图片\n疑似相似不代表内容相同，请确认已逐张比较。", selected.Count);
         SetConfirmation(true);
     }
@@ -383,7 +383,7 @@ public partial class SimilarityPage : UserControl
     {
         var cats = stickers.GetValueOrDefault(item.Path)?.Categories ?? [];
         return $"{item.Width} × {item.Height}  ·  {item.Size / 1024.0:F1} KB" +
-            (item.Animated ? $"  ·  {item.Duration / 1000.0:F2} s" : "") + "\n" + (cats.Length == 0 ? UiLanguage.T("无分类") : string.Join(", ", cats));
+            (item.Animated ? $"  ·  {item.Duration / 1000.0:F2} s" : "") + "\n" + (cats.Length == 0 ? UiLanguage.T("无分类夹") : string.Join(", ", cats));
     }
 
     private void Select(string path, bool checkedForDelete)

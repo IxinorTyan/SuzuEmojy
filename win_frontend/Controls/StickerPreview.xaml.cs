@@ -21,7 +21,7 @@ public partial class StickerPreview : UserControl
 
     internal void ShowSticker(Sticker item, ImageSource source)
     {
-        Categories.Text = "🗂️ 分类: " + (item.Categories.Length == 0 ? "无" : string.Join("、", item.Categories));
+        Categories.Text = $"🗂️ {UiLanguage.T("分类夹")}: " + (item.Categories.Length == 0 ? "无" : string.Join("、", item.Categories));
         Keywords.Text = "🏷️ 关键词: " + (string.IsNullOrWhiteSpace(item.Keywords) ? "无" : item.Keywords);
         Picture.Source = source;
     }

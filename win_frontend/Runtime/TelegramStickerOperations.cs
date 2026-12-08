@@ -79,7 +79,7 @@ internal static class TelegramStickerOperations
         bool library = request.Kind == "library";
         string? target = library ? null : OutputDirectory(data, request.Destination);
         if (!library && (request.Kind != "files" || target is null))
-            return Empty with { Error = request.Kind == "files" ? "请选择图库以外的文件夹" : "下载方式无效" };
+            return Empty with { Error = request.Kind == "files" ? "请选择图库以外的目录" : "下载方式无效" };
         var items = Choices(request.Items);
         using var stage = new StickerStaging();
         var files = await Fetch(repository, client, items, format, stage, token, progress).ConfigureAwait(false);
@@ -132,8 +132,8 @@ internal static class TelegramStickerOperations
     {
         string? category = request.PackageId, name = TelegramStickerClient.ParseName(request.Value);
         if (category is null || LocalFolderImport.Category(category) != category ||
-            batchFileName is null && (category.Length > 251 || PackageStem(category) != category))
-            return Empty with { Error = "资源包 ID 不能作为收藏夹名称或 ZIP 文件名。" };
+            batchFileName is null && (category.Length > 251 || UniqueStickerFile.PackageStem(category) != category))
+            return Empty with { Error = "资源包 ID 不能作为分类夹名称或 ZIP 文件名。" };
         if (name is null || name != request.Value || request.SourceUrl != $"https://t.me/addstickers/{name}" &&
             request.SourceUrl != $"https://t.me/addemoji/{name}")
             return Empty with { Error = "贴纸包无效，请重新解析。" };
@@ -141,7 +141,7 @@ internal static class TelegramStickerOperations
         if (items.Length == 0 || (request.Items ?? []).Any(item => item.Index < 0 || item.Index >= 10_000))
             return Empty with { Error = "没有有效的贴纸，请重新解析。" };
         var target = OutputDirectory(data, request.Destination);
-        if (target is null) return Empty with { Error = "请选择图库以外的文件夹。" };
+        if (target is null) return Empty with { Error = "请选择图库以外的目录。" };
         string output = Path.Combine(target, batchFileName ?? category + ".zip");
         string? existing = ExistingOutput(output);
         if (existing is not null && !request.OverwritePackage) return Empty with { Error = "资源包已存在，未覆盖。" };
@@ -162,7 +162,7 @@ internal static class TelegramStickerOperations
             var exported = await Task.Run(() => ExchangeV1Export.TryRun(data, temp, [category], token,
                 new PackageProgress(progress), category, request.SourceUrl), token).ConfigureAwait(false);
             if (exported is null) return imported with { Error = "无法导出资源包，请检查所选目录后重试。", LibraryChanged = changed };
-            if (exported.Count == 0) return imported with { Error = "收藏夹中没有可导出的资源。", LibraryChanged = changed };
+            if (exported.Count == 0) return imported with { Error = "分类夹中没有可导出的资源。", LibraryChanged = changed };
             if (ExistingOutput(output) != existing || !RuntimePrimitives.CommitFile(temp, output, overwrite: existing is not null, token))
                 return imported with { Error = "同名资源包已变化，未覆盖。", LibraryChanged = changed };
             return imported with { Destination = output, Warnings = warnings, Failed = warnings.Length, LibraryChanged = changed };
@@ -181,7 +181,7 @@ internal static class TelegramStickerOperations
         if (links.Length == 0 || string.IsNullOrEmpty(request.Destination))
             return Empty with { Error = "请输入 TG 链接并选择保存目录。" };
         var target = OutputDirectory(data, request.Destination, create: true);
-        if (target is null) return Empty with { Error = "请选择图库以外的文件夹" };
+        if (target is null) return Empty with { Error = "请选择图库以外的目录" };
         var results = new List<BatchPackageResult>(links.Length);
         var names = (await LibrarySnapshot.ReadAsync(data).ConfigureAwait(false)).Categories.Select(category => Normalize(category.Name))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -214,7 +214,7 @@ internal static class TelegramStickerOperations
                 string category = categoryBase;
                 for (int suffix = 2; !names.Add(Normalize(category)); suffix++) category = $"{categoryBase} ({suffix})";
                 staging = Directory.CreateDirectory(Path.Combine(target, $".suzu-tg-row-{Guid.NewGuid():N}")).FullName;
-                bool safeCategory = category.Length <= 251 && PackageStem(category) == category;
+                bool safeCategory = category.Length <= 251 && UniqueStickerFile.PackageStem(category) == category;
                 string stagedName = safeCategory ? category + ".zip" : "package.zip";
                 file = Path.Combine(staging, stagedName);
                 var single = request with { Action = "tg_single_package", Value = pack.Name, SourceUrl = pack.SourceUrl,
@@ -227,7 +227,7 @@ internal static class TelegramStickerOperations
                     Finish("failed", packaged?.Error ?? "无法解析、下载或写入该贴纸包。");
                     continue;
                 }
-                var stem = PackageStem(title.Substring(0, Math.Min(title.Length, 96)));
+                var stem = UniqueStickerFile.PackageStem(title.Substring(0, Math.Min(title.Length, 96)));
                 string? published = null;
                 for (int suffix = 1; suffix <= 10_000; suffix++)
                 {
@@ -380,17 +380,6 @@ internal static class TelegramStickerOperations
     }
 
     private static string Normalize(string value) => value.Trim().Normalize(System.Text.NormalizationForm.FormC);
-
-    private static string PackageStem(string value)
-    {
-        var name = new string(value.Select(c => char.IsControl(c) || Path.GetInvalidFileNameChars().Contains(c) ? '_' : c).ToArray()).TrimEnd(' ', '.');
-        if (name.Length == 0) return "package";
-        if (System.Text.RegularExpressions.Regex.IsMatch(name.Split('.')[0].TrimEnd(' '),
-            @"\A(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])\z",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
-            return "_" + name;
-        return name;
-    }
 
     private static string? ExistingOutput(string path)
     {

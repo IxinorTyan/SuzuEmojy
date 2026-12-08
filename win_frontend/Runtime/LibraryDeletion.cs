@@ -61,7 +61,7 @@ internal static class LibraryDeletion
                 try
                 {
                     if ((File.GetAttributes(original) & (FileAttributes.ReparsePoint | FileAttributes.Directory | FileAttributes.ReadOnly)) != 0)
-                        throw new IOException("不支持删除链接、文件夹或只读文件");
+                        throw new IOException("不支持删除链接、目录或只读文件");
                     var pending = Path.Combine(staging, name);
                     if (!RuntimePrimitives.CommitFile(original, pending, overwrite: false, CancellationToken.None))
                         throw new IOException("待删除文件重名");

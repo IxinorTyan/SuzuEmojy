@@ -131,7 +131,7 @@ public partial class ExternalStickerPage : UserControl
             category = new(palette, (Style)FindResource("FluentChoiceButton"), current ?? "", CategoryOptions(categories));
             Field(Actions, UiLanguage.T("导入到"), category);
             if (askCategory is not null)
-                ButtonIn(Actions, UiLanguage.T("新建分类"), () =>
+                ButtonIn(Actions, UiLanguage.T("新建分类夹"), () =>
                 {
                     if (!busy && !left && cleanup is null && askCategory() is { } name)
                         _ = CreateImportCategory(name);
@@ -150,7 +150,7 @@ public partial class ExternalStickerPage : UserControl
             ButtonIn(Options, UiLanguage.T("操作日志"), () => details.ShowLog(string.Join("\n\n", log), log.Clear));
             ButtonIn(Options, UiLanguage.T("使用帮助"), () => details.ShowHelp(telegram
                 ? UiLanguage.T("输入 Telegram 贴纸包链接或包名。没有配置默认 Bot Token 时，请在高级配置中填写。\n\n直连失败时可填写本地代理，或使用自己信任的 HTTPS API 反代。Bot Token 会发送给所填的 API 反代。")
-                : UiLanguage.T("请先登录过 QQ 并加载表情。自动检测没有找到账号时，可手动选择 QQ 聊天数据所在的文件夹。\n\n选择账号和缓存分类后点击扫描，再导入或导出表情。扫描到的缓存可能比 QQ 中显示的表情多。")));
+                : UiLanguage.T("请先登录过 QQ 并加载表情。自动检测没有找到账号时，可手动选择 QQ 聊天数据所在的目录。\n\n选择账号和缓存分组后点击扫描，再导入或导出表情。扫描到的缓存可能比 QQ 中显示的表情多。")));
         }
         if (telegram) Options.Children.Add(ConnectionOptions);
         ButtonIn(Actions, UiLanguage.T("全选"), () => Select(stickers.Select(item => item.Index)));
@@ -170,7 +170,7 @@ public partial class ExternalStickerPage : UserControl
     {
         if (busy || left || cleanup is not null) return null;
         if (!forcePicker && Directory.Exists(outputFolder.Text)) return outputFolder.Text;
-        var folder = chooseFolder(telegram ? UiLanguage.T("选择下载文件夹") : UiLanguage.T("选择导出文件夹"));
+        var folder = chooseFolder(telegram ? UiLanguage.T("选择下载目录") : UiLanguage.T("选择导出目录"));
         if (folder is null) return null;
         outputFolder.Text = folder;
         folders?.SaveOutput(folder);
@@ -215,8 +215,8 @@ public partial class ExternalStickerPage : UserControl
     {
         if (telegram || busy || left || cleanup is not null) return;
         name = name.Trim();
-        await Execute(new("create_category", Value: name), UiLanguage.T("正在新建分类…"), LeavePolicy.FinishBeforeLeaving,
-            _ => Status.Text = UiLanguage.F("已新建分类：{0}", name), reload: true, target: name);
+        await Execute(new("create_category", Value: name), UiLanguage.T("正在新建分类夹…"), LeavePolicy.FinishBeforeLeaving,
+            _ => Status.Text = UiLanguage.F("已新建分类夹：{0}", name), reload: true, target: name);
     }
 
     internal async Task DiscoverInitial()
@@ -263,7 +263,7 @@ public partial class ExternalStickerPage : UserControl
         if (qqChoices.Children.Count == 2) qqChoices.Children.RemoveAt(1);
         var choices = sources.First(source => source.Key == account!.Value).Options;
         kind = Choice(choices[0].Key, choices.Select(item => (item.Key, item.Label)));
-        Field(qqChoices, UiLanguage.T("缓存分类"), kind);
+        Field(qqChoices, UiLanguage.T("缓存分组"), kind);
         kind.ValueChanged += ResetQQResults;
         ResetQQResults();
     }
@@ -364,7 +364,7 @@ public partial class ExternalStickerPage : UserControl
             Regex.IsMatch(id.Split('.')[0].TrimEnd(), @"\A(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)\z",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
         {
-            Status.Text = UiLanguage.T("资源包 ID 不能作为收藏夹名称或 ZIP 文件名。");
+            Status.Text = UiLanguage.T("资源包 ID 不能作为分类夹名称或 ZIP 文件名。");
             return;
         }
         if (chooseFolder(UiLanguage.T("选择资源包保存目录")) is not { } folder) return;
@@ -457,7 +457,7 @@ public partial class ExternalStickerPage : UserControl
         catch (Exception)
         {
             if (!left) Status.Text = command.Action == "create_category"
-                ? UiLanguage.T("新建分类失败，请检查名称是否已存在或不合法。") : UiLanguage.T("操作失败，请重试");
+                ? UiLanguage.T("新建分类夹失败，请检查名称是否已存在或不合法。") : UiLanguage.T("操作失败，请重试");
             if (!left) RecordLog(activity);
         }
         finally

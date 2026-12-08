@@ -23,7 +23,7 @@ internal sealed class LibraryEditPreview
     }
 
     internal static LibraryEditPreview? For(LibraryCommand command) => command.Action is
-        "order" or "order_anchor" or "category_order" or "add" or "move" or "remove" ? new(command) : null;
+        "order" or "order_anchor" or "order_edge" or "category_order" or "add" or "move" or "remove" ? new(command) : null;
 
     internal LibrarySnapshot Apply(LibrarySnapshot snapshot)
     {
@@ -44,6 +44,9 @@ internal sealed class LibraryEditPreview
                 case "order_anchor":
                     if (command.Paths is { Length: 2 } anchors && anchors.All(path => images.Any(item => paths!.Comparer.Equals(item.Path, path))))
                         images = LibraryOrder.MoveAnchor(images, anchors[0], anchors[1], command.Kind == "after", item => item.Path, paths!.Comparer);
+                    break;
+                case "order_edge":
+                    images = LibraryOrder.MoveToEdge(images, paths!, command.Kind == "front", item => item.Path);
                     break;
                 case "category_order":
                     var byName = categories.ToDictionary(category => category.Name, StringComparer.Ordinal);
@@ -123,6 +126,17 @@ internal static class LibraryOrder
             var item = current[i];
             ordered[i] = selected.Contains(key(item)) ? requested[next++] : item;
         }
+        return ordered;
+    }
+
+    internal static T[] MoveToEdge<T>(T[] current, HashSet<string> selected, bool front, Func<T, string> key)
+    {
+        var ordered = new T[current.Length];
+        int start = 0, end = current.Length;
+        foreach (var item in current)
+            if (selected.Contains(key(item)) == front) ordered[start++] = item;
+        for (int i = current.Length - 1; i >= 0; i--)
+            if (selected.Contains(key(current[i])) != front) ordered[--end] = current[i];
         return ordered;
     }
 }

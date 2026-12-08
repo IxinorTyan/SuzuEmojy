@@ -13,7 +13,7 @@ public partial class MainWindow
     private void ShowExchange()
     {
         if (!OnGalleryPage || LibraryBusy || commands is null) return;
-        var page = new ExchangePage(ImportPackage, () => ExportZip(null), ExportSelected, SplitPackage,
+        var page = new ExchangePage(ImportPackage, () => ExportZip(null), ExportSelected, ExportSeparately, SplitPackage,
             OpenLanSync, PickImportFiles, PickImportFolder, () => OpenSource(false), () => OpenSource(true), library.Categories.Length > 0);
         OpenPage(new(UiLanguage.T("导入导出"), page, Resume: () => page.SetCanExportSelected(library.Categories.Length > 0),
             Work: galleryWork, Tool: new(UiLanguage.T("前往资源站"), "external-link",
@@ -27,11 +27,11 @@ public partial class MainWindow
             var source = new ExternalStickerPage(telegram, MenuPalette, commands,
                 (snapshot, category) => AcceptSnapshot(snapshot, category, updateSettings: false),
                 ChooseFolder, library.Categories, current?.Name,
-                askCategory: () => offscreen ? null : FluentDialog.AskText(this, library, UiLanguage.T("新建分类"), UiLanguage.T("请输入分类名称：")),
+                askCategory: () => offscreen ? null : FluentDialog.AskText(this, library, UiLanguage.T("新建分类夹"), UiLanguage.T("请输入分类夹名称：")),
                 openBatch: OpenBatch,
                 packagePrompts: offscreen ? null : new(
                     title => FluentDialog.AskText(this, library, UiLanguage.T("导出为资源包"),
-                        UiLanguage.T("请输入资源包 ID（同时作为收藏夹名称和 ZIP 文件名）："), title),
+                        UiLanguage.T("请输入资源包 ID（同时作为分类夹名称和 ZIP 文件名）："), title),
                     path => FluentDialog.Confirm(this, library, UiLanguage.T("覆盖资源包"), UiLanguage.T("文件已存在，是否覆盖？\n") + path),
                     (ok, detail) => FluentDialog.ShowMessage(this, library, ok ? UiLanguage.T("资源包导出完成") : UiLanguage.T("资源包导出失败"),
                         detail, ok ? MessageBoxImage.None : MessageBoxImage.Error)),
@@ -77,7 +77,7 @@ public partial class MainWindow
     private void PickImportFolder()
     {
         if (!CanQueueImport) return;
-        if (ChooseFolder(UiLanguage.T("导入文件夹")) is { } folder) _ = ImportFiles([folder], current?.Name);
+        if (ChooseFolder(UiLanguage.T("导入目录")) is { } folder) _ = ImportFiles([folder], current?.Name);
     }
 
     private void ImportPackage()
@@ -91,14 +91,26 @@ public partial class MainWindow
     private void ExportSelected()
     {
         if (LibraryBusy) return;
-        if (FluentDialog.ChooseCategories(this, library, UiLanguage.T("导出指定分类"), library.Categories, multiple: true) is { } chosen)
+        if (FluentDialog.ChooseCategories(this, library, UiLanguage.T("导出指定分类夹"), library.Categories, multiple: true) is { } chosen)
             ExportZip(chosen);
+    }
+
+    private void ExportSeparately()
+    {
+        if (LibraryBusy) return;
+        var title = UiLanguage.T("按分类夹分别导出");
+        if (FluentDialog.ChooseCategories(this, library, title, library.Categories, multiple: true) is not { } chosen ||
+            ChooseFolder(UiLanguage.T("选择资源包保存目录")) is not { } folder) return;
+        Run(new("export_category_zips", Destination: folder, Categories: chosen), title, reload: false,
+            completed: result => FluentDialog.ShowMessage(this, library, UiLanguage.T("导出完成"),
+                UiLanguage.F("已导出 {0} 个资源包", result.Count) + Environment.NewLine + result.Destination),
+            activity: (title, UiLanguage.T("正在打包表情…")));
     }
 
     private void SplitPackage()
     {
         if (LibraryBusy) return;
-        if (PickZip(UiLanguage.T("资源包切割分卷")) is { } source && ChooseFolder(UiLanguage.T("选择分卷保存文件夹")) is { } folder)
+        if (PickZip(UiLanguage.T("资源包切割分卷")) is { } source && ChooseFolder(UiLanguage.T("选择分卷保存目录")) is { } folder)
             Run(new("split_zip", Value: source, Destination: folder), UiLanguage.T("资源包切割分卷"), reload: false,
                 completed: result => FluentDialog.ShowMessage(this, library, UiLanguage.T("分卷完成"), result.Destination ?? folder),
                 activity: (UiLanguage.T("正在切割资源包"), UiLanguage.T("正在校验资源包")));

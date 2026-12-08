@@ -124,9 +124,9 @@ internal sealed class LanSyncWindowsLibrary(string data)
                 if (!IsIconImage(icon)) portable = new("text", icon);
                 else
                 {
-                    var source = IconPath(Root, icon) ?? throw new IOException($"收藏夹图标无法读取：{name}");
+                    var source = IconPath(Root, icon) ?? throw new IOException($"分类夹图标无法读取：{name}");
                     using var file = File.OpenRead(source);
-                    if (file.Length is <= 0 or > (48L << 20)) throw new IOException($"收藏夹图标过大：{name}");
+                    if (file.Length is <= 0 or > (48L << 20)) throw new IOException($"分类夹图标过大：{name}");
                     var asset = "icons/" + LanSyncHost.Hex(LanSyncHost.HashFile(file, token)) + Path.GetExtension(source).ToLowerInvariant();
                     iconFiles[asset] = source;
                     portable = new("image", asset);
@@ -202,7 +202,7 @@ internal sealed class LanSyncWindowsLibrary(string data)
         var stayingFolders = plan.Bindings.Values.ToHashSet();
         if (before.Folders.Any(pair => !stayingFolders.Contains(pair.Key) &&
             pair.Value.Members.Any(name => allFiles.Contains(name) && !managed.Contains(name))))
-            throw new IOException("要删除的收藏夹含有不在同步范围内的图片，请先在电脑上处理这些图片。");
+            throw new IOException("要删除的分类夹含有不在同步范围内的图片，请先在电脑上处理这些图片。");
         using var incoming = verified is not null || package is null ? null : File.OpenRead(package);
         using var zip = incoming is null ? null : new ZipArchive(incoming, ZipArchiveMode.Read);
         var archive = verified ?? (zip is null ? null : ExchangeV1Archive.Read(zip, token, null) ?? throw new IOException("收到不支持的资源包。"));
@@ -478,6 +478,6 @@ internal sealed class LanSyncWindowsLibrary(string data)
     {
         using var stream = File.OpenRead(file);
         if (!asset.StartsWith("icons/" + LanSyncHost.Hex(LanSyncHost.HashFile(stream, token)) + ".", StringComparison.Ordinal))
-            throw new IOException("收藏夹图标校验失败。");
+            throw new IOException("分类夹图标校验失败。");
     }
 }

@@ -13,11 +13,11 @@ internal static class LibraryFileExport
         var root = RuntimePrimitives.ExistingPath(data);
         var folder = RuntimePrimitives.ExistingPath(destination);
         if (!Directory.Exists(folder) || RuntimePrimitives.IsWithin(root, folder))
-            throw new ArgumentException("请选择图库以外的文件夹");
+            throw new ArgumentException("请选择图库以外的目录");
         var images = RuntimePrimitives.ExistingPath(Path.Combine(root, "images"));
         var sources = LibraryImagePaths.Validate(images, paths, cancellation);
         // Do not export into a separately redirected images folder either.
-        if (RuntimePrimitives.IsWithin(images, folder)) throw new ArgumentException("请选择图库以外的文件夹");
+        if (RuntimePrimitives.IsWithin(images, folder)) throw new ArgumentException("请选择图库以外的目录");
 
         foreach (var source in sources)
         {

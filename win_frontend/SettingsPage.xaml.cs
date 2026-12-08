@@ -88,7 +88,7 @@ public partial class SettingsPage : UserControl
             LibrarySnapshot.DefaultSurfaceDuration, LibrarySnapshot.MinSurfaceDuration, LibrarySnapshot.MaxSurfaceDuration, 10,
             keepSlider: true);
         Range(library, "thumbnail_size", "缩略图大小", null, Zoom, 120, 40, 300, 10);
-        Range(library, "sidebar_icon_size", "列表模式下侧边栏图标大小", "设置左侧分类列表图标的尺寸", Folder, 20, 12, 40, 1);
+        Range(library, "sidebar_icon_size", "列表模式下侧边栏图标大小", "设置左侧分类夹列表图标的尺寸", Folder, 20, 12, 40, 1);
         Flag(library, "show_setting_button", "显示设置入口", "在主面板右上角显示快速进入设置的按钮", Paint, true);
         Flag(library, "show_multi_select_button", "显示多选入口", "在主面板右上角显示多选（批量选择）按钮", Tile, true);
         var chooseWallpaper = new Button { Content = UiLanguage.T("选择图片…"), Style = (Style)FindResource("FluentPushButton") };
@@ -111,7 +111,7 @@ public partial class SettingsPage : UserControl
             level => WallpaperTonePreview?.Invoke(WallpaperSurface.OverlayOpacityKey, level), WallpaperOptions);
 
         Heading("高级设置");
-        Flag(library, "show_sidebar_tooltip", "图标模式悬浮提示", "在侧边栏折叠为仅图标模式时，鼠标悬停显示分类名称", Folder, true);
+        Flag(library, "show_sidebar_tooltip", "图标模式悬浮提示", "在侧边栏折叠为仅图标模式时，鼠标悬停显示分类夹名称", Folder, true);
         Flag(library, "convert_static_to_gif", "发送时将静态图转为GIF",
             "复制或发送 PNG/JPG/WEBP 等静态图时自动转为 1 帧 GIF 格式，避免在 QQ 等聊天软件中显示为超大原图", Send, true);
         Range(library, "preview_delay", "悬停预览延迟", "设置鼠标悬停多久后弹出大图预览", Clock, 500, 0, 5000, 50);

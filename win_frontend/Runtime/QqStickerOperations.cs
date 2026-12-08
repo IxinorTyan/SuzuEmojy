@@ -135,13 +135,13 @@ internal static class QqStickerOperations
     private static LibraryResult? Export(string data, string folder, string kind, bool market, LibraryCommand request,
         CancellationToken token, IProgress<LibraryProgress>? progress)
     {
-        if (string.IsNullOrEmpty(request.Destination)) return Empty with { Error = "请选择导出文件夹" };
+        if (string.IsNullOrEmpty(request.Destination)) return Empty with { Error = "请选择导出目录" };
         var target = RuntimePrimitives.ExistingPath(request.Destination!);
         if (!Directory.Exists(target) || RuntimePrimitives.IsWithin(Path.GetFullPath(data), target) ||
             RuntimePrimitives.IsWithin(RuntimePrimitives.ExistingPath(request.Value!), target))
-            return Empty with { Error = "请选择图库和 QQ 缓存以外的文件夹" };
+            return Empty with { Error = "请选择图库和 QQ 缓存以外的目录" };
         if (Directory.Exists(data) && RuntimePrimitives.IsWithin(RuntimePrimitives.ExistingPath(data), target))
-            return Empty with { Error = "请选择图库和 QQ 缓存以外的文件夹" };
+            return Empty with { Error = "请选择图库和 QQ 缓存以外的目录" };
         var paths = (request.Items ?? []).Select(item => item.Id).Distinct(LibraryImagePaths.Comparer).ToArray();
         var warnings = new List<string>();
         int saved = 0, completed = 0;

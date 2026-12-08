@@ -278,7 +278,12 @@ public partial class MainWindow : Window
 
     private Button CreateCategoryButton(Category category)
     {
-        string displayName = category.Name is "全部表情" or "新建分类" ? UiLanguage.T(category.Name) : category.Name;
+        string displayName = category.Name switch
+        {
+            "全部表情" => UiLanguage.T("全部表情"),
+            "新建分类" => UiLanguage.T("新建分类夹"),
+            _ => category.Name
+        };
         int size = gridCategories ? CategoryGridSize(library) : library.Number("sidebar_icon_size", 20, 12, 40);
         var button = new Button {
             Style = (Style)FindResource("FluentCategoryButton"), Height = gridCategories ? double.NaN : 52,

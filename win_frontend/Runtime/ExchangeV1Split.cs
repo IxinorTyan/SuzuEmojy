@@ -28,7 +28,7 @@ internal static class ExchangeV1Split
         var root = Path.GetFullPath(data);
         if (Directory.Exists(root)) root = RuntimePrimitives.ExistingPath(root);
         if (!Directory.Exists(output) || RuntimePrimitives.IsWithin(root, output) ||
-            !File.Exists(source)) throw new ArgumentException("请选择有效的资源包和图库以外的输出文件夹");
+            !File.Exists(source)) throw new ArgumentException("请选择有效的资源包和图库以外的输出目录");
         var images = Path.Combine(root, "images");
         if (Directory.Exists(images) && RuntimePrimitives.IsWithin(RuntimePrimitives.ExistingPath(images), output))
             throw new ArgumentException("请选择图库以外的位置");

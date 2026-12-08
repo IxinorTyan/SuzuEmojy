@@ -12,7 +12,7 @@ internal static class AboutPageContent
     [
         new(UiLanguage.T("全局瞬时呼出"), UiLanguage.T("用全局快捷键唤出表情面板，选中表情后返回聊天窗口。")),
         new(UiLanguage.T("关键词检索"), UiLanguage.T("按关键词查找本地图库里的表情。")),
-        new(UiLanguage.T("智能归类整理"), UiLanguage.T("批量导入、整理收藏夹、拖拽排序及去重。")),
+        new(UiLanguage.T("智能归类整理"), UiLanguage.T("批量导入、整理分类夹、拖拽排序及去重。")),
         new(UiLanguage.T("QQ 聊天表情提取"), UiLanguage.T("从本机 QQNT 缓存中扫描并导入表情。")),
         new(UiLanguage.T("TG 贴纸快速解析"), UiLanguage.T("支持解析和导入 Telegram 贴纸包与表情包。")),
         new(UiLanguage.T("高清悬停与防文件化"), UiLanguage.T("悬停预览表情，复制发送静态图时可重编码以减少被当作文件发送。"))

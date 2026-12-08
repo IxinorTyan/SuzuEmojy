@@ -32,6 +32,8 @@ internal static class NativeExchangeTests
         await commands.Run(new("export_zip", Value: selected, Categories: ["自定义 甲", "空分类"]), reload: false);
         Inspect(all, allScope: true);
         Inspect(selected, allScope: false);
+        await CheckSeparateExport(commands, folder);
+        await CheckOrderRoundTrip(folder, png, gif);
         var split = (await commands.Run(new("split_zip", Value: all, Destination: folder), reload: false)).Result;
         var full = Directory.GetFiles(split.Destination!);
         Require(split.Count == 1 && full.Length == 1 && Path.GetFileName(full[0]) == "全部资源包-part1.zip", "Invalid default volume name.");
@@ -110,6 +112,65 @@ internal static class NativeExchangeTests
             Require(result.RootElement.GetProperty("count").GetInt32() == 1, "Legacy importer rejected a native stored volume.");
         }
         Require((await LibrarySnapshot.ReadAsync(fromParts)).Images.Length == 2, "Split volumes failed to merge back into one gallery.");
+    }
+
+    private static async Task CheckOrderRoundTrip(string folder, string png, string gif)
+    {
+        var source = Path.Combine(folder, "表情排序源");
+        var images = Directory.CreateDirectory(Path.Combine(source, "images")).FullName;
+        string first = Path.Combine(images, "A.png"), second = Path.Combine(images, "Z.gif");
+        File.Copy(png, first);
+        File.Copy(gif, second);
+        File.SetLastWriteTimeUtc(first, new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(second, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        File.WriteAllText(Path.Combine(source, "categories.json"), """{"Z 分类":["Z.gif","A.png"],"空分类":[],"A 分类":["A.png"]}""");
+        File.WriteAllText(Path.Combine(source, "order.json"), """["A.png","Z.gif"]""");
+        var writer = new LibraryCommands(folder, source);
+        await RoundTrip("全部排序", null, ["Z 分类", "空分类", "A 分类"]);
+        await RoundTrip("所选排序", ["A 分类", "Z 分类"], ["Z 分类", "A 分类"]);
+        var separate = Directory.CreateDirectory(Path.Combine(folder, "分别导出排序")).FullName;
+        await writer.Run(new("export_category_zips", Destination: separate, Categories: ["Z 分类"]), reload: false);
+        await Restore(Path.Combine(separate, "Z 分类.zip"), "分别还原排序", ["Z 分类"]);
+
+        async Task RoundTrip(string name, string[]? selection, string[] expectedCategories)
+        {
+            var file = Path.Combine(folder, name + ".zip");
+            await writer.Run(new("export_zip", Value: file, Categories: selection), reload: false);
+            await Restore(file, name, expectedCategories);
+        }
+
+        async Task Restore(string file, string name, string[] expectedCategories)
+        {
+            var restored = Path.Combine(folder, name + "-还原");
+            await new LibraryCommands(folder, restored).Run(new("import_zip", Value: file), reload: false);
+            var snapshot = await LibrarySnapshot.ReadAsync(restored);
+            Require(snapshot.Categories.Select(category => category.Name).SequenceEqual(expectedCategories) &&
+                snapshot.Images.Select(image => image.Name).SequenceEqual(new[] { "A.png", "Z.gif" }),
+                "Round trip must keep the gallery's manual image order and sidebar order, including empty categories.");
+        }
+    }
+
+    private static async Task CheckSeparateExport(LibraryCommands commands, string folder)
+    {
+        var destination = Directory.CreateDirectory(Path.Combine(folder, "分别导出")).FullName;
+        var existing = Path.Combine(destination, "自定义 甲.zip");
+        File.WriteAllText(existing, "already there");
+        Directory.CreateDirectory(Path.Combine(destination, "自定义 甲_1.zip"));
+
+        var (result, _) = await commands.Run(new("export_category_zips", Destination: destination,
+            Categories: ["自定义 甲", "自定义 乙", "空分类"]), reload: false);
+
+        Require(result.Count == 3 && result.Destination == destination && Directory.GetFiles(destination).Length == 4 &&
+            File.ReadAllText(existing) == "already there", "Separate export must write one pack per category without replacing files.");
+        foreach (var (name, file, resources) in new[] { ("自定义 甲", "自定义 甲_2.zip", 1), ("自定义 乙", "自定义 乙.zip", 2),
+                     ("空分类", "空分类.zip", 0) })
+        {
+            using var zip = new ZipArchive(File.OpenRead(Path.Combine(destination, file)), ZipArchiveMode.Read);
+            var package = ExchangeV1Archive.Read(zip, CancellationToken.None, null);
+            Require(package is not null && package.Resources.Length == resources && package.Categories.Count == 1 &&
+                package.Categories[0]!["name"]!.GetValue<string>() == name,
+                "Each exported pack must be readable and contain only its own category and resources.");
+        }
     }
 
     private static void Inspect(string path, bool allScope)

@@ -19,7 +19,7 @@ internal static class LibraryEdits
     internal static bool Handles(LibraryCommand command) => command.Action switch
     {
         "create_category" or "rename_category" or "category_icon" or "category_order" or "remove_categories" or "add" or "move" or "remove" or
-            "tags" or "add_tags" or "remove_tags" or "order" or "order_anchor" or "recent" => true,
+            "tags" or "add_tags" or "remove_tags" or "order" or "order_anchor" or "order_edge" or "recent" => true,
         "remove_category" => !command.DeleteImages,
         _ => false
     };
@@ -41,7 +41,7 @@ internal static class LibraryEdits
             case "tags": case "add_tags": case "remove_tags":
                 EditTags(root, command, names, token);
                 break;
-            case "order": case "order_anchor":
+            case "order": case "order_anchor": case "order_edge":
                 EditOrder(root, command, names, token);
                 break;
             case "recent":
@@ -124,7 +124,7 @@ internal static class LibraryEdits
         }
 
         CategoryRow? Find(string? name) => rows.Find(row => row.Name == name);
-        CategoryRow Require(string? name) => Find(name) ?? throw new ArgumentException("分类不存在");
+        CategoryRow Require(string? name) => Find(name) ?? throw new ArgumentException("分类夹不存在");
         var value = request.Value ?? "";
         int changed = 0;
         switch (request.Action)
@@ -135,7 +135,7 @@ internal static class LibraryEdits
                 bool creating = request.Action == "create_category";
                 if (name.Length == 0 || Reserved(name) || Find(name) is not null ||
                     creating && (name is "全部" or "最近" || name.Equals("all", StringComparison.OrdinalIgnoreCase)))
-                    throw new ArgumentException("分类已存在或名称不合法");
+                    throw new ArgumentException("分类夹已存在或名称不合法");
                 if (creating)
                 {
                     db.Execute("INSERT INTO categories(name, sort_order) VALUES (?, ?)", token, name, rows.Count);
@@ -152,8 +152,8 @@ internal static class LibraryEdits
             case "category_order":
                 var order = request.Categories ?? [];
                 if (order.Length != rows.Count || order.Distinct(StringComparer.Ordinal).Count() != rows.Count)
-                    throw new ArgumentException("分类已经变化");
-                rows = order.Select(name => Find(name) ?? throw new ArgumentException("分类已经变化")).ToList();
+                    throw new ArgumentException("分类夹已经变化");
+                rows = order.Select(name => Find(name) ?? throw new ArgumentException("分类夹已经变化")).ToList();
                 break;
             case "category_icon":
                 var target = Require(request.Category);
@@ -274,11 +274,14 @@ internal static class LibraryEdits
                 throw new ArgumentException("无效的排序目标");
             ordered = LibraryOrder.MoveAnchor(current, names[0], names[1], command.Kind == "after", name => name, FileNames);
         }
+        else if (command.Action == "order_edge")
+        {
+            if (command.Kind is not ("front" or "back")) throw new ArgumentException("无效的排序目标");
+            ordered = LibraryOrder.MoveToEdge(current, selected, command.Kind == "front", name => name);
+        }
         else ordered = LibraryOrder.ApplySubset(current, names, selected, name => name);
-        // A filtered drop may still move across hidden images. If the latest
-        // full order already satisfies the anchor, leave index repair to an
-        // actual edit or maintenance rather than publishing for a no-op.
-        if (command.Action == "order_anchor" && ordered.SequenceEqual(current, FileNames))
+        // If the full order already satisfies the move, do not rewrite its index or mirror.
+        if (command.Action != "order" && ordered.SequenceEqual(current, FileNames))
             return;
         db.Execute("DELETE FROM item_orders", token);
         for (int i = 0; i < ordered.Length; i++)

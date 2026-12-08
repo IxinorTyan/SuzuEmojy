@@ -33,11 +33,33 @@ internal static class ExchangeV1Export
         string? PixelMd5, string FileMd5, string Format, bool IsAnimated, int Width, int Height,
         double QualityScore, string[]? Keywords, long CreatedAt, string DisplayName, int[] CategoryRefs);
 
+    internal static LibraryResult ExportSeparately(string data, string directory, string[] selection,
+        CancellationToken token, IProgress<LibraryProgress>? progress)
+    {
+        var names = selection.Select(Normalize).Where(name => name.Length != 0).Distinct(StringComparer.Ordinal).ToArray();
+        if (names.Length == 0) throw new ArgumentException("请至少选择一个分类夹");
+        var warnings = new List<string>();
+        int skipped = 0;
+        for (int i = 0; i < names.Length; i++)
+        {
+            string name = names[i];
+            progress?.Report(new("exchange", i, names.Length, name));
+            int end = 0;
+            for (int chars = 0; chars < 60 && end < name.Length; chars++) end += char.IsSurrogatePair(name, end) ? 2 : 1;
+            string stem = UniqueStickerFile.PackageStem(name.Substring(0, end));
+            var result = TryRun(data, Path.Combine(directory, stem + ".zip"), [name], token, null, uniqueName: true)!;
+            skipped += result.Skipped;
+            warnings.AddRange(result.Warnings!);
+        }
+        progress?.Report(new("exchange", names.Length, names.Length, UiLanguage.T("导出完成")));
+        return new(names.Length, skipped, 0, directory, warnings.ToArray(), null, null);
+    }
+
     internal static LibraryResult? TryRun(string data, string destination, string[]? selection,
         CancellationToken token, IProgress<LibraryProgress>? progress, string? packageId = null, string? telegramSource = null,
-        SyncAssets? syncAssets = null, IReadOnlyDictionary<string, List<string>>? syncPaths = null)
+        SyncAssets? syncAssets = null, IReadOnlyDictionary<string, List<string>>? syncPaths = null, bool uniqueName = false)
     {
-        if (selection is { Length: 0 }) throw new ArgumentException("请至少选择一个收藏夹");
+        if (selection is { Length: 0 }) throw new ArgumentException("请至少选择一个分类夹");
         var root = Path.GetFullPath(data);
         if (Directory.Exists(root)) root = RuntimePrimitives.ExistingPath(root);
         var parent = Path.GetDirectoryName(Path.GetFullPath(destination))!;
@@ -47,7 +69,7 @@ internal static class ExchangeV1Export
         parent = Path.Combine(RuntimePrimitives.ExistingPath(ancestor), parent.Substring(ancestor.Length).TrimStart('\\'));
         var target = Path.Combine(parent, Path.GetFileName(destination));
         if (RuntimePrimitives.IsWithin(root, target) ||
-            (File.Exists(target) && RuntimePrimitives.IsWithin(root, RuntimePrimitives.ExistingPath(target))))
+            (!uniqueName && File.Exists(target) && RuntimePrimitives.IsWithin(root, RuntimePrimitives.ExistingPath(target))))
             throw new ArgumentException("请选择图库以外的位置");
         var images = Path.Combine(root, "images");
         if (Directory.Exists(images) && RuntimePrimitives.IsWithin(RuntimePrimitives.ExistingPath(images), target))
@@ -69,7 +91,7 @@ internal static class ExchangeV1Export
             token.ThrowIfCancellationRequested();
             string name = rows.Key;
             if (chosen is { Count: > 0 } && !chosen.Contains(name)) continue;
-            if (rows.Count() > 1) warnings.Add($"{name}：已合并同名收藏夹");
+            if (rows.Count() > 1) warnings.Add($"{name}：已合并同名分类夹");
             Icon? icon = null;
             if ((wantedIcons is null || wantedIcons.Count > 0) &&
                 rows.Select(row => row.Icon).FirstOrDefault(value => !string.IsNullOrEmpty(value)) is { } value)
@@ -106,6 +128,10 @@ internal static class ExchangeV1Export
         var scores = QualityScores(root, token);
         var skipped = new List<Skipped>();
         var resources = new Dictionary<string, Resource>(StringComparer.Ordinal);
+        bool preserveOrder = syncAssets is null;
+        var imageOrder = preserveOrder ? OrderedImages(root, token).Select((file, index) => (file.Name, index))
+            .ToDictionary(file => file.Name, file => file.index, LibraryImagePaths.Comparer) : null;
+        var resourceOrder = new Dictionary<string, int>(StringComparer.Ordinal);
         var files = syncPaths is not null && syncAssets is not null
             ? syncAssets.Keys.Select(key => new FileInfo(Path.Combine(images, syncPaths[key][0]))).ToArray()
             : wantedKeys is { Count: 0 } ? [] : Directory.Exists(images)
@@ -160,6 +186,12 @@ internal static class ExchangeV1Export
             string md5 = checksums.Md5!;
             string syncKey = pixelMd5 is null ? $"f:{md5}" : $"p:{pixelMd5}";
             if (wantedKeys is not null && !wantedKeys.Contains(syncKey)) continue;
+            if (imageOrder is not null)
+            {
+                int position = imageOrder.TryGetValue(file.Name, out var index) ? index : int.MaxValue;
+                resourceOrder[syncKey] = resourceOrder.TryGetValue(syncKey, out var previousPosition)
+                    ? Math.Min(position, previousPosition) : position;
+            }
             var keywords = withKeywords
                 ? (labels.GetValueOrDefault(file.Name) ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
                     .Select(Normalize).Distinct(StringComparer.Ordinal).ToArray()
@@ -200,7 +232,8 @@ internal static class ExchangeV1Export
                 png ? "PNG" : "GIF", gif, width, height, score, keywords, created, file.Name, references));
         }
 
-        var ordered = resources.Values.OrderBy(record => record.CreatedAt).ThenBy(record => record.DisplayName, Unicode)
+        var ordered = resources.Values.OrderBy(record => preserveOrder ? (long)resourceOrder[record.SyncKey] : record.CreatedAt)
+            .ThenBy(record => record.DisplayName, Unicode)
             .ThenBy(record => record.SyncKey, StringComparer.Ordinal).ToArray();
         var icons = assets.Values.Where(asset => asset.AssetPath.StartsWith("icons/", StringComparison.Ordinal)).ToArray();
         if (syncAssets is not null && (!wantedKeys!.SetEquals(resources.Keys) ||
@@ -209,6 +242,7 @@ internal static class ExchangeV1Export
         var manifest = new
         {
             format_version = 1, export_scope = withKeywords ? "all" : "categories", includes_keywords = withKeywords,
+            preserves_order = preserveOrder ? (bool?)true : null,
             icon_assets = icons.Length, total_icon_bytes = icons.Sum(asset => asset.AssetSize),
             package_id = packageId ?? Guid.NewGuid().ToString(), exporter = "pc", app_version = AboutPage.InstalledVersion,
             exported_at = (long)(DateTime.UtcNow - RuntimePrimitives.UnixEpoch).TotalMilliseconds,
@@ -242,7 +276,8 @@ internal static class ExchangeV1Export
                 }
                 output.Flush(flushToDisk: true);
             }
-            RuntimePrimitives.CommitFile(temporary, target, overwrite: true, token);
+            if (uniqueName) target = UniqueStickerFile.Publish(temporary, parent, Path.GetFileName(target), token);
+            else RuntimePrimitives.CommitFile(temporary, target, overwrite: true, token);
         }
         finally { RuntimePrimitives.DiscardTemporaryFile(temporary); }
         progress?.Report(new("exchange", steps * 2, steps * 2, "打包完成"));

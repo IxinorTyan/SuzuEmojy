@@ -80,7 +80,7 @@ internal sealed class VirtualGallery : IDisposable
 
     internal VirtualGallery(FluentScrollViewer scroll, Canvas surface, int size, GalleryLayout layout,
         Action<Sticker> activate, Action<Sticker, Button> hover, Action unhover, bool offscreen = false,
-        Canvas? motionLayer = null, bool keepCardsWhenHidden = false)
+        Canvas? motionLayer = null)
     {
         this.layout = layout;
         this.scroll = scroll;
@@ -106,8 +106,8 @@ internal sealed class VirtualGallery : IDisposable
         scroll.IsVisibleChanged += (_, _) =>
         {
             if (scroll.IsVisible || offscreen) Schedule();
-            else if (keepCardsWhenHidden) ClearExits();
-            else Clear();
+            // Both panels reuse their bounded viewport and decoded thumbnails on wake.
+            else ClearExits();
         };
         FluentMotion.Observe(surface, () =>
         {

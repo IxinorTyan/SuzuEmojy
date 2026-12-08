@@ -100,6 +100,16 @@ internal static class NativeEditTests
         await runtime.Run(new("order_anchor", [first, second], Kind: "before"), false);
         await Fails(() => runtime.Run(new("order_anchor", [first, outsider], Kind: "after"), true));
 
+        var front = (await runtime.Run(new("order_edge", [third, first], Kind: "front"), true)).Snapshot!;
+        Require(front.Images.Select(x => x.Path).SequenceEqual(new[] { first, third, second }),
+            "Move to front must use the latest order rather than the selection order.");
+        var back = (await runtime.Run(new("order_edge", [third, first], Kind: "back"), true)).Snapshot!;
+        Require(back.Images.Select(x => x.Path).SequenceEqual(new[] { second, first, third }),
+            "Move to end must preserve order within the selected group.");
+        using (File.Open(orderMirror, FileMode.Open, FileAccess.Read, FileShare.Read))
+            await runtime.Run(new("order_edge", [first, third], Kind: "back"), false);
+        await runtime.Run(new("order_anchor", [first, second], Kind: "before"), false);
+
         var recent = (await runtime.Run(new("recent", [first], Limit: 3), false)).Result.Recent!;
         Require(recent.SequenceEqual(new[] { Path.GetFileName(first), Path.GetFileName(second), Path.GetFileName(third) }),
             "Promoting a JSON-only recent history dropped its existing order.");

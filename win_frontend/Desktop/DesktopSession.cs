@@ -173,7 +173,7 @@ internal sealed class DesktopSession : IDisposable
         window.Refurbishing = refurbish && misplaced is null;
         if (!autostart || tray is null)
         {
-            _ = MainPresentation.Show(place: placement.BeforeShow);
+            ShowMain();
             window.ShowHotkeyStatus(mainHotkeyError, quickHotkeyError, announce: true);
         }
         else if ((mainHotkeyError ?? quickHotkeyError) is { } message) tray.NotifyHotkeysUnavailable(message);
@@ -249,11 +249,8 @@ internal sealed class DesktopSession : IDisposable
         catch (Exception error) { Trace.TraceWarning("Could not warm library indexes: {0}", error.Message); }
     }
 
-    private void ShowMain()
-    {
-        _ = MainPresentation.Show(place: placement.BeforeShow);
-        window.Activate();
-    }
+    private void ShowMain() => _ = MainPresentation.Show(place: placement.BeforeShow,
+        requestActivation: () => { if (!window.IsActive) window.Activate(); });
 
     private void ShowFromTray()
     {
@@ -282,8 +279,8 @@ internal sealed class DesktopSession : IDisposable
         }
         if (!window.ShowGalleryPage()) return;
         BeginActivation(window, handle, target);
-        ShowMain();
-        ActivateFromHotkey(window, handle);
+        _ = MainPresentation.Show(place: placement.BeforeShow,
+            requestActivation: () => ActivateFromHotkey(window, handle));
     }
 
     internal void ToggleQuickPanel()
@@ -303,8 +300,7 @@ internal sealed class DesktopSession : IDisposable
         // Reverse in place; moving a partially visible HWND first exposes the old frame at the cursor.
         nint panelHandle = panel.IsVisible ? (nint)new WindowInteropHelper(panel).Handle : CursorPlacement.Move(panel, panel.RequestedSize);
         var activation = BeginActivation(panel, panelHandle, target);
-        _ = panel.Presentation.Show(activation: activation);
-        ActivateFromHotkey(panel, panelHandle);
+        _ = panel.Presentation.Show(requestActivation: () => ActivateFromHotkey(panel, panelHandle), activation: activation);
     }
 
     internal QuickPanel? PrepareQuickPanelForWake(QuickPanel panel, Func<QuickPanel, bool>? prepare = null)
