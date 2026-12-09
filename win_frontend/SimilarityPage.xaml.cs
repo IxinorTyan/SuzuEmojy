@@ -15,7 +15,6 @@ namespace SuzuEmojy.Windows;
 
 public partial class SimilarityPage : UserControl
 {
-    private const int PageSize = 36;
     private static string PageTitle => UiLanguage.T("感知哈希去重");
     private readonly LibraryCommands commands;
     private readonly Action<LibrarySnapshot> publishLibrary;
@@ -24,22 +23,27 @@ public partial class SimilarityPage : UserControl
     private readonly GifPlayback hoverPlayback;
     private readonly FilePreviewLoader inspectorMedia;
     private readonly ThumbnailDecoder thumbnailDecoder = new(1);
+    private readonly VirtualMasonry<ResultRow> masonry;
     private readonly HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
     private readonly OperationScope work = new();
     internal OperationScope PageWork => work;
     private CancellationTokenSource? thumbnailCancellation;
+    private IReadOnlyList<ResultRow> viewport = [];
     private Image? hovered;
     private Dictionary<string, Sticker> stickers;
     private SimilarityImage[][] groups = [];
     private Entry[] entries = [];
-    private int page, pictureIndex;
+    private int pictureIndex;
     private bool hasScanned, left, settingMark;
     internal bool IsDeleting => work.BlocksLeave;
     internal bool IsScanning => work.IsBusy && !work.BlocksLeave;
     internal event Action<string, string>? HeadingChanged;
 
     private readonly record struct Entry(int Group, int Index, SimilarityImage Image);
-    private int PageCount => Math.Max(1, (entries.Length + PageSize - 1) / PageSize);
+    private readonly record struct ResultRow(int Row, int Group, int Picture = -1)
+    {
+        internal bool Heading => Picture < 0;
+    }
     private bool Reviewing => Inspector.Visibility == Visibility.Visible;
     private bool Confirming => DeleteConfirmation.Visibility == Visibility.Visible;
     private bool Busy => IsScanning || IsDeleting;
@@ -51,6 +55,9 @@ public partial class SimilarityPage : UserControl
         this.publishLibrary = publishLibrary;
         stickers = ByPath(library);
         InitializeComponent();
+        masonry = new(ResultScroll, Results, Aspect, MakeResult, row => row.Heading, targetWidth: 164, cardChrome: 75);
+        masonry.ViewportChanged += rows => { viewport = rows; _ = LoadThumbnails(); };
+        masonry.Attach();
         inspectorMedia = new(LargePicture, commands);
         var choiceStyle = (Style)FindResource("FluentChoiceButton");
         scope = new FluentChoice(menuPalette, choiceStyle, "", new[] { new FluentChoiceOption("", UiLanguage.T("全部资源"), CategoryIcon.All) }
@@ -75,9 +82,7 @@ public partial class SimilarityPage : UserControl
             if (hasScanned && Mouse.LeftButton != MouseButtonState.Pressed) rematch.Start();
         };
         Threshold.PreviewMouseLeftButtonUp += (_, _) => { if (hasScanned) rematch.Start(); };
-        PreviousPage.Click += (_, _) => MovePage(-1);
-        NextPage.Click += (_, _) => MovePage(1);
-        ClearSelection.Click += (_, _) => { selected.Clear(); RenderPage(resetScroll: false); };
+        ClearSelection.Click += (_, _) => { selected.Clear(); RefreshSelection(); };
         DeleteSelection.Click += (_, _) => ShowConfirmation();
         CancelDelete.Click += (_, _) => SetConfirmation(false);
         ConfirmDelete.Click += async (_, _) => await RemoveSelected();
@@ -91,7 +96,7 @@ public partial class SimilarityPage : UserControl
             inspectorMedia.SetPlaybackEnabled(IsVisible);
             if (!IsVisible) StopHover();
         };
-        RenderPage();
+        ReplaceGroups([]);
     }
 
     private static Dictionary<string, Sticker> ByPath(LibrarySnapshot library) =>
@@ -105,8 +110,10 @@ public partial class SimilarityPage : UserControl
         Inspector.Visibility = Visibility.Collapsed;
         Overview.Visibility = Visibility.Visible;
         HeadingChanged?.Invoke(PageTitle, UiLanguage.T("返回主面板"));
-        page = pictureIndex / PageSize;
-        RenderPage(reveal: pictureIndex);
+        RefreshSelection();
+        int row = pictureIndex + entries[pictureIndex].Group + 1;
+        if (masonry.Reveal(row) is ResultCard card) FocusIfActive(card.Preview);
+        _ = LoadThumbnails();
         return true;
     }
 
@@ -115,6 +122,7 @@ public partial class SimilarityPage : UserControl
         left = true;
         rematch.Stop();
         CancelThumbnails();
+        masonry.Dispose();
         CancelPicture();
     }
 
@@ -186,28 +194,28 @@ public partial class SimilarityPage : UserControl
 
     private void ReplaceGroups(SimilarityImage[][] results)
     {
+        CancelThumbnails();
+        viewport = [];
         groups = results;
         entries = groups.SelectMany((items, group) => items.Select((image, index) => new Entry(group, index, image))).ToArray();
-        page = 0;
-        RenderPage();
-    }
-
-    private void MovePage(int step)
-    {
-        if (Busy || Confirming) return;
-        page = RuntimePrimitives.Clamp(page + step, 0, PageCount - 1);
-        RenderPage();
+        var rows = new List<ResultRow>(entries.Length + groups.Length);
+        int picture = 0;
+        for (int group = 0; group < groups.Length; group++)
+        {
+            rows.Add(new(rows.Count, group));
+            foreach (var _ in groups[group]) rows.Add(new(rows.Count, group, picture++));
+        }
+        masonry.SetItems(rows);
+        EmptyResults.Visibility = entries.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateControls();
     }
 
     private void UpdateControls()
     {
         scope.IsEnabled = kind.IsEnabled = Threshold.IsEnabled = Scan.IsEnabled = !Busy && !Confirming;
         ResultScroll.IsEnabled = !Busy && !Confirming;
-        PreviousPage.IsEnabled = !Busy && !Confirming && page > 0;
-        NextPage.IsEnabled = !Busy && !Confirming && page + 1 < PageCount;
         ClearSelection.IsEnabled = DeleteSelection.IsEnabled = !Busy && !Confirming && selected.Count > 0;
         DeleteSelection.Content = UiLanguage.F("删除所选（{0}）", selected.Count);
-        PageNumber.Text = $"{page + 1} / {PageCount}";
     }
 
     private void ShowConfirmation()
@@ -266,7 +274,7 @@ public partial class SimilarityPage : UserControl
             UpdateControls();
         }
         if (refreshMatches) await ScanResults(rematching: true);
-        else RenderPage();
+        else RefreshSelection();
     }
 
     private void RemoveMissingResults() => ReplaceGroups(groups.Select(group => group
@@ -280,103 +288,101 @@ public partial class SimilarityPage : UserControl
         if (Window.GetWindow(this)?.IsActive == true) target.Focus();
     }
 
-    private void RenderPage(bool resetScroll = true, int? reveal = null)
+    private double Aspect(ResultRow row)
     {
-        CancelThumbnails();
-        Results.Children.Clear();
-        var pictures = new List<(Image Image, TextBlock Missing, string Path)>();
-        var start = page * PageSize;
-        var end = Math.Min(start + PageSize, entries.Length);
-        WrapPanel? cards = null;
-        int group = -1;
-        Button? revealButton = null;
-        for (int i = start; i < end; i++)
-        {
-            var entry = entries[i];
-            if (entry.Group != group)
-            {
-                group = entry.Group;
-                string type = entry.Image.Animated ? UiLanguage.T("动图") : UiLanguage.T("静态图");
-                Results.Children.Add(new TextBlock
-                {
-                    Text = UiLanguage.F("相似组 {0} · {1} · {2} 张", group + 1, type, groups[group].Length) + (entry.Index > 0 ? UiLanguage.T(" · 续") : ""),
-                    FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(4, 0, 0, 5)
-                });
-                cards = new WrapPanel { Margin = new Thickness(0, 0, 0, 7) };
-                Results.Children.Add(cards);
-            }
-            var (card, button) = MakeCard(i, entry.Image, pictures);
-            cards!.Children.Add(card);
-            if (i == reveal) revealButton = button;
-        }
-        if (pictures.Count == 0) Results.Children.Add(new TextBlock { Text = UiLanguage.T("暂无相似图片"), Margin = new Thickness(4) });
-        else
-        {
-            thumbnailCancellation = new CancellationTokenSource();
-            _ = LoadThumbnails(pictures, thumbnailCancellation.Token);
-        }
-        if (resetScroll)
-        {
-            ResultScroll.CancelScrollMotion();
-            ResultScroll.ScrollToTop();
-        }
-        if (revealButton is { } visible)
-        {
-            _ = Dispatcher.InvokeAsync(() =>
-            {
-                if (left || Reviewing) return;
-                visible.BringIntoView();
-                FocusIfActive(visible);
-            }, DispatcherPriority.Loaded);
-        }
-        UpdateControls();
+        var item = entries[row.Picture].Image;
+        return item.Width > 0 && item.Height > 0 ? (double)item.Height / item.Width : 1;
     }
 
-    private (Border Card, Button Preview) MakeCard(int index, SimilarityImage item,
-        List<(Image Image, TextBlock Missing, string Path)> pictures)
+    private FrameworkElement MakeResult(ResultRow row)
     {
-        var card = new Border { Width = 180, Margin = new Thickness(0, 0, 7, 7), CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1), Padding = new Thickness(6), VerticalAlignment = VerticalAlignment.Top };
-        card.SetResourceReference(Border.BackgroundProperty, "NoticeSurface");
-        card.SetResourceReference(Border.BorderBrushProperty, "SettingCardEdge");
-        var stack = new StackPanel();
+        if (!row.Heading) return MakeCard(row.Picture, entries[row.Picture].Image);
+        var group = groups[row.Group];
+        return new TextBlock
+        {
+            Text = UiLanguage.F("相似组 {0} · {1} · {2} 张", row.Group + 1, group[0].Animated ? UiLanguage.T("动图") : UiLanguage.T("静态图"), group.Length),
+            FontSize = 16, FontWeight = FontWeights.SemiBold, Padding = new Thickness(4, 0, 0, 0)
+        };
+    }
+
+    private ResultCard MakeCard(int index, SimilarityImage item)
+    {
         var image = new Image { Stretch = Stretch.Uniform };
         var missing = new TextBlock { Text = UiLanguage.T("无法预览"), Visibility = Visibility.Collapsed,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        var content = new Grid { Width = 164, Height = 132, Children = { image, missing } };
+        var content = new Grid { Children = { image, missing } };
         var button = new Button { Content = content, Cursor = Cursors.Hand, ToolTip = Path.GetFileName(item.Path),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch,
             Style = (Style)FindResource("FluentPushButton"), Padding = new Thickness(0), BorderThickness = new Thickness(0) };
         System.Windows.Automation.AutomationProperties.SetName(button, Path.GetFileName(item.Path));
         button.Click += (_, _) => OpenPicture(index);
         button.MouseEnter += (_, _) => PlayHover(image, item.Path);
         button.MouseLeave += (_, _) => { if (hovered == image) StopHover(); };
-        stack.Children.Add(button);
+        button.Unloaded += (_, _) => { if (hovered == image) StopHover(); };
         var text = new TextBlock { Text = Description(item), TextWrapping = TextWrapping.Wrap, FontSize = 11,
-            Margin = new Thickness(1, 5, 1, 1) };
+            Margin = new Thickness(1, 5, 1, 1), MaxHeight = 36, TextTrimming = TextTrimming.CharacterEllipsis };
+        text.ToolTip = text.Text;
         text.SetResourceReference(TextBlock.ForegroundProperty, "Hint");
-        stack.Children.Add(text);
         var mark = new CheckBox { Content = UiLanguage.T("选择删除"), Style = (Style)FindResource("FluentCheckBox"), IsChecked = selected.Contains(item.Path) };
         mark.Checked += (_, _) => Select(item.Path, true);
         mark.Unchecked += (_, _) => Select(item.Path, false);
-        stack.Children.Add(mark);
-        card.Child = stack;
-        pictures.Add((image, missing, item.Path));
-        return (card, button);
+        var body = new DockPanel();
+        DockPanel.SetDock(mark, Dock.Bottom);
+        DockPanel.SetDock(text, Dock.Bottom);
+        body.Children.Add(mark);
+        body.Children.Add(text);
+        body.Children.Add(button);
+        var card = new ResultCard(item.Path, button, image, missing, mark) { CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1), Padding = new Thickness(6), Child = body };
+        card.SetResourceReference(Border.BackgroundProperty, "NoticeSurface");
+        card.SetResourceReference(Border.BorderBrushProperty, "SettingCardEdge");
+        return card;
     }
 
-    private async Task LoadThumbnails(List<(Image Image, TextBlock Missing, string Path)> pictures, CancellationToken token)
+    internal sealed class ResultCard(string path, Button preview, Image picture, TextBlock missing, CheckBox mark) : Border
     {
+        internal string Path { get; } = path;
+        internal Button Preview { get; } = preview;
+        internal Image Picture { get; } = picture;
+        internal CheckBox Mark { get; } = mark;
+        internal bool ThumbnailLoaded { get; private set; }
+
+        internal void SetThumbnail(ImageSource? source)
+        {
+            Picture.Source = source;
+            missing.Visibility = source is null ? Visibility.Visible : Visibility.Collapsed;
+            ThumbnailLoaded = true;
+        }
+    }
+
+    private async Task LoadThumbnails()
+    {
+        if (left || Reviewing || thumbnailCancellation is not null || viewport.Count == 0) return;
+        using var request = new CancellationTokenSource();
+        thumbnailCancellation = request;
         try
         {
-            foreach (var (picture, missing, path) in pictures)
+            while (!request.IsCancellationRequested)
             {
-                var source = await thumbnailDecoder.LoadAsync(path, 200, token);
-                token.ThrowIfCancellationRequested();
-                picture.Source = source;
-                missing.Visibility = source is null ? Visibility.Visible : Visibility.Collapsed;
+                var next = viewport.Select(row => masonry.Realized.GetValueOrDefault(row.Row)).OfType<ResultCard>()
+                    .FirstOrDefault(card => !card.ThumbnailLoaded);
+                if (next is null) break;
+                var source = await thumbnailDecoder.LoadAsync(next.Path, PreviewPixels(220), request.Token);
+                request.Token.ThrowIfCancellationRequested();
+                next.SetThumbnail(source);
             }
         }
         catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(thumbnailCancellation, request)) thumbnailCancellation = null;
+        }
+    }
+
+    private void RefreshSelection()
+    {
+        foreach (var card in masonry.Realized.Values.OfType<ResultCard>()) card.Mark.IsChecked = selected.Contains(card.Path);
+        UpdateControls();
     }
 
     private string Description(SimilarityImage item)
@@ -468,7 +474,6 @@ public partial class SimilarityPage : UserControl
     {
         StopHover();
         thumbnailCancellation?.Cancel();
-        thumbnailCancellation?.Dispose();
         thumbnailCancellation = null;
     }
 

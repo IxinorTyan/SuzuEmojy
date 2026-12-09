@@ -27,14 +27,15 @@ internal static class WindowsUpdateTests
         var transaction = new UpdateTransaction(root);
 
         foreach (var files in new[] { new[] { "data/config.json" }, new[] { "bin/../data/config.json" },
-            new[] { "BIN/" + PortableLayout.Application.ToUpperInvariant() }, new[] { "bin/user.txt" } })
+            new[] { "BIN/" + PortableLayout.Application.ToUpperInvariant() }, new[] { "bin/user.txt" },
+            new[] { "bin/System.Reflection.Unknown.dll" }, new[] { "data/System.Reflection.Metadata.dll" } })
         {
             File.WriteAllBytes(zip, NativeServicesTests.CreatePackage(extra: files));
             Throws<InvalidDataException>(() => transaction.Apply(zip, Hash(zip), "2.0.0", UnexpectedProbe));
             AssertOriginal();
         }
         File.WriteAllBytes(zip, NativeServicesTests.CreatePackage("2.0.1",
-            extra: ["bin/QRCoder.dll", "bin/QRCoder-LICENSE.txt"]));
+            extra: ["bin/QRCoder.dll", "bin/QRCoder-LICENSE.txt", "bin/System.Reflection.Metadata.dll", "bin/System.Collections.Immutable.dll"]));
         Throws<InvalidDataException>(() => transaction.Apply(zip, Hash(zip), "2.0.2", UnexpectedProbe));
         Throws<InvalidDataException>(() => transaction.Apply(zip, new string('0', 64), "2.0.1", UnexpectedProbe));
         AssertOriginal();
@@ -64,7 +65,8 @@ internal static class WindowsUpdateTests
         Check(!Directory.Exists(work) && File.ReadAllText(launcher) == "stable launcher" &&
             File.ReadAllText(config) == "user config" && File.ReadAllText(extra) == "unmanaged" &&
             File.Exists(Path.Combine(bin, PortableLayout.Updater)) && File.Exists(Path.Combine(bin, "QRCoder.dll")) &&
-            File.Exists(Path.Combine(bin, "QRCoder-LICENSE.txt")), "Only managed bin files may change.");
+            File.Exists(Path.Combine(bin, "QRCoder-LICENSE.txt")) && File.Exists(Path.Combine(bin, "System.Reflection.Metadata.dll")) &&
+            File.Exists(Path.Combine(bin, "System.Collections.Immutable.dll")), "Only managed bin files may change.");
 
         void AssertOriginal() => Check(!Directory.Exists(work) && File.ReadAllText(original) == "old program" &&
             File.ReadAllText(launcher) == "stable launcher" && File.ReadAllText(config) == "user config" &&

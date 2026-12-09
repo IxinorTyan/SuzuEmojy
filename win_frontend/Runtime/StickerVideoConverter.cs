@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -69,20 +70,43 @@ internal static class StickerVideoConverter
         }
     }
 
-    internal static Task Convert(string ffmpeg, string source, string target, string format, CancellationToken token, int maxSize)
+    private static async Task Convert(string ffmpeg, string source, string target, string format, CancellationToken token, int maxSize)
     {
+        // With nearest rounding, a duration below 100 ms yields fewer than two 15-fps frames.
+        bool shortClip = format == "gif" && await IsShortClip(ffmpeg, source, target, token).ConfigureAwait(false);
+        string sampling = shortClip ? "" : "fps=15,";
+        string[] timing = shortClip ? ["-fps_mode", "passthrough"] : [];
         string[] args = format switch
         {
             "png" => ["-frames:v", "1", "-pix_fmt", "rgba", "-c:v", "png"],
-            "gif" => ["-filter_complex", $"format=rgba,fps=15,scale={maxSize}:{maxSize}:force_original_aspect_ratio=decrease:flags=lanczos," +
+            "gif" => ["-filter_complex", $"format=rgba,{sampling}scale={maxSize}:{maxSize}:force_original_aspect_ratio=decrease:flags=lanczos," +
                 "split[frames][palette_source];[palette_source]palettegen=reserve_transparent=1:transparency_color=black[palette];" +
-                "[frames][palette]paletteuse=alpha_threshold=128:diff_mode=rectangle", "-loop", "0", "-gifflags", "+transdiff", "-f", "gif"],
+                "[frames][palette]paletteuse=alpha_threshold=128:diff_mode=rectangle", .. timing,
+                "-loop", "0", "-gifflags", "+transdiff", "-f", "gif"],
             _ => throw new ArgumentException("Unsupported output format.")
         };
-        return Run(ffmpeg, source, target, args, token);
+        await Run(ffmpeg, source, target, args, token).ConfigureAwait(false);
     }
 
-    internal static async Task<bool> SingleFrame(string ffmpeg, string source, string folder, CancellationToken token)
+    private static async Task<bool> IsShortClip(string ffmpeg, string source, string target, CancellationToken token)
+    {
+        var probe = Path.Combine(Path.GetDirectoryName(target)!, "duration.png");
+        try
+        {
+            // Observe decoded timestamps rather than optional WebM duration metadata. Stop well past the cutoff.
+            string progress = await Run(ffmpeg, source, probe,
+                ["-t", "0.2", "-fps_mode", "passthrough", "-pix_fmt", "rgba", "-c:v", "png", "-update", "1"],
+                token, reportTime: true).ConfigureAwait(false);
+            const string key = "out_time_us=";
+            string? time = progress.Split('\n').LastOrDefault(line => line.StartsWith(key, StringComparison.Ordinal));
+            if (time is null || !long.TryParse(time.Substring(key.Length).TrimEnd('\r'), NumberStyles.None,
+                CultureInfo.InvariantCulture, out long duration)) throw new IOException("无法读取 WebM 帧时长");
+            return duration < 100_000;
+        }
+        finally { RuntimePrimitives.DiscardTemporaryFile(probe); }
+    }
+
+    private static async Task<bool> SingleFrame(string ffmpeg, string source, string folder, CancellationToken token)
     {
         await Run(ffmpeg, source, Path.Combine(folder, "%02d.png"),
             ["-frames:v", "2", "-fps_mode", "passthrough", "-pix_fmt", "rgba", "-c:v", "png"], token).ConfigureAwait(false);
@@ -90,12 +114,14 @@ internal static class StickerVideoConverter
         return !File.Exists(Path.Combine(folder, "02.png"));
     }
 
-    private static async Task Run(string ffmpeg, string source, string target, string[] options, CancellationToken token)
+    private static async Task<string> Run(string ffmpeg, string source, string target, string[] options, CancellationToken token,
+        bool reportTime = false)
     {
         token.ThrowIfCancellationRequested();
+        string[] report = reportTime ? ["-nostats", "-progress", "pipe:1"] : [];
         string[] arguments = ["-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            "-protocol_whitelist", "file,pipe", "-f", "matroska", "-c:v", "libvpx-vp9", "-i", source, "-an", .. options, target];
-        var setup = new ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true };
+            .. report, "-protocol_whitelist", "file,pipe", "-f", "matroska", "-c:v", "libvpx-vp9", "-i", source, "-an", .. options, target];
+        var setup = new ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = reportTime };
 #if NETFRAMEWORK
         setup.Arguments = string.Join(" ", arguments.Select(WindowsCommandLine.QuoteArgument));
 #else
@@ -104,6 +130,7 @@ internal static class StickerVideoConverter
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         using var process = Process.Start(setup) ?? throw new IOException("无法启动 FFmpeg");
+        var stdout = reportTime ? process.StandardOutput.ReadToEndAsync() : Task.FromResult("");
         try { await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false); }
         catch (OperationCanceledException)
         {
@@ -114,5 +141,6 @@ internal static class StickerVideoConverter
             throw new IOException("贴纸转换超时");
         }
         if (process.ExitCode != 0) throw new IOException("无法转换 WebM 贴纸");
+        return await stdout.ConfigureAwait(false);
     }
 }

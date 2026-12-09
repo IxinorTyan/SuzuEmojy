@@ -7,6 +7,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
 using SuzuEmojy.Windows;
 
 internal static class NativeMigrationBoundaryTests
@@ -14,6 +15,35 @@ internal static class NativeMigrationBoundaryTests
     private const string StaticWebp = "UklGRjgAAABXRUJQVlA4TCsAAAAvAgAAEBcgEG1TNarDXCCbhnafUCIQoChOWmK/kCDht9XhQdX6j5JE9D8AAA==";
     private const string AnimatedWebp = "UklGRp4AAABXRUJQVlA4WAoAAAASAAAAAgAAAAAAQU5JTQYAAAAAAAAAAgBBTk1GQAAAAAAAAAAAAAIAAAAAAFoAAAJWUDhMJwAAAC8CAAAQFyAQSHFcsywQSHFCmywQSPLcY34hQcJvq8MDqv5Rkoj+BwBBTk1GKgAAAAAAAAAAAAIAAAAAAJYAAABWUDhMEQAAAC8CAAAAB1CUktWj/4GI6H8AAA==";
     private const string Tgs = "H4sIAAAAAAAC/31R0QqDMAz8lZJnEauujv2K+FCcokxmUdkm0n9f0lqnqIPSXu+Sa5JO8IIbg4uf+DF4DMoOryJAVCtEBFrlqDeBGEHlQCPHouvxlk4wjHgSWT/viPixRz/M1IPSJmjNLh1JiUGgEXY7wdByR6cIaGUk93sZ/TzmNhOkliDugrD8Ocd0w4XHopBMkSmIia8rxhb9oQw/ipAYZ0ju9UoUySKKRKNq3xHLQz9bnWnTQCVVsZ4odDlsat70fdo0evIwOxukrcTYlw3Z5wcWdqzoY2z+fhTXVP8XJPybQE0CAAA=";
+    // Synthetic transparent VP9, two different 10 ms frames (below one 15-fps interval).
+    private const string ShortWebm = "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAPpEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggEoTbuMU6uEHFO7a1OsggPT7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjIuMTIuMTAwV0GNTGF2ZjYyLjEyLjEwMESJiEA0AAAAAAAAFlSua8uuAQAAAAAAAELXgQFzxYhzx15COLab65yBACK1nIN1bmSIgQCGhVZfVlA5g4EBI+ODg5iWgOCUsIEQuoEQmoECU8CBAVWwhFW5gQESVMNnQIBzc6BjwIBnyJpFo4dFTkNPREVSRIeNTGF2ZjYyLjEyLjEwMHNz2mPAi2PFiHPHXkI4tpvrZ8ilRaOHRU5DT0RFUkSHmExhdmM2Mi4yOC4xMDAgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuMDIwMDAwMDAwAB9DtnVCH+eBAKBBIqFA04EAAACCSYNCAADwAPYAOCQcGAAAACAAAGbl////V6fGDef8IApv///0kzDoVkkfA2r8pJWFrmv3////9wz0rfpJyE0jvU3+rc1fpJ73qgOKRFPVJKH//+ubTNEXthCmVYF6wKfwj6dEdwq9bWwdD/Sc5Y16//H5zh0/NuON/W/acSG3//+ubTNEXthCm///5Gcgxg15dblqICvEv////PK+lEVXxPznn9OwECVe2K0GE1//uA0rpQR2vCZ8dK5bH/mPmYVEu5lUcELSOINkbYDikgB1ocmmx+6BAaXCgkmDQgAA8AD2ADgkHBgAAAAgAAAe////+6NPwmn9xDv8I2Cn///9xDvmb38li/7hnwKb///3EO+ZvfyWL/uGfAAAoED0oUDTgQAKAIYAQJLwAQAAAAgAAGzkv///9sn4Nv///mXXdqvTC/284///pMXZFFj0SDHi8HX0X9kEP//8V+3AO0mxCD3Kt6ujJwNqzP07///5n73X90tD9v7P//q70t2KJ0DuDE74Nk1o7DyP/soIe+iOkoxyZk4weVihq0k41////zP3uv7paH7f2f/5MlcOwaveOyg4mQ3f9ogr/tuxPvEGO7mOPS95aIh6htd1Q/+ppIciP+nMBAophKV9uw3yj1tzwr+BlGYAsQVEpxwXM34Zi9RMGHWhmKaW7oEBpZGGAECSnABAAAACAABNlzYAAPuB9hxTu2uRu4+zgQC3iveBAfGCAa7wgQM=";
+
+    internal static async Task CheckShortWebm(string ffmpeg, string output)
+    {
+        var bytes = Convert.FromBase64String(ShortWebm);
+        var token = CancellationToken.None;
+        var gif = await StickerVideoConverter.Webm(ffmpeg, bytes, "gif", token);
+        Require(gif.Format == "gif", "An ultra-short WebM must still become a GIF");
+        CheckAnimation(new MemoryStream(gif.Bytes));
+        var folder = Directory.CreateDirectory(Path.Combine(output, $"short-webm-{Guid.NewGuid():N}")).FullName;
+        var path = Path.Combine(folder, "short.webm");
+        File.WriteAllBytes(path, bytes);
+        var data = Path.Combine(folder, "library");
+        var imported = LocalImageImport.TryRun(data, [path], null, token, null, ffmpeg);
+        Require(imported is { Count: 1, Failed: 0 }, "An ultra-short WebM must import successfully");
+        CheckAnimation(File.OpenRead((await LibrarySnapshot.ReadAsync(data)).Images.Single().Path));
+
+        static void CheckAnimation(Stream source)
+        {
+            using (source)
+            {
+                var decoded = new GifBitmapDecoder(source, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                Require(decoded.Frames.Count == 2 && decoded.Frames.All(frame =>
+                    ((BitmapMetadata)frame.Metadata!).GetQuery("/grctlext/Delay") is ushort delay && delay == 1),
+                    "Both 10 ms frames must survive WebM to GIF conversion");
+            }
+        }
+    }
 
     internal static async Task Webm(string output, string reference, string ffmpeg, string[] paths)
     {
@@ -183,6 +213,7 @@ internal static class NativeMigrationBoundaryTests
         Require(batch is { Count: 2, Failed: 1, LibraryChanged: true, BatchRows.Length: 3 } &&
             batch.BatchRows.Select(row => row.Status).SequenceEqual(new[] { "done", "done", "failed" }) &&
             batch.BatchRows.Where(row => row.Path is not null).Select(row => row.Path).Distinct().Count() == 2, "native ordered TG batch");
+        await CheckTelegramKeepsOriginals(backend, folder, png, token.Token);
         var redirects = 0;
         var redirectFailure = await TelegramStickerOperations.Run(backend, data, baseRequest with { Action = "tg_test_connection" }, token.Token, null,
             new Handler((_, _) =>
@@ -194,6 +225,80 @@ internal static class NativeMigrationBoundaryTests
             }));
         Require(redirectFailure?.Error == TelegramStickerClient.Failure && redirects == 1, "TG must never follow a redirect");
         await CheckHiddenTelegramDefaults(token.Token);
+    }
+
+    private static async Task CheckTelegramKeepsOriginals(string backend, string folder, byte[] png, CancellationToken token)
+    {
+        byte[] webm = [0x1a, 0x45, 0xdf, 0xa3, 0x80];
+        var data = Path.Combine(folder, "originals-library");
+        var output = Directory.CreateDirectory(Path.Combine(folder, "telegram-saves")).FullName;
+        var request = new LibraryCommand("tg_download", Value: "MixedMedia", Kind: "files", OutputFormat: "auto",
+            Destination: output, ZipOutput: true, Items: [new("broken", 0, "", null, true, 512, 512)], BotToken: "1234:synthetic");
+        HttpMessageHandler Transport() => new Handler((_, url) =>
+        {
+            if (url.AbsolutePath.EndsWith("/getStickerSet", StringComparison.Ordinal))
+            {
+                var name = url.Query.Split('=')[1];
+                var bad = new { file_id = "broken", is_video = true };
+                var good = new { file_id = "still", is_video = false };
+                return Json(new { ok = true, result = new { name, title = name,
+                    stickers = name == "OnlyOriginal" ? new[] { bad } : new[] { good, bad } } });
+            }
+            if (url.AbsolutePath.EndsWith("/getFile", StringComparison.Ordinal))
+                return Json(new { ok = true, result = new { file_path = url.Query.EndsWith("=broken", StringComparison.Ordinal)
+                    ? "stickers/source.webm" : "stickers/still.png" } });
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(url.AbsolutePath.EndsWith(".webm", StringComparison.Ordinal) ? webm : png) };
+        });
+        var files = await TelegramStickerOperations.Run(backend, data, request, token, null, Transport());
+        Require(files is { Count: 1, Failed: 0, Destination: not null, Warnings.Length: 1 }, "TG files must save original bytes if conversion fails");
+        using (var zip = ZipFile.OpenRead(files!.Destination!)) CheckBytes(zip, "MixedMedia_001.webm");
+        var packaged = await TelegramStickerOperations.Run(backend, data, request with { Action = "tg_batch_package",
+            Links = ["MixedMedia", "OnlyOriginal"] }, token, null, Transport());
+        Require(packaged is { Count: 2, Failed: 0, BatchRows.Length: 2 }, "TG batch must save both mixed and originals-only ZIPs");
+        for (int i = 0; i < 2; i++)
+        {
+            var row = packaged!.BatchRows![i];
+            Require(row.Status == "done" && row.Message.Contains("originals/"), "TG batch must report retained originals");
+            using var zip = ZipFile.OpenRead(row.Path!);
+            CheckBytes(zip, i == 0 ? "originals/MixedMedia_002.webm" : "originals/OnlyOriginal_001.webm");
+            var manifest = ExchangeV1Archive.Read(zip, token, null);
+            Require(manifest?.Resources.Length == 1 - i, "Original attachments must not be listed as v1 resources");
+        }
+
+        void CheckBytes(ZipArchive zip, string name)
+        {
+            using var source = zip.GetEntry(name)!.Open();
+            using var bytes = new MemoryStream();
+            source.CopyTo(bytes);
+            Require(bytes.ToArray().SequenceEqual(webm), "Original bytes or filename changed");
+        }
+    }
+
+    internal static async Task CheckPackagedTelegramDefaults(bool embedded)
+    {
+        var request = new LibraryCommand("tg_test_connection");
+        var defaults = TelegramConnectionDefaults.Resolve(request, _ => null);
+        if (!embedded)
+        {
+            Require(defaults == ("", ""), "A standard build must not bundle Telegram credentials.");
+            return;
+        }
+        Require(defaults.Token.Length > 0 && defaults.Proxy.Length > 0, "Telegram defaults missing from the packaged application.");
+        int attempts = 0;
+        using var client = TelegramStickerClient.Create(request, out _, new Handler((_, url) =>
+        {
+            if (++attempts == 1)
+            {
+                Require(url.Host == "api.telegram.org", "Bundled Telegram defaults must try the official address first.");
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("{}") };
+            }
+            Require(url.AbsoluteUri == $"{defaults.Proxy.TrimEnd('/')}/bot{defaults.Token}/getMe",
+                "Bundled Telegram defaults were not used for the fallback route.");
+            return Json(new { ok = true, result = new { is_bot = true } });
+        }), _ => null);
+        Require(client is not null, "Bundled Telegram configuration is invalid.");
+        await client!.Check(CancellationToken.None);
+        Require(attempts == 2, "Bundled Telegram fallback was not called.");
     }
 
     private static async Task CheckHiddenTelegramDefaults(CancellationToken token)

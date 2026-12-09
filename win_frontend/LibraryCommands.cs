@@ -16,12 +16,14 @@ internal sealed record LibraryCommand(string Action, string[]? Paths = null, str
     string? Account = null, ExternalSticker[]? Items = null, string? BotToken = null, string? ApiProxy = null,
     string? OutputFormat = null, bool ZipOutput = false, string[]? Links = null, string? CancelFile = null,
     InboxFile[]? InboxFiles = null, string? PackageId = null, string? SourceUrl = null, bool OverwritePackage = false,
-    string? NetworkProxy = null)
+    string? NetworkProxy = null, WeChatDropFile[]? WeChatFiles = null)
 {
     public override string ToString() => Action;
 }
 
 internal sealed record InboxFile(string Name, long Length, long Modified, bool Staged = false);
+internal sealed record WeChatDropFile(string Name, byte[]? Bytes = null, string? Source = null,
+    string? ResourceId = null, string? Account = null, string? Error = null);
 
 internal sealed record SimilarityImage(string Path, int Width, int Height, long Size, int Duration, bool Animated);
 internal sealed record LibraryProgress(string Phase, int Current, int Total, string? Detail, int? Row = null, string? Name = null);
@@ -47,12 +49,19 @@ internal sealed record PreviewAnimation(PreviewFrame[]? Frames, int Plays,
     [property: System.Text.Json.Serialization.JsonIgnore] Controls.PreviewFrames? Native = null);
 internal sealed record PreviewFrame(string Png, int Ms);
 
-internal sealed class LibraryCommands(string repository, string data)
+internal sealed class LibraryCommands(string repository, string data, WeChat.WeChatStickerOperations? wechatOperations = null)
 {
     private readonly SemaphoreSlim serial = new(1);
     private readonly SemaphoreSlim thumbnails = new(1);
     private readonly SemaphoreSlim inspector = new(1);
     private readonly SemaphoreSlim preview = new(1);
+    private readonly WeChat.WeChatStickerOperations wechat = wechatOperations ?? new();
+    internal async Task ReleaseWeChat()
+    {
+        await serial.WaitAsync();
+        try { wechat.Dispose(); }
+        finally { serial.Release(); }
+    }
     private readonly object imageCutover = new();
     private string? preRefurbishImages;
     private Dictionary<string, string>? refurbishedNames;
@@ -166,6 +175,12 @@ internal sealed class LibraryCommands(string repository, string data)
                 return (new(count, 0, 0, null, null, null, null), null);
             }
             var ffmpeg = StickerVideoConverter.Find(repository);
+            if (command.Action.StartsWith("wx_", StringComparison.Ordinal))
+            {
+                var wx = await Task.Run(() => wechat.Run(data, command, ffmpeg, cancellation, progress), cancellation);
+                return (wx, reload && (command.Action is "wx_import" or "wx_drag" ) && wx.Error is null
+                    ? await LibrarySnapshot.ReadAsync(data) : null);
+            }
             if (command.Action == "import_link")
             {
                 var linked = await LinkedImageImport.TryRun(data, command, cancellation, progress, ffmpeg: ffmpeg) ?? Unavailable;

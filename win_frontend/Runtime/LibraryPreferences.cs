@@ -58,7 +58,7 @@ internal static class LibraryPreferences
         "always_on_top" or "hide_main_after_paste" or "show_setting_button" or "show_multi_select_button"
             or "convert_static_to_gif" or "sidebar_is_grid_mode" or "use_system_font" or "show_sidebar_tooltip" or "disable_animations" => value is bool,
         "global_hotkey" or "quick_panel_hotkey" => value is string { Length: <= 60 },
-        "qq_data_path" or "qq_save_path" or "tg_save_path" or "tg_batch_save_path" =>
+        "wechat_data_path" or "wechat_save_path" or "qq_data_path" or "qq_save_path" or "tg_save_path" or "tg_batch_save_path" =>
             value is string { Length: > 0 and <= 32767 } path && RuntimePrimitives.IsAbsolutePath(path),
         _ => value is int n && (key switch
         {

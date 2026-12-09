@@ -10,13 +10,15 @@ namespace SuzuEmojy.Windows.Controls;
 // One extent for scrolling, with only the intersecting cards realized. Layout is
 // rebuilt only when data/width changes; scrolling searches each column by Y.
 internal sealed class VirtualMasonry<T>(FluentScrollViewer scroll, Canvas surface,
-    Func<T, double> aspect, Func<T, FrameworkElement> make)
+    Func<T, double> aspect, Func<T, FrameworkElement> make, Func<T, bool>? fullWidth = null,
+    double targetWidth = 134, double cardChrome = 38)
 {
-    private const double Gap = 10, TargetWidth = 134, Overscan = 100;
+    private const double Gap = 10, Overscan = 100, HeadingHeight = 26;
     private record struct Placement(int Index, Rect Bounds);
     private readonly Dictionary<int, FrameworkElement> live = new();
     private IReadOnlyList<T> items = [];
     private List<Placement>[] columns = [];
+    private Rect[] itemBounds = [];
     private int[] lastViewport = [];
     private DispatcherOperation? render;
     private double lastWidth = -1;
@@ -40,7 +42,12 @@ internal sealed class VirtualMasonry<T>(FluentScrollViewer scroll, Canvas surfac
         live.Clear();
         lastViewport = [];
         lastWidth = -1;
-        if (items.Count == 0) surface.Height = 0;
+        if (items.Count == 0)
+        {
+            itemBounds = [];
+            columns = [];
+            surface.Height = 0;
+        }
         Schedule();
     }
 
@@ -58,21 +65,48 @@ internal sealed class VirtualMasonry<T>(FluentScrollViewer scroll, Canvas surfac
 
     private void ArrangeColumns(double width)
     {
-        int count = Math.Max(1, (int)((width + Gap) / (TargetWidth + Gap)));
+        int count = Math.Max(1, (int)((width + Gap) / (targetWidth + Gap)));
         double cellWidth = Math.Max(1, (width - (count - 1) * Gap) / count);
-        columns = Enumerable.Range(0, count).Select(_ => new List<Placement>()).ToArray();
+        columns = Enumerable.Range(0, count + (fullWidth is null ? 0 : 1)).Select(_ => new List<Placement>()).ToArray();
+        itemBounds = new Rect[items.Count];
         var heights = new double[count];
         for (int index = 0; index < items.Count; index++)
         {
+            if (fullWidth?.Invoke(items[index]) == true)
+            {
+                var heading = new Rect(0, heights.Max(), width, HeadingHeight);
+                columns[count].Add(new(index, heading));
+                itemBounds[index] = heading;
+                for (int i = 0; i < count; i++) heights[i] = heading.Bottom;
+                continue;
+            }
             int shortest = 0;
             for (int i = 1; i < count; i++)
                 if (heights[i] < heights[shortest]) shortest = i;
-            double height = RuntimePrimitives.Clamp((cellWidth - 14) * aspect(items[index]), 62, 250) + 38;
+            double height = RuntimePrimitives.Clamp((cellWidth - 14) * aspect(items[index]), 62, 250) + cardChrome;
             var bounds = new Rect(shortest * (cellWidth + Gap), heights[shortest], cellWidth, height);
             columns[shortest].Add(new(index, bounds));
+            itemBounds[index] = bounds;
             heights[shortest] = bounds.Bottom + Gap;
         }
         surface.Height = heights.Max();
+    }
+
+    internal FrameworkElement? Reveal(int index)
+    {
+        scroll.UpdateLayout();
+        Render();
+        if (index < 0 || index >= itemBounds.Length || scroll.ViewportHeight <= 0) return null;
+        var bounds = itemBounds[index];
+        double top = scroll.VerticalOffset, height = scroll.ViewportHeight;
+        if (bounds.Top < top || bounds.Bottom > top + height)
+        {
+            scroll.CancelScrollMotion();
+            scroll.ScrollToVerticalOffset(bounds.Top < top || bounds.Height >= height ? bounds.Top : bounds.Bottom - height);
+            scroll.UpdateLayout();
+            Render();
+        }
+        return live.GetValueOrDefault(index);
     }
 
     private void Render()
@@ -159,5 +193,6 @@ internal sealed class VirtualMasonry<T>(FluentScrollViewer scroll, Canvas surfac
         live.Clear();
         items = [];
         columns = [];
+        itemBounds = [];
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -82,7 +83,8 @@ internal static class TelegramStickerOperations
             return Empty with { Error = request.Kind == "files" ? "请选择图库以外的目录" : "下载方式无效" };
         var items = Choices(request.Items);
         using var stage = new StickerStaging();
-        var files = await Fetch(repository, client, items, format, stage, token, progress).ConfigureAwait(false);
+        var keptOriginals = library ? null : new ConcurrentDictionary<int, string>();
+        var files = await Fetch(repository, client, items, format, stage, token, progress, keptOriginals).ConfigureAwait(false);
         int failed = files.Count(file => file is null);
         if (library)
         {
@@ -93,6 +95,7 @@ internal static class TelegramStickerOperations
                 LibraryChanged = result.Count + result.Skipped > 0 };
         }
         var exported = new List<string>();
+        var warnings = new List<string>();
         for (int i = 0; i < files.Length; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -102,6 +105,8 @@ internal static class TelegramStickerOperations
                 var label = $"{name}_{items[i].Index + 1:000}{Path.GetExtension(source)}";
                 using var input = File.OpenRead(source);
                 exported.Add(UniqueStickerFile.Write(target!, label, output => UniqueStickerFile.Copy(input, output, token), token));
+                if (keptOriginals!.TryGetValue(items[i].Index, out var extension))
+                    warnings.Add($"贴纸 #{items[i].Index + 1} 转码失败，已保存原文件（.{extension}）");
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { failed++; }
         }
@@ -122,9 +127,9 @@ internal static class TelegramStickerOperations
                 }, token);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            { return Empty with { Count = exported.Count, Failed = failed, Destination = target, Warnings = ["ZIP 打包失败"] }; }
+            { return Empty with { Count = exported.Count, Failed = failed, Destination = target, Warnings = [.. warnings, "ZIP 打包失败"] }; }
         }
-        return Empty with { Count = exported.Count, Failed = failed, Destination = destination };
+        return Empty with { Count = exported.Count, Failed = failed, Destination = destination, Warnings = warnings.ToArray() };
     }
 
     private static async Task<LibraryResult?> Single(string repository, string data, TelegramStickerClient client, LibraryCommand request,
@@ -149,23 +154,29 @@ internal static class TelegramStickerOperations
         string?[] files = await Fetch(repository, client, items, "original", stage, token, progress).ConfigureAwait(false);
         var warnings = items.Where((_, index) => files[index] is null).Select(item => $"贴纸 #{item.Index + 1} 获取失败").ToArray();
         if (files.Length == warnings.Length) return Empty with { Error = "没有可导出的贴纸，所有贴纸均获取失败。", Warnings = warnings };
+        var unconverted = new List<string>();
         var imported = await Task.Run(() => LocalImageImport.TryRun(data, files.OfType<string>().ToArray(), category, token, progress,
-            StickerVideoConverter.Find(repository)), token)
+            StickerVideoConverter.Find(repository), rejected: unconverted.Add), token)
             .ConfigureAwait(false);
         if (imported is null) return null;
         bool changed = imported.Count + imported.Skipped > 0;
         if (imported.Cancelled > 0 || token.IsCancellationRequested) return imported with { LibraryChanged = changed, Cancelled = 1 };
-        if (imported.Failed != 0) return imported with { Error = $"{imported.Failed} 张贴纸入库失败，未导出资源包。", LibraryChanged = changed };
+        var originals = unconverted.ToHashSet(StringComparer.Ordinal);
+        var attachments = files.Select((path, i) => (path, i)).Where(file => file.path is not null && originals.Contains(file.path))
+            .Select(file => ($"{name}_{items[file.i].Index + 1:000}{Path.GetExtension(file.path)}", file.path!)).ToArray();
         var temp = Path.Combine(target, $".suzu-tg-{Guid.NewGuid():N}.zip");
         try
         {
             var exported = await Task.Run(() => ExchangeV1Export.TryRun(data, temp, [category], token,
-                new PackageProgress(progress), category, request.SourceUrl), token).ConfigureAwait(false);
+                new PackageProgress(progress), category, request.SourceUrl, telegramOriginals: attachments), token).ConfigureAwait(false);
             if (exported is null) return imported with { Error = "无法导出资源包，请检查所选目录后重试。", LibraryChanged = changed };
-            if (exported.Count == 0) return imported with { Error = "分类夹中没有可导出的资源。", LibraryChanged = changed };
+            if (exported.Count == 0 && unconverted.Count == 0)
+                return imported with { Error = "分类夹中没有可导出的资源。", LibraryChanged = changed };
             if (ExistingOutput(output) != existing || !RuntimePrimitives.CommitFile(temp, output, overwrite: existing is not null, token))
                 return imported with { Error = "同名资源包已变化，未覆盖。", LibraryChanged = changed };
-            return imported with { Destination = output, Warnings = warnings, Failed = warnings.Length, LibraryChanged = changed };
+            string[] details = unconverted.Count == 0 ? warnings : [.. warnings,
+                $"{unconverted.Count} 张贴纸未能入库，原文件已保存在 ZIP 的 originals/ 目录。"];
+            return imported with { Destination = output, Warnings = details, Failed = warnings.Length, LibraryChanged = changed };
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         { return imported with { Cancelled = 1, LibraryChanged = changed }; }
@@ -268,7 +279,8 @@ internal static class TelegramStickerOperations
     }
 
     private static Task<string?[]> Fetch(string repository, TelegramStickerClient client, ExternalSticker[] items,
-        string format, StickerStaging stage, CancellationToken token, IProgress<LibraryProgress>? progress)
+        string format, StickerStaging stage, CancellationToken token, IProgress<LibraryProgress>? progress,
+        ConcurrentDictionary<int, string>? keptOriginals = null)
     {
         return Map(items, 3, "download", Work, token, progress);
 
@@ -276,8 +288,17 @@ internal static class TelegramStickerOperations
         {
             var asset = await client.Download(item.Id, cancel).ConfigureAwait(false);
             if (!Formats.Contains(asset.Format)) return null;
-            var selectedFormat = format == "auto" ? item.Animated || IsApng(asset) ? "gif" : "png" : format;
-            asset = await ConvertAsset(repository, asset, selectedFormat, cancel).ConfigureAwait(false);
+            try
+            {
+                var selectedFormat = format == "auto" ? item.Animated || IsApng(asset) ? "gif" : "png" : format;
+                asset = await ConvertAsset(repository, asset, selectedFormat, cancel).ConfigureAwait(false);
+            }
+            catch (Exception error) when (keptOriginals is not null && error is (IOException or ArgumentException or
+                NotSupportedException or FormatException or InvalidOperationException or
+                System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception))
+            {
+                keptOriginals[item.Index] = asset.Format;
+            }
             cancel.ThrowIfCancellationRequested();
             return stage.Write(item.Index, asset);
         }
@@ -393,7 +414,7 @@ internal static class TelegramStickerOperations
     private sealed class StickerStaging : IDisposable
     {
         private readonly string folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"suzu-tg-{Guid.NewGuid():N}")).FullName;
-        private readonly System.Collections.Concurrent.ConcurrentBag<string> files = new();
+        private readonly ConcurrentBag<string> files = new();
         internal string Write(int index, TelegramStickerClient.Asset asset)
         {
             var path = Path.Combine(folder, $"{index}.{asset.Format}");

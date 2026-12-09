@@ -134,10 +134,12 @@ internal static class Program
             };
             return app.Run();
         }
-        if (args is ["--package-smoke", var package, var smoke])
+        if (args is ["--package-smoke", _, _] or ["--package-smoke", _, _, "--embedded-telegram-defaults"])
         {
             try
             {
+                var package = args[1];
+                var smoke = args[2];
                 WindowsInstanceTests.Run();
                 var install = CheckInstallLayout(package);
                 Require(install.Launcher is not null, "The ZIP must have the layered portable layout.");
@@ -158,7 +160,10 @@ internal static class Program
                 if (!ffmpeg.WaitForExit(5000)) { ffmpeg.Kill(); throw new TimeoutException("FFmpeg did not start."); }
                 Require(ffmpeg.ExitCode == 0 && version.GetAwaiter().GetResult().StartsWith("ffmpeg version ", StringComparison.Ordinal),
                     "The converter failed to start without external dependencies.");
+                NativeMigrationBoundaryTests.CheckPackagedTelegramDefaults(args.Length == 4).GetAwaiter().GetResult();
                 NativeMigrationBoundaryTests.Run(smoke, install).GetAwaiter().GetResult();
+                NativeMigrationBoundaryTests.CheckShortWebm(StickerVideoConverter.Find(package)!, smoke).GetAwaiter().GetResult();
+                WeChatPeImageTests.Check();
                 NativeExchangeTests.Run(smoke).GetAwaiter().GetResult();
                 NativeApngTests.CheckTelegram().GetAwaiter().GetResult();
                 Console.WriteLine("Native package smoke passed.");
@@ -186,16 +191,19 @@ internal static class Program
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }
-        if (args is ["--native-edits", var output])
+        if (args is ["--native-edits" or "--native-media-tests", var output])
         {
             try
             {
-                NativeEditTests.Run(output).GetAwaiter().GetResult();
-                NativeApngTests.Run(output).GetAwaiter().GetResult();
-                NativeIdentityTests.CheckWarmup(output).GetAwaiter().GetResult();
-                NativeIdentityTests.Run(output);
-                NativeExchangeTests.Run(output).GetAwaiter().GetResult();
-                LanSyncTests.Run(output).GetAwaiter().GetResult();
+                if (args[0] == "--native-edits")
+                {
+                    NativeEditTests.Run(output).GetAwaiter().GetResult();
+                    NativeApngTests.Run(output).GetAwaiter().GetResult();
+                    NativeIdentityTests.CheckWarmup(output).GetAwaiter().GetResult();
+                    NativeIdentityTests.Run(output);
+                    NativeExchangeTests.Run(output).GetAwaiter().GetResult();
+                    LanSyncTests.Run(output).GetAwaiter().GetResult();
+                }
                 NativeMediaTests.Run(output).GetAwaiter().GetResult();
                 NativeImportTests.Run(output).GetAwaiter().GetResult();
                 NativeDeletionTests.Run(output).GetAwaiter().GetResult();
@@ -221,12 +229,33 @@ internal static class Program
             try { NativeIdentityTests.CheckAndroid(directory); return 0; }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }
+        if (args is ["--wechat-ui", var wechatRepository, var wechatData])
+        {
+            var ui = new Application();
+            ui.Startup += async (_, _) =>
+            {
+                var window = new MainWindow(await LibrarySnapshot.ReadAsync(wechatData),
+                    commands: new LibraryCommands(wechatRepository, wechatData));
+                ui.MainWindow = window;
+                Directory.CreateDirectory(wechatData);
+                window.WeChatOleDiagnostics = message => File.AppendAllText(Path.Combine(wechatData, "ole-formats.log"), message + Environment.NewLine);
+                window.Show();
+            };
+            return ui.Run();
+        }
+        if (args is ["--wechat-pe-tests", var wechatModule, var wechatLayoutReference, var wechatLayoutOutput])
+        {
+            try { WeChatPeImageTests.VerifyLayout(wechatModule, wechatLayoutReference, wechatLayoutOutput); return 0; }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
         bool fluentInput = args is ["--fluent-input-tests"];
+        bool wechat = args is ["--wechat-tests" or "--wechat-real-tests" or "--wechat-native-live", _, _] or ["--wechat-native-replay", _, _, _];
+        bool similarityPage = args is ["--similarity-page-tests", _, _];
         bool longGallery = args is [_, _, _, "--long-gallery"];
         bool galleryInteractions = args is [_, _, _, "--gallery-interactions"];
-        if (args.Length != 3 && !fluentInput && !longGallery && !galleryInteractions)
+        if (args.Length != 3 && !fluentInput && !longGallery && !galleryInteractions && !wechat)
         {
-            Console.Error.WriteLine("Usage: SuzuEmojy.Windows.Tests <repo> <fixture-data> <output-directory> [--long-gallery|--gallery-interactions] | --fluent-input-tests");
+            Console.Error.WriteLine("Usage: SuzuEmojy.Windows.Tests <repo> <fixture-data> <output-directory> [--long-gallery|--gallery-interactions] | --fluent-input-tests | --similarity-page-tests <repo> <output-directory>");
             return 2;
         }
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -235,7 +264,10 @@ internal static class Program
             int code = 0;
             try
             {
-                if (fluentInput)
+                if (args is ["--wechat-native-replay", _, _, _]) await WeChatTests.NativeReplay(args[1], args[2], args[3]);
+                else if (args is ["--wechat-native-live", _, _]) await WeChatTests.NativeLive(args[1], args[2]);
+                else if (wechat) await WeChatTests.Run(args[1], args[2], args[0] == "--wechat-real-tests");
+                else if (fluentInput)
                 {
                     DesktopTests.Run();
                     await FluentInputTests.Run();
@@ -243,6 +275,14 @@ internal static class Program
                     await CheckQuickPanelTransitions();
                     await CheckCategoryBatchDeletion();
                     Console.WriteLine("Fluent input tests passed.");
+                }
+                else if (similarityPage)
+                {
+                    var output = Path.GetFullPath(args[2]);
+                    var root = Path.Combine(output, $"similarity-source-{Guid.NewGuid():N}");
+                    NativeGalleryFixture.Create(root, 120, dark: false);
+                    await CheckSimilarityPage(await LibrarySnapshot.ReadAsync(Path.Combine(root, "data")), args[1], output);
+                    Console.WriteLine("Similarity waterfall tests passed.");
                 }
                 else if (longGallery) await CheckLongGallery(args);
                 else if (galleryInteractions)
@@ -1238,7 +1278,7 @@ internal static class Program
             "About must show its version without network, shell or clipboard calls.");
         page.OpenProject.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         page.CopyGroup.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Require(opened == DesktopLinks.Project && copied == "834586488" && page.Credits.Children.Count == 3,
+        Require(opened == DesktopLinks.Project && copied == "834586488" && page.Credits.Children.Count == 4,
             "The legacy project, group or credits entry is missing.");
         page.CheckUpdate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Require(called == 1 && !page.CheckUpdate.IsEnabled, "An update check must be explicit and not reentrant.");
@@ -1390,7 +1430,7 @@ internal static class Program
         var library = await LibrarySnapshot.ReadAsync(data);
         var window = new MainWindow(library, offscreen: true, commands: commands);
         void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        async Task Until(Func<bool> ready)
+        async Task Until(Func<bool> ready, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(ready))] string expectation = "")
         {
             var started = Stopwatch.StartNew();
             while (!ready() && started.Elapsed < TimeSpan.FromSeconds(12))
@@ -1398,7 +1438,7 @@ internal static class Program
                 Layout(window);
                 await Task.Delay(20);
             }
-            Require(ready(), "Similarity workspace did not settle.");
+            Require(ready(), $"Similarity workspace did not settle: {expectation}");
         }
         try
         {
@@ -1425,36 +1465,50 @@ internal static class Program
                 "Cancel must return control without mutating the library.");
             await page.ScanResults(rematching: false);
             Layout(window);
-            Require(page.Status.Text.Contains("2 组") && page.PageNumber.Text == "1 / 2" &&
-                page.Results.Children.OfType<WrapPanel>().Single().Children.Count == 36 && !page.DeleteSelection.IsEnabled,
-                $"Real scanner must show bounded pages, with nothing selected: {page.Status.Text}");
+            await Until(() => Cards(page).Any() && page.ResultScroll.ScrollableHeight > 0);
+            Require(page.Status.Text.Contains("2 组") && page.ResultScroll.ScrollableHeight > 0 &&
+                Cards(page).Count() < 36 && page.Results.Children.OfType<TextBlock>().First().Text.Contains("相似组 1") && !page.DeleteSelection.IsEnabled,
+                $"Real scanner must show a virtualized, grouped waterfall with nothing selected: {page.Status.Text}");
             await Until(() => Thumbnails(page).All(image => image.Source is not null));
             SavePng(window.Root, 860, 640, Path.Combine(output, "wpf-similarity-results.png"));
 
-            var cards = page.Results.Children.OfType<WrapPanel>().Single();
-            var last = (StackPanel)((Border)cards.Children[^1]).Child;
-            Click((Button)last.Children[0]);
+            page.ResultScroll.ScrollToBottom();
+            await Until(() => Card(page, "still-35.png") is not null && Card(page, "motion-0.gif") is not null);
+            Require(Card(page, "still-00.png") is null && page.Results.Children.OfType<TextBlock>().Single().Text.Contains("相似组 2"),
+                "Scrolling must reach the next group without keeping distant cards realized.");
+            page.ResultScroll.ScrollToTop();
+            await Until(() => Card(page, "still-00.png") is not null && Card(page, "motion-0.gif") is null);
+            Click(Card(page, "still-00.png")!.Preview);
             Require(page.Inspector.Visibility == Visibility.Visible && window.Pages.Heading.Text == "相似图片预览" &&
-                page.PictureDetails.Text.Contains("still-35.png"), "Clicking a card must open the in-page inspector.");
+                page.PictureDetails.Text.Contains("still-00.png"), "Clicking a card must open the in-page inspector.");
+            for (int i = 0; i < 35; i++) Click(page.NextPicture);
+            Require(page.PictureDetails.Text.Contains("still-35.png"), "Inspector must reach results that are not on screen.");
             Click(page.NextPicture);
             Require(page.PictureDetails.Text.Contains("相似组 2") && page.PictureDetails.Text.Contains("motion-0.gif") &&
-                page.PictureDetails.Text.Contains("0.36 s"), "Inspector navigation must cross group and page boundaries with metadata.");
+                page.PictureDetails.Text.Contains("0.36 s"), "Inspector navigation must cross group boundaries with metadata.");
             await Until(() => page.LargePicture.Source is not null);
             SavePng(window.Root, 860, 640, Path.Combine(output, "wpf-similarity-inspector.png"));
             page.MarkPicture.IsChecked = true;
             Click(window.Pages.Back);
-            Require(window.Pages.Page == page && page.PageNumber.Text == "2 / 2" && page.DeleteSelection.IsEnabled,
-                "Back from the inspector must restore the current page and preserve its selection.");
-            Click(page.PreviousPage);
-            Require(page.DeleteSelection.IsEnabled && page.PageNumber.Text == "1 / 2", "Selection must survive changing result pages.");
+            await Until(() => page.ResultScroll.VerticalOffset > 0 && Card(page, "motion-0.gif")?.Mark.IsChecked == true);
+            Require(window.Pages.Page == page && page.DeleteSelection.IsEnabled,
+                "Back from the inspector must reveal the current card and preserve its selection.");
+            page.ResultScroll.ScrollToTop();
+            await Until(() => Card(page, "still-00.png") is not null && Card(page, "motion-0.gif") is null);
+            Require(page.DeleteSelection.IsEnabled, "Selection must survive scrolling the marked card out of view.");
+            page.ResultScroll.ScrollToBottom();
+            await Until(() => Card(page, "motion-0.gif")?.Mark.IsChecked == true);
+            Click(page.ClearSelection);
+            Require(Card(page, "motion-0.gif")?.Mark.IsChecked == false && page.ResultScroll.VerticalOffset > 0,
+                "Clearing selection must not reset the scroll position.");
+            Card(page, "motion-0.gif")!.Mark.IsChecked = true;
             page.Threshold.Value = 5;
             await Until(() => !page.IsScanning && !page.DeleteSelection.IsEnabled && page.Status.Text.StartsWith("扫描完成"));
-            Require(page.ThresholdValue.Text == "5" && page.PageNumber.Text == "1 / 2", "Changing the threshold must rematch in place.");
+            await Until(() => page.ThresholdValue.Text == "5" && page.ResultScroll.VerticalOffset == 0);
 
-            Click(page.NextPage);
-            var motion = page.Results.Children.OfType<WrapPanel>().Single();
-            var motionCard = (StackPanel)((Border)motion.Children[0]).Child;
-            ((CheckBox)motionCard.Children[2]).IsChecked = true;
+            page.ResultScroll.ScrollToBottom();
+            await Until(() => Card(page, "motion-0.gif") is not null);
+            Card(page, "motion-0.gif")!.Mark.IsChecked = true;
             Click(page.DeleteSelection);
             Require(page.DeleteConfirmation.Visibility == Visibility.Visible && File.Exists(Path.Combine(images, "motion-0.gif")),
                 "Opening confirmation alone must never delete an image.");
@@ -1481,9 +1535,11 @@ internal static class Program
         }
         finally { window.Close(); }
 
-        static System.Collections.Generic.IEnumerable<Image> Thumbnails(SimilarityPage page) => page.Results.Children.OfType<WrapPanel>()
-            .SelectMany(wrap => wrap.Children.OfType<Border>()).Select(card => (StackPanel)card.Child)
-            .Select(card => ((Grid)((Button)card.Children[0]).Content).Children.OfType<Image>().Single());
+        static System.Collections.Generic.IEnumerable<SimilarityPage.ResultCard> Cards(SimilarityPage page) =>
+            page.Results.Children.OfType<SimilarityPage.ResultCard>();
+        static SimilarityPage.ResultCard? Card(SimilarityPage page, string name) =>
+            Cards(page).FirstOrDefault(card => Path.GetFileName(card.Path) == name);
+        static System.Collections.Generic.IEnumerable<Image> Thumbnails(SimilarityPage page) => Cards(page).Select(card => card.Picture);
     }
 
     private static void CheckStickerPreview(MainWindow window, LibrarySnapshot library, string output)
@@ -2865,19 +2921,19 @@ internal static class Program
         var actions = cards.Select(card => ((Grid)card.Child).Children.OfType<Button>().Single()).ToArray();
         Require(actions.All(action => action.IsEnabled) && actions.Select(System.Windows.Automation.AutomationProperties.GetName)
             .SequenceEqual(new[] { "导入资源包", "导出全部资源包", "导出指定分类夹", "按分类夹分别导出", "资源包切割分卷", "局域网同步", "导入图片", "导入目录",
-                "扫描 QQ 聊天表情", "下载 TG 贴纸" }),
+                "扫描 QQ 聊天表情", "扫描微信聊天表情", "下载 TG 贴纸" }),
             "The exchange page lost a package, local file, or external source entry point.");
         SavePng(window.Root, 860, 640, Path.Combine(output, "wpf-exchange-page.png"));
         Layout(window, width: 400);
         Layout(window, width: 400);
         Require(actions.All(action => Grid.GetRow(action) == 1), "Narrow exchange cards should wrap the action below the title.");
-        foreach (var (action, title) in new[] { (actions[^2], "扫描 QQ 聊天表情"), (actions[^1], "下载 TG 贴纸") })
+        foreach (var (action, title) in new[] { (actions[^3], "扫描 QQ 聊天表情"), (actions[^2], "扫描微信聊天表情"), (actions[^1], "下载 TG 贴纸") })
         {
             action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Layout(window);
             Require(window.Pages.Page is ExternalStickerPage && window.Pages.Heading.Text == title,
                 "External source must open as a subpage using the shared page host.");
-            SavePng(window.Root, 860, 640, Path.Combine(output, title.Contains("QQ") ? "wpf-qq-page.png" : "wpf-tg-page.png"));
+            SavePng(window.Root, 860, 640, Path.Combine(output, title.Contains("QQ") ? "wpf-qq-page.png" : title.Contains("微信") ? "wpf-wechat-page.png" : "wpf-tg-page.png"));
             if (title == "下载 TG 贴纸")
             {
                 var source = (ExternalStickerPage)window.Pages.Page!;

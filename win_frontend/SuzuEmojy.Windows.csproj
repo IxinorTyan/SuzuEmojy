@@ -7,7 +7,7 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
-    <Version>2.0.4</Version>
+    <Version>2.1.0</Version>
     <ApplicationIcon>../ico.ico</ApplicationIcon>
     <BaseOutputPath>../dist/win-frontend/</BaseOutputPath>
   </PropertyGroup>
@@ -18,9 +18,14 @@
     <InternalsVisibleTo Include="SuzuEmojy.LibraryRefurbisher" />
     <PackageReference Include="QRCoder" Version="1.6.0" />
     <None Include="../docs/QRCoder-LICENSE.txt" Link="QRCoder-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../docs/wechat-emoticon-exporter-LICENSE.txt" Link="licenses/wechat-emoticon-exporter/LICENSE.TXT" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="../win_updater/PackageLayout.cs" Link="Runtime/PackageLayout.cs" />
     <Compile Include="../win_updater/UpdateTransaction.cs" Link="Runtime/UpdateTransaction.cs" />
     <Compile Include="../win_updater/UpdateGate.cs" Link="Runtime/UpdateGate.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(EmbedSuzuTelegramDefaults)' == 'true'">
+    <AssemblyMetadata Include="SuzuTelegramBotToken" Value="$(SUZU_TG_BOT_TOKEN)" />
+    <AssemblyMetadata Include="SuzuTelegramApiProxy" Value="$(SUZU_TG_API_PROXY)" />
   </ItemGroup>
   <PropertyGroup Condition="'$(UseSystemWindowsRuntime)' == 'true'">
     <PlatformTarget>x64</PlatformTarget>

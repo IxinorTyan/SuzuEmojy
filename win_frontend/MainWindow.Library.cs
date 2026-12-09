@@ -267,8 +267,8 @@ public partial class MainWindow
 
     private void ConfigureDrop(UIElement target, Func<string?> category)
     {
-        bool acceptsWebLinks = target == GalleryPage;
-        string? ClassificationTarget() => !acceptsWebLinks && OnGalleryPage && !LibraryBusy ? category() : null;
+        bool isGallery = target == GalleryPage;
+        string? ClassificationTarget() => !isGallery && OnGalleryPage && !LibraryBusy ? category() : null;
         target.AllowDrop = true;
         target.DragEnter += UpdateEffect;
         target.DragOver += UpdateEffect;
@@ -282,7 +282,7 @@ public partial class MainWindow
                 return;
             }
             if (!e.Data.GetDataPresent(DataFormats.FileDrop) &&
-                (!acceptsWebLinks || !ClipboardImageSource.MayContainDropLink(e.Data))) return;
+                !ClipboardImageSource.MayContainDropLink(e.Data) && !e.Data.GetDataPresent(DataFormats.Bitmap)) return;
             e.Effects = canCopy && CanQueueImport ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
         }
@@ -308,8 +308,16 @@ public partial class MainWindow
             }
             if (!CanQueueImport || (e.AllowedEffects & DragDropEffects.Copy) == 0) return;
             var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
-            var links = acceptsWebLinks ? ClipboardImageSource.FindDropLinks(e.Data) : [];
-            if (paths is not { Length: > 0 } && links.Length == 0) return;
+            var links = ClipboardImageSource.FindDropLinks(e.Data);
+            if (paths is not { Length: > 0 } && links.Length == 0)
+            {
+                if (e.Data.GetData(DataFormats.Bitmap) is BitmapSource bitmap)
+                {
+                    e.Handled = true; e.Effects = DragDropEffects.Copy;
+                    _ = ImportBitmap(bitmap, category());
+                }
+                return;
+            }
             e.Handled = true;
             e.Effects = DragDropEffects.Copy;
             _ = ImportDrop(paths ?? [], links, category());
@@ -518,11 +526,13 @@ public partial class MainWindow
     private async Task RunImport(ImportRequest request)
     {
         var writer = commands!;
-        bool showProgress = request.IsBatch || request.IsLink;
+        bool showProgress = request.IsBatch || request.IsLink || request.Command.Action == "wx_drag";
         var title = request.IsLink ? UiLanguage.T("下载失败") : UiLanguage.T("导入失败");
         using var operation = galleryWork.Begin(LeavePolicy.CancelAndWait,
             showProgress ? ActivityProgress.ShowCancelling : null);
-        if (request.IsLink)
+        if (request.Command.Action == "wx_drag")
+            ActivityProgress.Begin(UiLanguage.T("正在导入微信表情"), UiLanguage.T("正在准备微信表情原图…"), Cancel, imports.WaitingCount);
+        else if (request.IsLink)
             ActivityProgress.Begin(UiLanguage.T("正在下载"), UiLanguage.T("正在从网络获取图片，请稍候…"), Cancel, imports.WaitingCount);
         else if (request.IsBatch)
             ActivityProgress.Begin(UiLanguage.T("正在导入"), request.ContainsFolder ? UiLanguage.T("正在扫描目录…") :
@@ -657,6 +667,11 @@ public partial class MainWindow
         }
         if (getBitmap() is not { } bitmap) return;
 
+        await ImportBitmap(bitmap, category);
+    }
+
+    private async Task ImportBitmap(BitmapSource bitmap, string? category)
+    {
         string? temp = null;
         try
         {

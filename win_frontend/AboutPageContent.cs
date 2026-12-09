@@ -21,6 +21,7 @@ internal static class AboutPageContent
     internal static readonly Credit[] Credits =
     [
         new("PyQt-Fluent-Widgets", "zhiyiYo", UiLanguage.T("为早期界面提供了 Fluent Design 风格组件与设计参考。")),
+        new("wechat-emoticon-exporter", "stilburn007", UiLanguage.T("为微信 4.x 表情缓存解密和只读密钥查找提供参考（MIT）。")),
         new("QQFavoriteExtract", "VanillaNahida", UiLanguage.T("为 QQNT 本地表情扫描、数据解析和提取导出提供参考。")),
         new("tg_sticker_downloader", "Kiowx", UiLanguage.T("为 Telegram 贴纸包解析、下载和格式转换提供参考。"))
     ];

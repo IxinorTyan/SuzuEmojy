@@ -61,7 +61,8 @@ internal static class ExchangeV1Export
 
     internal static LibraryResult? TryRun(string data, string destination, string[]? selection,
         CancellationToken token, IProgress<LibraryProgress>? progress, string? packageId = null, string? telegramSource = null,
-        SyncAssets? syncAssets = null, IReadOnlyDictionary<string, List<string>>? syncPaths = null, bool uniqueName = false)
+        SyncAssets? syncAssets = null, IReadOnlyDictionary<string, List<string>>? syncPaths = null, bool uniqueName = false,
+        IReadOnlyList<(string Name, string Source)>? telegramOriginals = null)
     {
         if (selection is { Length: 0 }) throw new ArgumentException("请至少选择一个分类夹");
         progress?.Report(new("exchange", 0, PackageProgressUnits, UiLanguage.T("正在读取分类夹和表情列表…")));
@@ -278,6 +279,16 @@ internal static class ExchangeV1Export
                         progress?.Report(new("exchange", WritingStart + (int)((long)i * (SavingStart - WritingStart) / ordered.Length),
                             PackageProgressUnits, UiLanguage.F("已写入 {0}/{1} 张表情", i, ordered.Length) + "\n" + resource.DisplayName));
                         CopyAsset(zip, assets[resource.AssetPath], token);
+                    }
+                    if (telegramOriginals is not null)
+                    {
+                        // Unconverted source files are ZIP attachments, not v1 catalog resources.
+                        foreach (var original in telegramOriginals)
+                        {
+                            using var input = File.OpenRead(original.Source);
+                            using var entry = zip.CreateEntry("originals/" + original.Name, CompressionLevel.NoCompression).Open();
+                            UniqueStickerFile.Copy(input, entry, token);
+                        }
                     }
                     progress?.Report(new("exchange", SavingStart, PackageProgressUnits, UiLanguage.T("正在完成并保存资源包…")));
                 }

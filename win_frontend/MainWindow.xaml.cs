@@ -15,6 +15,7 @@ namespace SuzuEmojy.Windows;
 public partial class MainWindow : Window
 {
     private readonly TileExitLayer sidebarExits;
+    private readonly Desktop.WeChatDragCapture? wechatDrag;
     private LibrarySnapshot library;
     private readonly PreferenceState preferences;
     private readonly LibraryCommands? commands;
@@ -50,6 +51,18 @@ public partial class MainWindow : Window
         this.offscreen = offscreen;
         imports = new(RunImport, UpdateImportQueueCount);
         InitializeComponent();
+        if (commands is not null && !offscreen)
+        {
+            wechatNative = new();
+            wechatDrag = new() { DragStarted = wechatNative.Prepare };
+            wechatNative.Diagnostics = message => WeChatOleDiagnostics?.Invoke(message);
+        }
+        if (wechatDrag is not null) Loaded += (_, _) =>
+        {
+            wechatOle ??= new(this, () => wechatDrag.IsWeChat, (point, drop) => RouteWeChatDrop(point, drop),
+                (point, files) => RouteWeChatDrop(point, true, files), wechatNative!.Capture);
+            wechatNative!.Warm();
+        };
         SearchBox.Configure(UiLanguage.T("搜索表情关键词..."), 300, separateActions: false);
         System.Windows.Automation.AutomationProperties.SetName(Cards, UiLanguage.T("全部表情"));
         SelectAll.Content = UiLanguage.T("全选");
@@ -132,6 +145,10 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             Pages.TryClose();
+            wechatDrag?.Dispose();
+            wechatOle?.Dispose();
+            wechatNative?.Dispose();
+            if (commands is not null) _ = commands.ReleaseWeChat();
             pageTransition.Reset();
             SearchBox.CancelPending();
             layoutSave.Stop();

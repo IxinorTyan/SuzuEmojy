@@ -13,7 +13,7 @@ public partial class ExternalStickerPage
 
     private void BeginCleanup()
     {
-        if (telegram || busy || left || cleanup is not null) return;
+        if (telegram || wechat || busy || left || cleanup is not null) return;
         var items = stickers.Where(item => selected.Contains(item.Index)).ToArray();
         if (items.Length == 0) return;
 

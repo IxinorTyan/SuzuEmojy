@@ -21,6 +21,7 @@ internal sealed record StickerPageDetails(Action<string> ShowHelp, Action<string
 public partial class ExternalStickerPage : UserControl
 {
     private readonly bool telegram;
+    private readonly bool wechat;
     private readonly string prefix;
     private readonly FluentMenuPalette palette;
     private readonly Func<LibraryCommand, bool, CancellationToken, IProgress<LibraryProgress>?,
@@ -54,9 +55,9 @@ public partial class ExternalStickerPage : UserControl
         Action<LibrarySnapshot, string?> accept, Func<string, string?> chooseFolder,
         IEnumerable<Category> categories, string? current, Func<string?>? askCategory = null,
         Action<LibraryCommand>? openBatch = null, TelegramPackagePrompts? packagePrompts = null,
-        StickerPageFolders? folders = null, StickerPageDetails? details = null)
+        StickerPageFolders? folders = null, StickerPageDetails? details = null, bool wechat = false)
         : this(telegram, palette, commands.Run, accept, chooseFolder, categories, current, askCategory, openBatch,
-            packagePrompts, folders, details) { }
+            packagePrompts, folders, details, wechat) { }
 
     internal ExternalStickerPage(bool telegram, FluentMenuPalette palette,
         Func<LibraryCommand, bool, CancellationToken, IProgress<LibraryProgress>?,
@@ -64,10 +65,11 @@ public partial class ExternalStickerPage : UserControl
         Action<LibrarySnapshot, string?> accept, Func<string, string?> chooseFolder,
         IEnumerable<Category> categories, string? current, Func<string?>? askCategory = null,
         Action<LibraryCommand>? openBatch = null, TelegramPackagePrompts? packagePrompts = null,
-        StickerPageFolders? folders = null, StickerPageDetails? details = null)
+        StickerPageFolders? folders = null, StickerPageDetails? details = null, bool wechat = false)
     {
         this.telegram = telegram;
-        prefix = telegram ? "tg" : "qq";
+        this.wechat = wechat;
+        prefix = telegram ? "tg" : wechat ? "wx" : "qq";
         this.palette = palette;
         this.run = run;
         this.accept = accept;
@@ -120,14 +122,19 @@ public partial class ExternalStickerPage : UserControl
         }
         else
         {
-            ButtonIn(Options, UiLanguage.T("选择 QQ 缓存目录…"), () =>
+            ButtonIn(Options, UiLanguage.T(wechat ? "选择微信缓存目录…" : "选择 QQ 缓存目录…"), () =>
             {
-                if (chooseFolder(UiLanguage.T("选择 QQ 缓存目录")) is { } folder) _ = Discover(folder);
+                if (chooseFolder(UiLanguage.T(wechat ? "选择微信缓存目录" : "选择 QQ 缓存目录")) is { } folder) _ = Discover(folder);
             });
             ButtonIn(Options, UiLanguage.T("自动检测"), () => _ = Discover(null));
             Options.Children.Add(qqChoices);
             scan = ButtonIn(Options, UiLanguage.T("扫描"), () => _ = Scan(), primary: true);
             scan.IsEnabled = false;
+            if (wechat)
+            {
+                format = Choice("auto", [("auto", UiLanguage.T("自动")), ("original", UiLanguage.T("原始格式")), ("gif", "GIF"), ("png", UiLanguage.T("PNG（静态）"))]);
+                Field(Options, UiLanguage.T("导出格式"), format);
+            }
             category = new(palette, (Style)FindResource("FluentChoiceButton"), current ?? "", CategoryOptions(categories));
             Field(Actions, UiLanguage.T("导入到"), category);
             if (askCategory is not null)
@@ -150,13 +157,14 @@ public partial class ExternalStickerPage : UserControl
             ButtonIn(Options, UiLanguage.T("操作日志"), () => details.ShowLog(string.Join("\n\n", log), log.Clear));
             ButtonIn(Options, UiLanguage.T("使用帮助"), () => details.ShowHelp(telegram
                 ? UiLanguage.T("输入 Telegram 贴纸包链接或包名。没有配置默认 Bot Token 时，请在高级配置中填写。\n\n直连失败时可填写本地代理，或使用自己信任的 HTTPS API 反代。Bot Token 会发送给所填的 API 反代。")
+                : wechat ? UiLanguage.T("请保持对应微信账号登录，选择账号和缓存分组后扫描。扫描和拖拽导入均经过 Suzu 图片清洗；聊天缓存不区分收发方向。\n\n密钥只在当前会话内使用，不写入配置。")
                 : UiLanguage.T("请先登录过 QQ 并加载表情。自动检测没有找到账号时，可手动选择 QQ 聊天数据所在的目录。\n\n选择账号和缓存分组后点击扫描，再导入或导出表情。扫描到的缓存可能比 QQ 中显示的表情多。")));
         }
         if (telegram) Options.Children.Add(ConnectionOptions);
         ButtonIn(Actions, UiLanguage.T("全选"), () => Select(stickers.Select(item => item.Index)));
         if (telegram) ButtonIn(Actions, UiLanguage.T("反选"), InvertSelection);
         ButtonIn(Actions, UiLanguage.T("清空选择"), () => Select([]));
-        if (!telegram)
+        if (!telegram && !wechat)
         {
             cleanupButton = ButtonIn(Actions, UiLanguage.T("删除所选缓存…"), BeginCleanup);
             selectedActions.Add(cleanupButton);
@@ -236,13 +244,13 @@ public partial class ExternalStickerPage : UserControl
         directory = null;
         sources = [];
         SetQQOptions();
-        await Execute(new("qq_discover", Value: folder), UiLanguage.T("正在查找 QQ 缓存…"), LeavePolicy.CancelOnLeave, result =>
+        await Execute(new($"{prefix}_discover", Value: folder), UiLanguage.T(wechat ? "正在查找微信缓存…" : "正在查找 QQ 缓存…"), LeavePolicy.CancelOnLeave, result =>
         {
             directory = result.Destination;
             sources = result.Sources ?? [];
             SetQQOptions();
             if (remember && sources.Length != 0 && directory is not null) folders?.SaveSource(directory);
-            Status.Text = sources.Length > 0 ? directory : UiLanguage.T("未找到 QQ 缓存");
+            Status.Text = sources.Length > 0 ? directory : UiLanguage.T(wechat ? "未找到微信缓存" : "未找到 QQ 缓存");
         });
     }
 
@@ -253,7 +261,7 @@ public partial class ExternalStickerPage : UserControl
         scan!.IsEnabled = sources.Length > 0;
         if (sources.Length == 0) return;
         account = Choice(sources[0].Key, sources.Select(item => (item.Key, item.Key)));
-        Field(qqChoices, UiLanguage.T("QQ 账号"), account);
+        Field(qqChoices, UiLanguage.T(wechat ? "微信账号" : "QQ 账号"), account);
         account.ValueChanged += SetQQKinds;
         SetQQKinds();
     }
@@ -277,13 +285,13 @@ public partial class ExternalStickerPage : UserControl
     private LibraryCommand Request(string action, ExternalSticker[]? items = null) => telegram
         ? new($"tg_{action}", Value: packName, Items: items, BotToken: token!.Password,
             ApiProxy: apiProxy!.Text, NetworkProxy: networkProxy!.Text)
-        : new($"qq_{action}", Value: directory, Items: items, Account: account?.Value, Kind: kind?.Value ?? "");
+        : new($"{prefix}_{action}", Value: directory, Items: items, Account: account?.Value, Kind: kind?.Value ?? "");
 
     internal async Task Scan()
     {
         if (busy || left || telegram || kind is null || cleanup is not null) return;
         ClearResults();
-        await Execute(Request("scan"), UiLanguage.T("正在扫描 QQ 缓存…"), LeavePolicy.CancelOnLeave, SetResults);
+        await Execute(Request("scan"), UiLanguage.T(wechat ? "正在扫描微信缓存…" : "正在扫描 QQ 缓存…"), LeavePolicy.CancelOnLeave, SetResults);
     }
 
     internal async Task Parse()
@@ -332,6 +340,7 @@ public partial class ExternalStickerPage : UserControl
             return;
         }
         Results.Visibility = Visibility.Visible;
+        if (wechat && result.Warnings is { Length: > 0 }) Status.Text = string.Join("\n", result.Warnings);
         masonry.SetItems(stickers);
         UpdateSelection();
     }
@@ -398,7 +407,7 @@ public partial class ExternalStickerPage : UserControl
                 OutputFormat = import ? "auto" : format!.Value, ZipOutput = !import && zip!.IsChecked == true }
             : import
                 ? Request("import") with { Category = target, Paths = items.Select(item => item.Id).ToArray() }
-                : Request("export", items) with { Destination = destination };
+                : Request("export", items) with { Destination = destination, OutputFormat = format?.Value };
         bool exporting = !import && !telegram;
         var activity = import ? UiLanguage.T("正在导入…") : exporting ? UiLanguage.T("正在导出…") : UiLanguage.T("正在下载…");
         var policy = exporting ? LeavePolicy.CancelAndWait : LeavePolicy.FinishBeforeLeaving;
@@ -447,7 +456,7 @@ public partial class ExternalStickerPage : UserControl
             if (result.Error is { } error)
                 Status.Text = string.Join("\n", new[] { error }.Concat(result.Warnings ?? []));
             else complete(result);
-            RecordLog(activity, (command.Action is "tg_parse" or "qq_scan") && result.Error is null);
+            RecordLog(activity, (command.Action is "tg_parse" or "qq_scan" or "wx_scan") && result.Error is null);
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {

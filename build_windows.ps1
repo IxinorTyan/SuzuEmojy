@@ -3,6 +3,7 @@ param(
     [string]$OutputDirectory,
     [string]$FfmpegDirectory,
     [string]$Version,
+    [switch]$EmbedTelegramDefaults,
     [ValidateSet('system-runtime', 'self-contained', 'desktop-runtime')]
     [string]$Mode = 'system-runtime',
     [switch]$DryRun,
@@ -99,6 +100,18 @@ if ($DryRun) {
 }
 $suzuFfmpegProblem = Get-FfmpegPackageProblem $FfmpegDirectory $suzuRecipeHash
 if ($suzuFfmpegProblem) { throw $suzuFfmpegProblem }
+if ($EmbedTelegramDefaults) {
+    $suzuEmbedToken = $env:SUZU_TG_BOT_TOKEN
+    $suzuEmbedProxy = $env:SUZU_TG_API_PROXY
+    if (!$suzuEmbedToken -and !$suzuEmbedProxy) {
+        $suzuEmbedToken = [Environment]::GetEnvironmentVariable('SUZU_TG_BOT_TOKEN', 'User')
+        $suzuEmbedProxy = [Environment]::GetEnvironmentVariable('SUZU_TG_API_PROXY', 'User')
+    }
+    if ($suzuEmbedToken -cnotmatch '^\d+:[A-Za-z0-9_-]+$' -or
+        $suzuEmbedProxy -notmatch '^https://[^\s/;?#@]+(?:/[^\s;?#]*)?$') {
+        throw 'Embedding requires SUZU_TG_BOT_TOKEN and a trusted HTTPS SUZU_TG_API_PROXY.'
+    }
+}
 Write-Host "Using FFmpeg: $suzuFfmpeg"
 
 Add-Type -AssemblyName System.IO.Compression
@@ -128,7 +141,19 @@ try {
         else { @('-r', 'win-x64', '--self-contained', ($Mode -eq 'self-contained').ToString().ToLowerInvariant()) }
     $suzuPublish = @('publish', (Join-Path $PSScriptRoot 'win_frontend/SuzuEmojy.Windows.csproj'), '-c', 'Release') + $suzuTarget +
         @("-p:Version=$suzuVersion", '-p:DebugType=None', '-p:DebugSymbols=false', '-o', $suzuApplication)
-    & dotnet @suzuPublish
+    $suzuOldToken = $env:SUZU_TG_BOT_TOKEN
+    $suzuOldProxy = $env:SUZU_TG_API_PROXY
+    try {
+        if ($EmbedTelegramDefaults) {
+            $env:SUZU_TG_BOT_TOKEN = $suzuEmbedToken
+            $env:SUZU_TG_API_PROXY = $suzuEmbedProxy
+            $suzuPublish += '-p:EmbedSuzuTelegramDefaults=true'
+        }
+        & dotnet @suzuPublish
+    } finally {
+        $env:SUZU_TG_BOT_TOKEN = $suzuOldToken
+        $env:SUZU_TG_API_PROXY = $suzuOldProxy
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Windows build failed.' }
     $suzuLauncher = Join-Path $suzuStage 'launcher'
     & dotnet build (Join-Path $PSScriptRoot 'win_launcher/SuzuEmojy.Launcher.csproj') -c Release -o $suzuLauncher -p:DebugType=None -p:DebugSymbols=false
@@ -174,7 +199,9 @@ try {
     $suzuSmokeBin = Join-Path $suzuSmokeApp 'bin'
     Get-ChildItem -LiteralPath $suzuSmokeBuild -Filter 'SuzuEmojy.Windows.Tests.*' -File |
         Copy-Item -Destination $suzuSmokeBin
-    & (Join-Path $suzuSmokeBin 'SuzuEmojy.Windows.Tests.exe') --package-smoke $suzuSmokeBin (Join-Path $suzuStage 'smoke-data')
+    $suzuSmokeArguments = @('--package-smoke', $suzuSmokeBin, (Join-Path $suzuStage 'smoke-data'))
+    if ($EmbedTelegramDefaults) { $suzuSmokeArguments += '--embedded-telegram-defaults' }
+    & (Join-Path $suzuSmokeBin 'SuzuEmojy.Windows.Tests.exe') @suzuSmokeArguments
     if ($LASTEXITCODE -ne 0) { throw 'Native package smoke failed.' }
     $suzuZip = Join-Path $suzuResult "$suzuName.zip"
     New-PortableArchive $suzuPortable $suzuZip

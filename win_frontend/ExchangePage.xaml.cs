@@ -19,7 +19,7 @@ public partial class ExchangePage : UserControl
     private const string Picture = "M1,2 H15 V14 H1 Z M1,12 L5,8 8,11 11,6 15,11";
 
     internal ExchangePage(Action package, Action exportAll, Action exportSelected, Action exportSeparately, Action split,
-        Action lanSync, Action pictures, Action folder, Action qq, Action telegram, bool hasCategories)
+        Action lanSync, Action pictures, Action folder, Action qq, Action telegram, bool hasCategories, Action? wechat = null)
     {
         InitializeComponent();
         Add(Packages, UiLanguage.T("导入资源包"), UiLanguage.T("导入外部表情包文件（.zip），自动识别分类夹并去重"), Import, UiLanguage.T("导入..."), package);
@@ -34,6 +34,8 @@ public partial class ExchangePage : UserControl
         Add(LocalFiles, UiLanguage.T("导入图片"), "", Picture, UiLanguage.T("导入..."), pictures);
         Add(LocalFiles, UiLanguage.T("导入目录"), "", Folder, UiLanguage.T("导入..."), folder);
         Add(ExternalSources, UiLanguage.T("扫描 QQ 聊天表情"), UiLanguage.T("扫描本地 QQ 缓存目录，提取接收到的表情与个人表情"), Picture, UiLanguage.T("扫描..."), qq);
+        if (wechat is not null)
+            Add(ExternalSources, UiLanguage.T("扫描微信聊天表情"), UiLanguage.T("扫描本地微信缓存，提取聊天、个人与商店表情"), Picture, UiLanguage.T("扫描..."), wechat);
         Add(ExternalSources, UiLanguage.T("下载 TG 贴纸"), UiLanguage.T("从 Telegram 贴纸包链接下载贴纸"), Import, UiLanguage.T("下载..."), telegram);
         SizeChanged += (_, e) =>
         {

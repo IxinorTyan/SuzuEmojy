@@ -23,6 +23,7 @@ internal static class PackageLayout
         "Pillow-LICENSE.txt", "ffmpeg/THIRD_PARTY.txt", "QRCoder-LICENSE.txt", "QRCoder.dll",
         "Microsoft.Bcl.AsyncInterfaces.dll", "Microsoft.Bcl.TimeProvider.dll", "System.Buffers.dll",
         "System.Memory.dll", "System.Numerics.Vectors.dll", "System.Runtime.CompilerServices.Unsafe.dll",
+        "System.Collections.Immutable.dll", "System.Reflection.Metadata.dll",
         "System.Text.Encodings.Web.dll", "System.Text.Json.dll", "System.Threading.Tasks.Extensions.dll",
         "System.ValueTuple.dll"
     }.Select(name => Bin + name)), StringComparer.OrdinalIgnoreCase);

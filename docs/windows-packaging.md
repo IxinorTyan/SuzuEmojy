@@ -6,6 +6,8 @@
 
 解压到一个新目录，运行外层的 `SuzuEmojy.exe`。外层启动程序相对定位 `bin/`，整套文件移动后仍可双击启动。包内自带 WebP、TGS、动画 GIF 所需的原生解码／编码库和精简 FFmpeg，不含 Python、pip、Pillow 运行时或 Qt，首次运行也不会下载运行库。
 
+微信拖拽定位只需读取微信模块的 PE 文件头和节表，使用内置的小型读取器，不再分发 `System.Reflection.Metadata.dll` 和 `System.Collections.Immutable.dll`。微信消息解析、模块哈希验证及只读访问方式不变；图库和媒体编解码功能不因此裁减。更新器仍识别旧包内的这两个文件，以保持旧版本更新及回滚兼容；新的干净封包不包含它们。
+
 同一 Windows 登录会话只运行一个新版实例。即使程序已收进托盘，再次启动也不会开第二份；可通过托盘或快捷键重新呼出。
 
 - `system-runtime`（默认）：使用标准 Windows 10 22H2 x64 / Windows 11 x64 自带的 .NET Framework 4.8 或更高版本，以及系统 SQLite（`winsqlite3.dll`），不需要下载 .NET 8 或安装运行库。不承诺被主动移除了系统组件的定制镜像，也不支持 Windows 8 / 8.1。
@@ -30,9 +32,11 @@
 
 ## Telegram 默认连接
 
-在 Windows 用户环境变量里设置 `SUZU_TG_BOT_TOKEN`，如需默认 HTTPS API 反代再设置 `SUZU_TG_API_PROXY`，然后重新启动应用。默认值不会回填到「高级配置」，也不会保存到图库或封进 ZIP。手动填写 Bot Token 后，若没同时填写 API 反代，则使用 Telegram 官方地址；隐藏 Token 不会发送给临时填写的反代。只配置由自己管理或明确可信的反代，因为它能看到 Token。
+在 Windows 用户环境变量里设置 `SUZU_TG_BOT_TOKEN`，如需默认 HTTPS API 反代再设置 `SUZU_TG_API_PROXY`，然后重新启动应用。默认值不会回填到「高级配置」，也不会保存到图库。手动填写 Bot Token 后，若没同时填写 API 反代，则使用 Telegram 官方地址；内置或环境变量里的 Token 不会发送给临时填写的反代。只配置由自己管理或明确可信的反代，因为它能看到 Token。
 
-TG 的 APNG 转 GIF 保留原有播放节奏，最高约 60 fps；GIF 按 10 毫秒计时，用相邻帧的时长补偿保持总时长。选择原始格式时不重新编码。
+普通打包不内置 Telegram 配置。如需制作解压即用的版本，同时设置这两个变量后执行 `build_windows.ps1 -EmbedTelegramDefaults`。生成的程序包含这组默认值；高级配置和用户环境变量都留空时才会使用它们，先直连、失败再走反代。任何拿到该程序的人都能提取内置 Token，只适用于明确可分发的机器人。
+
+TG 的 APNG 转 GIF 保留原有播放节奏，最高约 60 fps；GIF 按 10 毫秒计时，用相邻帧的时长补偿保持总时长。短于 100 毫秒的 WebM 转 GIF 按原帧时间输出，避免 15 fps 采样丢掉整段动图。选择原始格式时不重新编码。
 
 ## 从仓库封包
 

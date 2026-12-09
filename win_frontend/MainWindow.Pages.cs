@@ -14,16 +14,17 @@ public partial class MainWindow
     {
         if (!OnGalleryPage || LibraryBusy || commands is null) return;
         var page = new ExchangePage(ImportPackage, () => ExportZip(null), ExportSelected, ExportSeparately, SplitPackage,
-            OpenLanSync, PickImportFiles, PickImportFolder, () => OpenSource(false), () => OpenSource(true), library.Categories.Length > 0);
+            OpenLanSync, PickImportFiles, PickImportFolder, () => OpenSource(false), () => OpenSource(true), library.Categories.Length > 0, () => OpenSource(false, wechat: true));
         OpenPage(new(UiLanguage.T("导入导出"), page, Resume: () => page.SetCanExportSelected(library.Categories.Length > 0),
             Work: galleryWork, Tool: new(UiLanguage.T("前往资源站"), "external-link",
                 () => { if (!offscreen) DesktopLinks.Open(DesktopLinks.ResourceSite, error =>
                     ReportIssue(UiLanguage.T("前往资源站"), error, MessageBoxImage.Warning, inline: false)); })), exchangeButton);
 
-        void OpenSource(bool telegram)
+        void OpenSource(bool telegram, bool wechat = false)
         {
             if (LibraryBusy || Pages.Page is not ExchangePage) return;
-            string outputKey = telegram ? "tg_save_path" : "qq_save_path";
+            string outputKey = telegram ? "tg_save_path" : wechat ? "wechat_save_path" : "qq_save_path";
+            string sourceKey = wechat ? "wechat_data_path" : "qq_data_path";
             var source = new ExternalStickerPage(telegram, MenuPalette, commands,
                 (snapshot, category) => AcceptSnapshot(snapshot, category, updateSettings: false),
                 ChooseFolder, library.Categories, current?.Name,
@@ -35,12 +36,12 @@ public partial class MainWindow
                     path => FluentDialog.Confirm(this, library, UiLanguage.T("覆盖资源包"), UiLanguage.T("文件已存在，是否覆盖？\n") + path),
                     (ok, detail) => FluentDialog.ShowMessage(this, library, ok ? UiLanguage.T("资源包导出完成") : UiLanguage.T("资源包导出失败"),
                         detail, ok ? MessageBoxImage.None : MessageBoxImage.Error)),
-                folders: new(library.String("qq_data_path", ""), library.String(outputKey, ""),
-                    path => SaveFolder("qq_data_path", path), path => SaveFolder(outputKey, path)),
+                folders: new(library.String(sourceKey, ""), library.String(outputKey, ""),
+                    path => SaveFolder(sourceKey, path), path => SaveFolder(outputKey, path)),
                 details: offscreen ? null : new(
                     help => FluentDialog.ShowMessage(this, library, UiLanguage.T("使用帮助"), help),
-                    (log, clear) => FluentDialog.ShowDetails(this, library, UiLanguage.T("操作日志"), log, clear)));
-            var route = new PageRoute(telegram ? UiLanguage.T("下载 TG 贴纸") : UiLanguage.T("扫描 QQ 聊天表情"), source,
+                    (log, clear) => FluentDialog.ShowDetails(this, library, UiLanguage.T("操作日志"), log, clear)), wechat: wechat);
+            var route = new PageRoute(telegram ? UiLanguage.T("下载 TG 贴纸") : UiLanguage.T(wechat ? "扫描微信聊天表情" : "扫描 QQ 聊天表情"), source,
                 Suspend: () => source.SuspendMedia(true), Resume: () => source.SuspendMedia(false),
                 Leave: source.Leave, HandleBack: source.TryGoBack, Work: source.PageWork);
             if (Pages.Push(route) && !telegram && !offscreen) _ = source.DiscoverInitial();

@@ -74,8 +74,8 @@ echo "Building FFmpeg..."
         --enable-small --disable-debug --disable-shared --enable-static \
         --disable-avx512 --disable-avx512icl \
         --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib -static" \
-        --enable-zlib --enable-libvpx --enable-decoder=libvpx_vp9 \
-        --enable-demuxer=matroska --enable-muxer=gif,image2 --enable-encoder=gif,png \
+        --enable-zlib --enable-libvpx --enable-decoder=libvpx_vp9,hevc --enable-parser=hevc \
+        --enable-demuxer=matroska,hevc --enable-muxer=gif,image2 --enable-encoder=gif,png \
         --enable-filter=format,fps,scale,split,palettegen,paletteuse \
         --enable-protocol=file,pipe
     make -j "$jobs" ffmpeg.exe

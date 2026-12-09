@@ -5,6 +5,7 @@
     <TargetFramework Condition="'$(UseSystemWindowsRuntime)' == 'true'">net48</TargetFramework>
     <LangVersion>12.0</LangVersion>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <BaseOutputPath>../dist/win-frontend-tests/</BaseOutputPath>
   </PropertyGroup>

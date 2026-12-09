@@ -709,6 +709,22 @@ internal static class FluentInputTests
         }
         finally { scroll.CancelScrollMotion(); masonry.Dispose(); }
 
+        var grouped = new VirtualMasonry<int>(scroll, surface, index => index % 2 == 1 ? .5 : 1.5,
+            _ => new Border(), index => index % 100 == 0);
+        grouped.Attach();
+        try
+        {
+            grouped.SetItems(Enumerable.Range(0, 1200).ToArray());
+            await Render();
+            Require(grouped.Realized[0].Width == scroll.ViewportWidth && grouped.Realized[1].Height < grouped.Realized[2].Height &&
+                Canvas.GetTop(grouped.Realized[1]) == Canvas.GetTop(grouped.Realized[2]),
+                "Group labels must span the full width, and image cards must follow different aspect ratios.");
+            Require(grouped.Reveal(101) is { } firstInGroup && grouped.Realized.TryGetValue(100, out var heading) &&
+                Canvas.GetTop(firstInGroup) == Canvas.GetTop(heading) + heading.Height && !grouped.Realized.ContainsKey(0),
+                "Revealing a distant card must realize its group without retaining the preceding viewport.");
+        }
+        finally { grouped.Dispose(); }
+
         async Task Render()
         {
             Layout(scroll);

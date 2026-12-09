@@ -129,7 +129,7 @@ internal static class LanSyncTests
         page.Measure(new System.Windows.Size(640, 540));
         page.Arrange(new System.Windows.Rect(0, 0, 640, 540));
         Require(page.AppLogo.Source is { Width: > 0 }, "The About page logo did not load.");
-        Require(page.Features.Items.Count == 6 && page.Credits.Children.Count == 3, "About feature or credit list is incomplete.");
+        Require(page.Features.Items.Count == 6 && page.Credits.Children.Count == 4, "About feature or credit list is incomplete.");
         Require(page.AuthorBio.Inlines.OfType<System.Windows.Documents.Run>().Any(run => run.Text.Contains("SuzuEmojy")) &&
             page.MascotNote.Text.Contains("Suzu") && page.LicenseStatement.Inlines.OfType<System.Windows.Documents.Run>()
                 .Any(run => run.Text.Contains("尊重原创版权")), "About legacy text is incomplete.");
