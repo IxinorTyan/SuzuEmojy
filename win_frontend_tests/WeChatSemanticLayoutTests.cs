@@ -17,7 +17,7 @@ internal static class WeChatSemanticLayoutTests
             var bytes = Fixture(shifted, emojiOffset, appOffset, typeOffset, initialized);
             NativeMessageLayout.Result Read() => NativeMessageLayout.Discover(bytes, new PeImageHeaders(bytes));
             var layout = Read();
-            Require(layout.Emoji == new NativeMessageLayout.Emoji(0x3400, emojiOffset, emojiOffset + 32, 0x1000), "Semantic emoji inference failed after relocation/field shift.");
+            Require(layout.Emoji == new NativeMessageLayout.Emoji(0x3400, emojiOffset, emojiOffset + 32, 0x1000, emojiOffset + 0x40), "Semantic emoji/CDN inference failed after relocation/field shift.");
             Require(layout.AppEmoji == new NativeMessageLayout.AppEmoji(0x3480, typeOffset, appOffset, 0x1900), "Semantic appmsg inference failed after relocation/field shift.");
             // The parser alone is not sufficient: the serializer must read the
             // same field. A nearby AES/thumbnail-shaped string is not an ID.
@@ -49,7 +49,7 @@ internal static class WeChatSemanticLayoutTests
         { I32(0x5000 + index * 12, functions[index].Start); I32(0x5004 + index * 12, functions[index].End); }
         var strings = new Dictionary<string, int>();
         int text = initialized ? 0x7000 : 0x3000, initializer = 0x2400;
-        foreach (string symbol in new[] { "msg", "emoji", "md5", "androidmd5", "idbuffer", "productid", "appmsg", "appattach", "emoticonmd5", "type" })
+        foreach (string symbol in new[] { "msg", "emoji", "md5", "androidmd5", "idbuffer", "productid", "appmsg", "appattach", "emoticonmd5", "type", "cdnurl", "encrypturl", "aeskey", "externurl", "externmd5" })
         {
             strings.Add(symbol, text);
             var encoded = Encoding.ASCII.GetBytes(symbol + '\0');
@@ -87,6 +87,11 @@ internal static class WeChatSemanticLayoutTests
         Field(0x1440, 7, emojiOffset); Field(0x1450, 7, emojiOffset + 24, 0x8b);
         Field(0x1460, 7, emojiOffset); Field(0x1470, 7, emojiOffset + 24, 0x8b);
         Symbol(0x14a0, "idbuffer"); Symbol(0x14b0, "productid");
+        Symbol(0x14c0, "cdnurl"); Field(0x14d0, 7, emojiOffset + 0x40); Field(0x14e0, 7, emojiOffset + 0x58, 0x8b);
+        Symbol(0x1500, "encrypturl"); Field(0x1510, 7, emojiOffset + 0x60); Field(0x1520, 7, emojiOffset + 0x78, 0x8b);
+        Symbol(0x1540, "aeskey"); Field(0x1550, 7, emojiOffset + 0x80); Field(0x1560, 7, emojiOffset + 0x98, 0x8b);
+        Symbol(0x1580, "externurl"); Field(0x1590, 7, emojiOffset + 0xa0); Field(0x15a0, 7, emojiOffset + 0xb8, 0x8b);
+        Symbol(0x15c0, "externmd5");
         Symbol(0x1900, "msg"); Symbol(0x1910, "appmsg"); Symbol(0x1920, "type"); Field(0x1930, 6, typeOffset, 0x89, false);
         Symbol(0x1940, "appattach"); Symbol(0x1950, "emoticonmd5"); Field(0x1960, 6, appOffset); Field(0x1970, 6, appOffset + 24, 0x8b);
         Symbol(0x1d00, "msg"); Symbol(0x1d10, "appmsg"); Symbol(0x1d20, "appattach"); Symbol(0x1d30, "emoticonmd5");

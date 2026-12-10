@@ -231,7 +231,10 @@ internal sealed class WeChatNativeDragSource : IDisposable
         if (found.Length > 1)
             throw new InvalidOperationException("本次拖拽的微信账号对应多个缓存目录，且均包含该表情，无法确定来源目录。");
         var (owner, resource) = found[0];
-        return [new(resource.Id, Source: resource.Path, ResourceId: resource.Id, Account: owner.Path)];
+        var urls = snapshot.Entries.Where(entry => entry.Format == "WeChat message record/original-url")
+            .Select(entry => entry.Text).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+        return [new(resource.Id, Source: resource.Path, ResourceId: resource.Id, Account: owner.Path,
+            OriginalUrl: urls.Length == 1 ? urls[0] : null)];
 
         Account[] Match(Account[] candidates)
         {

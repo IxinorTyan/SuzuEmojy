@@ -15,7 +15,8 @@ internal static class InternalMessageRecord
     internal sealed record IdReference(string Id, string Location);
     internal sealed record Node(string Location, byte[] Bytes);
     internal sealed record ResourceEvidence(string Id, string Location, string Basis, int MethodRva);
-    internal sealed record Analysis(uint MessageType, int Nodes, Field[] Fields, string[] Ids, string[] Paths, IdReference[] References, Node[] Graph, ResourceEvidence[] Evidence);
+    internal sealed record OriginalResource(string Id, string Url);
+    internal sealed record Analysis(uint MessageType, int Nodes, Field[] Fields, string[] Ids, string[] Paths, IdReference[] References, Node[] Graph, ResourceEvidence[] Evidence, OriginalResource[] Originals);
 
     internal static Analysis Analyze(byte[] record, Func<byte[], byte[]?> cppBytes,
         Func<ulong, int, byte[]> read, Func<ulong, bool> readable,
@@ -29,6 +30,7 @@ internal static class InternalMessageRecord
         var references = new List<IdReference>();
         var graph = new List<Node>();
         var evidence = new List<ResourceEvidence>();
+        var originals = new List<OriginalResource>();
         var pending = new Queue<(string Name, byte[] Bytes, int Depth)>();
         var visited = new HashSet<ulong>();
         var inspectedStrings = new HashSet<ulong>();
@@ -137,6 +139,12 @@ internal static class InternalMessageRecord
                             : "native appattach/emoticonmd5; outer type=49, app type=8; XML parser/serializer correlation and process-local vtable verified",
                             emojiNode ? emoji!.SerializerRva : appEmoji!.ParserRva));
                         graph.Add(new(location + "/value", md5!));
+                        if (emojiNode && emoji!.CdnUrlOffset is { } cdnOffset)
+                        {
+                            var urlBytes = cppBytes(read(data + (uint)cdnOffset, 32));
+                            string? url = urlBytes is null ? null : Encoding.UTF8.GetString(urlBytes);
+                            if (url is not null && WeChatOriginalDownload.IsCdnUrl(url)) originals.Add(new(id, url));
+                        }
                     }
                 }
                 var child = read(data, 256);
@@ -147,8 +155,9 @@ internal static class InternalMessageRecord
         {
             fields.Add(new("record/resource-identity", ids.Count, "conflicting resource IDs", ""));
             ids.Clear();
+            originals.Clear();
         }
-        return new(type, nodes, fields.ToArray(), ids.ToArray(), paths.ToArray(), references.ToArray(), graph.ToArray(), evidence.ToArray());
+        return new(type, nodes, fields.ToArray(), ids.ToArray(), paths.ToArray(), references.ToArray(), graph.ToArray(), evidence.ToArray(), originals.Distinct().ToArray());
     }
 
 }

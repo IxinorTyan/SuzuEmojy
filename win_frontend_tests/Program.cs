@@ -303,6 +303,7 @@ internal static class Program
         bool fluentInput = args is ["--fluent-input-tests"];
         bool wechat = args is ["--wechat-tests" or "--wechat-real-tests" or "--wechat-native-live", _, _] or ["--wechat-native-replay" or "--wechat-format-replay" or "--wechat-original-replay", _, _, _]
             or ["--wechat-original-existing-replay", _, _, _, _] or ["--wechat-android-static-replay", _, _, _, _, _]
+            or ["--wechat-cdn-return-replay", _, _, _, _, _]
             or ["--wechat-android-existing-replay", _, _, _, _, _, _] or ["--wechat-gif-return-replay", _, _, _, _];
         bool similarityPage = args is ["--similarity-page-tests", _, _];
         bool longGallery = args is [_, _, _, "--long-gallery"];
@@ -332,6 +333,7 @@ internal static class Program
                 else if (args is ["--usability-tests", _, _]) await UsabilityTests.Run(args[1], args[2]);
                 else if (args is ["--wechat-gif-return-replay", _, _, _, _]) await WeChatOriginalMatchTests.ReplayGifReturn(args[1], args[2], args[3], args[4]);
                 else if (args is ["--wechat-android-static-replay", _, _, _, _, _]) await WeChatOriginalMatchTests.ReplayAndroidStatic(args[1], args[2], args[3], args[4], args[5]);
+                else if (args is ["--wechat-cdn-return-replay", _, _, _, _, _]) await WeChatOriginalDownloadTests.Replay(args[1], args[2], args[3], args[4], args[5]);
                 else if (args is ["--wechat-android-existing-replay", _, _, _, _, _, _]) await WeChatOriginalMatchTests.ReplayAndroidStatic(args[1], args[2], args[3], args[4], args[5], args[6]);
                 else if (args is ["--wechat-format-replay", _, _, _]) await WeChatFormatTests.Replay(args[1], args[2], args[3]);
                 else if (args is ["--wechat-original-replay", _, _, _]) await WeChatOriginalMatchTests.Replay(args[1], args[2], args[3]);

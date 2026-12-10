@@ -23,7 +23,7 @@ internal sealed record LibraryCommand(string Action, string[]? Paths = null, str
 
 internal sealed record InboxFile(string Name, long Length, long Modified, bool Staged = false);
 internal sealed record WeChatDropFile(string Name, byte[]? Bytes = null, string? Source = null,
-    string? ResourceId = null, string? Account = null, string? Error = null);
+    string? ResourceId = null, string? Account = null, string? Error = null, string? OriginalUrl = null);
 
 internal sealed record SimilarityImage(string Path, int Width, int Height, long Size, int Duration, bool Animated);
 internal sealed record LibraryProgress(string Phase, int Current, int Total, string? Detail, int? Row = null, string? Name = null);

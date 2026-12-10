@@ -16,7 +16,7 @@ internal sealed class QtSourceProbe : IWeChatSourceProbe
 {
     internal sealed record TypeLayout(string Name, int MetaObjectRva, int[] VtableRvas, int[] GetterRvas, int[] References);
     internal sealed record ObjectReference(string Type, ulong Address, ulong Private, ulong Vtable);
-    internal sealed record EmojiObjectLayout(int VtableRva, int Md5Offset, int Size, int SerializerRva);
+    internal sealed record EmojiObjectLayout(int VtableRva, int Md5Offset, int Size, int SerializerRva, int? CdnUrlOffset = null);
     internal sealed record AppEmojiObjectLayout(int VtableRva, int AppTypeOffset, int Md5Offset, int ParserRva);
     internal sealed record LayoutReport(string Module, string Version, string Sha256, TypeLayout[] Types,
         EmojiObjectLayout? Emoji = null, AppEmojiObjectLayout? AppEmoji = null);
@@ -127,6 +127,8 @@ internal sealed class QtSourceProbe : IWeChatSourceProbe
             entries.Add(new("WeChat message graph/" + node.Location, 0, node.Bytes, null));
         foreach (string id in analysis.Ids)
             entries.Add(new("WeChat message record/resource-id", 10, null, id));
+        foreach (var original in analysis.Originals)
+            entries.Add(new("WeChat message record/original-url", 10, null, original.Url));
         foreach (string path in analysis.Paths) entries.Add(new("WeChat message record/file", 10, null, path));
         var hints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int at = 0; at + 32 <= payload.Length; at += 8)
@@ -294,7 +296,7 @@ internal sealed class QtSourceProbe : IWeChatSourceProbe
             var types = names.SelectMany(FindTypes).ToArray();
             string hash = NativeDragPlatform.Hex(NativeDragPlatform.Sha256(bytes));
             var native = NativeMessageLayout.Discover(bytes, pe);
-            EmojiObjectLayout? emoji = native.Emoji is { } e ? new(e.VtableRva, e.Md5Offset, e.Size, e.SerializerRva) : null;
+            EmojiObjectLayout? emoji = native.Emoji is { } e ? new(e.VtableRva, e.Md5Offset, e.Size, e.SerializerRva, e.CdnUrlOffset) : null;
             AppEmojiObjectLayout? appEmoji = native.AppEmoji is { } a ? new(a.VtableRva, a.AppTypeOffset, a.Md5Offset, a.ParserRva) : null;
             Report = new(path, FileVersionInfo.GetVersionInfo(path).FileVersion ?? "", hash, types, emoji, appEmoji);
         }

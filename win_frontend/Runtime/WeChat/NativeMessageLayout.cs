@@ -12,7 +12,7 @@ namespace SuzuEmojy.Windows.WeChat;
 // match the discovered vtable in their own process before using the field.
 internal sealed class NativeMessageLayout
 {
-    internal sealed record Emoji(int VtableRva, int Md5Offset, int Size, int SerializerRva);
+    internal sealed record Emoji(int VtableRva, int Md5Offset, int Size, int SerializerRva, int? CdnUrlOffset = null);
     internal sealed record AppEmoji(int VtableRva, int AppTypeOffset, int Md5Offset, int ParserRva);
     internal sealed record Result(Emoji? Emoji, AppEmoji? AppEmoji);
     private sealed record Reference(int Address, int Function, string Name);
@@ -34,7 +34,8 @@ internal sealed class NativeMessageLayout
         functions = Enumerable.Range(0, pdata.SizeOfRawData / 12)
             .Select(i => (Start: I32(pdata.PointerToRawData + i * 12), End: I32(pdata.PointerToRawData + i * 12 + 4)))
             .Where(f => f.Start > 0 && f.End > f.Start).OrderBy(f => f.Start).ToArray();
-        string[] symbols = ["msg", "emoji", "md5", "androidmd5", "idbuffer", "productid", "appmsg", "appattach", "emoticonmd5", "type"];
+        string[] symbols = ["msg", "emoji", "md5", "androidmd5", "idbuffer", "productid", "appmsg", "appattach", "emoticonmd5", "type",
+            "cdnurl", "encrypturl", "aeskey", "externurl", "externmd5"];
         var strings = new Dictionary<int, string>();
         foreach (var section in pe.Sections.Where(section => section.Name == ".rdata"))
             foreach (string symbol in symbols)
@@ -129,7 +130,16 @@ internal sealed class NativeMessageLayout
                             Fields(Math.Max(serializer, reference.Address - 0x180), reference.Address)
                                 .Any(read => read.Opcode == 0x8d && read.Wide && read.Offset == field.Offset &&
                                     HasCapacity(read, Math.Max(serializer, reference.Address - 0x180), reference.Address)))) continue;
-                        emojis.Add(new(table, field.Offset, field.Offset + 32, serializer));
+                        // The original CDN resource is different from the
+                        // optional WXGF externurl. Correlate its XML parser
+                        // assignment to this same, vtable-verified model.
+                        var cdnFields = group.Where(reference => reference.Name == "cdnurl")
+                            .SelectMany(reference => StringAssignments(reference.Address + 7,
+                                group.Where(next => next.Address > reference.Address).Select(next => next.Address)
+                                    .DefaultIfEmpty(Function(reference.Address).End).Min()))
+                            .Where(candidate => candidate.Base == field.Base).Select(candidate => candidate.Offset).Distinct().ToArray();
+                        int? cdnOffset = cdnFields.Length == 1 ? cdnFields[0] : null;
+                        emojis.Add(new(table, field.Offset, field.Offset + 32, serializer, cdnOffset));
                     }
                 }
             }

@@ -25,13 +25,16 @@ internal sealed class WeChatStickerOperations : IDisposable
     private readonly WeChatOriginalMatch originals = new();
     private readonly Func<string, Action<string>, CancellationToken, EmoticonCache> open;
     private readonly Func<string?, Account[]> discover;
+    private readonly Func<string, string, CancellationToken, byte[]> downloadOriginal;
     private string processStamp = "";
     private string? working;
     internal WeChatStickerOperations(Func<string, Action<string>, CancellationToken, EmoticonCache>? open = null,
-        Func<string?, Account[]>? discover = null)
+        Func<string?, Account[]>? discover = null,
+        Func<string, string, CancellationToken, byte[]>? downloadOriginal = null)
     {
         this.open = open ?? EmoticonCache.Open;
         this.discover = discover ?? AccountDiscovery.Find;
+        this.downloadOriginal = downloadOriginal ?? WeChatOriginalDownload.Read;
     }
     internal int KeyReads { get; private set; }
     internal int ScannedFiles { get; private set; }
@@ -223,6 +226,12 @@ internal sealed class WeChatStickerOperations : IDisposable
                         TracePayload("AES 解密", bytes);
                     }
                     string extension = EmoticonCache.Format(bytes)!;
+                    if (extension == ".wxgf" && file.OriginalUrl is { } originalUrl && file.ResourceId is { } originalId)
+                    {
+                        bytes = WeChatOriginalDownload.Verify(downloadOriginal(originalUrl, originalId, token), originalId);
+                        extension = EmoticonCache.Format(bytes)!;
+                        Diagnostics?.Invoke($"微信原图：已取得与本次消息 MD5 一致的 {extension}，长度 {bytes.Length}；未使用有损 WXGF 缓存。");
+                    }
                     Diagnostics?.Invoke($"微信原始数据：{file.ResourceId ?? "无资源标识"}，格式 {extension}，长度 {bytes.Length}。");
                     if (extension == ".gif")
                     {

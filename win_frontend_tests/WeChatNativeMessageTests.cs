@@ -45,17 +45,26 @@ internal static class WeChatNativeMessageTests
         // The real client's +0x100 field was msgsource, not content. Only the
         // semantically located native emoji serializer field establishes identity.
         var emoji = new QtSourceProbe.EmojiObjectLayout(0x1000, 0x228, 0x248, 0x2000);
-        var native = new byte[0x248];
+        var native = new byte[0x2a0];
         BinaryPrimitives.WriteUInt64LittleEndian(native, 0x100000 + 0x1000);
         BinaryPrimitives.WriteUInt64LittleEndian(native.AsSpan(0x228), 0x7000);
         memory[0x20010] = native;
         BinaryPrimitives.WriteInt32LittleEndian(control.AsSpan(8), 1);
         BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(8), 47);
+        const string originalUrl = "https://vweixinf.tc.qq.com/exact-original";
         byte[]? NativeCpp(byte[] header) => header.Length == 32 && BinaryPrimitives.ReadUInt64LittleEndian(header) == 0x7000
-            ? Encoding.ASCII.GetBytes(original) : Cpp(header);
+            ? Encoding.ASCII.GetBytes(original) : header.Length == 32 && BinaryPrimitives.ReadUInt64LittleEndian(header) == 0x7200
+                ? Encoding.UTF8.GetBytes(originalUrl) : Cpp(header);
         var precise = Analyze(record, NativeCpp, ReadMemory, memory.ContainsKey, emoji, 0x100000);
         if (precise.Ids.Length != 1 || precise.Ids[0] != original || precise.Evidence.Length != 1)
             throw new InvalidDataException("未从已验证表情对象的 md5 字段定位资源。");
+        BinaryPrimitives.WriteUInt64LittleEndian(native.AsSpan(0x268), 0x7200);
+        var withCdn = emoji with { CdnUrlOffset = 0x268 };
+        var preciseCdn = Analyze(record, NativeCpp, ReadMemory, memory.ContainsKey, withCdn, 0x100000);
+        if (preciseCdn.Originals.Length != 1 || preciseCdn.Originals[0] != new OriginalResource(original, originalUrl))
+            throw new InvalidDataException("未关联本次已验证资源及其原始 cdnurl。");
+        if (Analyze(record, NativeCpp, ReadMemory, memory.ContainsKey, withCdn, 0x200000).Originals.Length != 0)
+            throw new InvalidDataException("未验证本进程虚表即使用 CDN 地址。");
         if (Analyze(record, NativeCpp, ReadMemory, memory.ContainsKey, emoji, 0x200000).Ids.Length != 0)
             throw new InvalidDataException("接受了不匹配的原生对象虚表。");
         foreach (int size in new[] { 976, 1088, 1200 })

@@ -27,6 +27,7 @@ internal static class WeChatTests
         if (real) { await Real(repo, output); return; }
         WeChatFormatTests.Check();
         GifContentMatchTests.Check(output);
+        WeChatOriginalDownloadTests.Check(output);
         await WeChatOriginalMatchTests.Run(repo, output);
         await WeChatWarmupTests.Run(output);
         WeChatAccountTests.Run(output);
@@ -72,6 +73,16 @@ internal static class WeChatTests
         var nativeFiles = WeChatNativeDragSource.Resolve(nativeSnapshot, [second, account]);
         Require(nativeFiles is [{ Account: not null, Source: not null }] && nativeFiles[0].Account == account.Path,
             "Native drag must bind the source account instead of selecting another account's copy of the same resource.");
+        const string nativeOriginalUrl = "https://vweixinf.tc.qq.com/current-resource";
+        var originalSnapshot = nativeSnapshot with { Entries = [.. nativeSnapshot.Entries,
+            new("WeChat message record/original-url",10,null,nativeOriginalUrl)] };
+        var originalFiles = WeChatNativeDragSource.Resolve(originalSnapshot,[second,account]);
+        Require(originalFiles[0].Account == account.Path && originalFiles[0].OriginalUrl == nativeOriginalUrl,
+            "Original CDN URL lost its current source-account/resource binding.");
+        var conflictingUrls = originalSnapshot with { Entries = [.. originalSnapshot.Entries,
+            new("WeChat message record/original-url",10,null,"https://vweixinf.tc.qq.com/other-resource")] };
+        Require(WeChatNativeDragSource.Resolve(conflictingUrls,[second,account])[0].OriginalUrl is null,
+            "Picked one of conflicting original CDN resources.");
         int readsBeforeNative = service.DropFileReads;
         var nativeDrop = await commands.Run(new("wx_drag", Category: "原生拖拽", WeChatFiles: nativeFiles), true);
         Require(nativeDrop.Result is { Count: 0, Skipped: 1, Failed: 0 } && service.DropFileReads == readsBeforeNative + 1 &&
