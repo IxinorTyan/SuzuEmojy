@@ -526,13 +526,11 @@ public partial class MainWindow
     private async Task RunImport(ImportRequest request)
     {
         var writer = commands!;
-        bool showProgress = request.IsBatch || request.IsLink || request.Command.Action == "wx_drag";
+        bool showProgress = request.IsBatch || request.IsLink;
         var title = request.IsLink ? UiLanguage.T("下载失败") : UiLanguage.T("导入失败");
         using var operation = galleryWork.Begin(LeavePolicy.CancelAndWait,
             showProgress ? ActivityProgress.ShowCancelling : null);
-        if (request.Command.Action == "wx_drag")
-            ActivityProgress.Begin(UiLanguage.T("正在导入微信表情"), UiLanguage.T("正在准备微信表情原图…"), Cancel, imports.WaitingCount);
-        else if (request.IsLink)
+        if (request.IsLink)
             ActivityProgress.Begin(UiLanguage.T("正在下载"), UiLanguage.T("正在从网络获取图片，请稍候…"), Cancel, imports.WaitingCount);
         else if (request.IsBatch)
             ActivityProgress.Begin(UiLanguage.T("正在导入"), request.ContainsFolder ? UiLanguage.T("正在扫描目录…") :
@@ -562,8 +560,15 @@ public partial class MainWindow
             error = failure.Message.Split(['\n'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim() ?? failure.Message;
         }
         finally { ActivityProgress.Dismiss(); }
+        if (request.Command.Action == "wx_drag")
+        {
+            WeChatOleDiagnostics?.Invoke($"微信导入结果：成功 {result?.Count ?? 0}，跳过 {result?.Skipped ?? 0}，失败 {result?.Failed ?? 0}。");
+            if (error is not null) WeChatOleDiagnostics?.Invoke("微信导入失败：" + error);
+            foreach (string warning in result?.Warnings ?? []) WeChatOleDiagnostics?.Invoke("微信导入警告：" + warning);
+        }
         if (error is not null) ReportIssue(title, error, MessageBoxImage.Error, inline: !request.ContainsFolder);
-        else if (result is not null) ShowImportResult(result, request.IsBatch);
+        else if (result is not null)
+            ShowImportResult(result, request.IsBatch);
 
         void Cancel() => galleryWork.RequestCancel();
     }

@@ -12,7 +12,7 @@ using System.Text.Json;
 namespace SuzuEmojy.Windows.WeChat;
 
 // Read-only inspection: no code is loaded into WeChat and no target function is invoked.
-internal sealed class QtSourceProbe : IDisposable
+internal sealed class QtSourceProbe : IWeChatSourceProbe
 {
     internal sealed record TypeLayout(string Name, int MetaObjectRva, int[] VtableRvas, int[] GetterRvas, int[] References);
     internal sealed record ObjectReference(string Type, ulong Address, ulong Private, ulong Vtable);
@@ -25,10 +25,17 @@ internal sealed class QtSourceProbe : IDisposable
 
     private readonly nint handle;
     private readonly LayoutReport layout;
+    private static readonly WeChatModuleCache<LayoutReport> layouts = new(path => new BinaryLayout(path).Report);
     internal int ProcessId { get; }
+    internal bool IsRunning => GetExitCodeProcess(handle, out uint code) && code == 259;
     internal ulong ModuleBase { get; }
     internal LayoutReport Layout => layout;
     internal ObjectReference[] Objects { get; private set; } = [];
+    bool IWeChatSourceProbe.IsRunning => IsRunning;
+    int IWeChatSourceProbe.ManagerCount => Objects.Count(item => item.Type == "QDragManager");
+    long IWeChatSourceProbe.BytesRead => BytesRead;
+    void IWeChatSourceProbe.Locate(CancellationToken token) => LocateObjects(_ => { }, token);
+    QtSourceProbe.DragSnapshot? IWeChatSourceProbe.Capture() => Capture();
     internal long BytesRead { get; private set; }
     private long readLimit = long.MaxValue;
     internal ulong CurrentDrag => Pointer(Objects.Single(o => o.Type == "QDragManager").Address + 40);
@@ -106,10 +113,10 @@ internal sealed class QtSourceProbe : IDisposable
 
     private MimeEntry[] ReadNativePayload(ulong mime)
     {
-        // The wrapper's string is the source account, not a MIME format name.
+        // The wrapper string identifies message context: it may be the account,
+        // a peer, filehelper, or a group. It does not establish account ownership.
         // Its vector contains copied message records, not image bytes.
-        string? name = ReadCppString(Read(mime + 16, 32));
-        if (name is null || !System.Text.RegularExpressions.Regex.IsMatch(name, "\\A[a-zA-Z0-9_./:;=+-]{2,128}\\z")) return [];
+        string name = ReadCppString(Read(mime + 16, 32)) ?? "WeChat message";
         ulong begin = Pointer(mime + 48), end = Pointer(mime + 56), capacity = Pointer(mime + 64);
         if (begin == 0 || end <= begin || capacity < end || end - begin > 65536) return [];
         var payload = Read(begin, (int)(end - begin));
@@ -201,7 +208,7 @@ internal sealed class QtSourceProbe : IDisposable
         ProcessId = process.Id;
         var module = process.Modules.Cast<ProcessModule>().Single(m => m.ModuleName.Equals("Weixin.dll", StringComparison.OrdinalIgnoreCase));
         ModuleBase = (ulong)module.BaseAddress;
-        layout = new BinaryLayout(module.FileName).Report;
+        layout = CachedLayout(module.FileName);
         token.ThrowIfCancellationRequested();
         handle = OpenProcess(0x410, false, ProcessId);
         if (handle == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
@@ -262,6 +269,7 @@ internal sealed class QtSourceProbe : IDisposable
 
     internal static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     internal static LayoutReport InspectLayout(string path) => new BinaryLayout(path).Report;
+    internal static LayoutReport CachedLayout(string path) => layouts.Get(path);
     public void Dispose() => CloseHandle(handle);
 
     private sealed class BinaryLayout
@@ -421,6 +429,7 @@ internal sealed class QtSourceProbe : IDisposable
     }
     [DllImport("kernel32.dll", SetLastError = true)] private static extern nint OpenProcess(uint access, bool inherit, int process);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(nint handle);
+    [DllImport("kernel32.dll")] private static extern bool GetExitCodeProcess(nint process, out uint code);
     [DllImport("kernel32.dll")] private static extern nuint VirtualQueryEx(nint process, nint address, out MemoryRegion info, nuint length);
     [DllImport("kernel32.dll")] private static extern bool ReadProcessMemory(nint process, nint address, [Out] byte[] buffer, nuint length, out nuint read);
 }

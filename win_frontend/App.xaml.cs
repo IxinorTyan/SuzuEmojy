@@ -49,16 +49,18 @@ public partial class App : Application
             bool autostart = false;
             bool customData = false;
             bool tracePanelWake = false;
+            bool traceWeChatDrag = false;
             for (var i = 0; i < e.Args.Length; i++)
             {
                 if (e.Args[i] == "--autostart" && !autostart) autostart = true;
                 else if (e.Args[i] == "--trace-panel-wake" && !tracePanelWake) tracePanelWake = true;
+                else if (e.Args[i] == "--trace-wechat-drag" && !traceWeChatDrag) traceWeChatDrag = true;
                 else if (e.Args[i] == "--data" && !customData && i + 1 < e.Args.Length)
                 {
                     data = Path.GetFullPath(e.Args[++i]);
                     customData = true;
                 }
-                else throw new ArgumentException("Expected [--autostart] [--data <directory>] [--trace-panel-wake].");
+                else throw new ArgumentException("Expected [--autostart] [--data <directory>] [--trace-panel-wake] [--trace-wechat-drag].");
             }
             libraryLease = LibraryRootLease.Acquire(data);
             var (library, misplaced) = await System.Threading.Tasks.Task.Run(() =>
@@ -79,6 +81,16 @@ public partial class App : Application
             UiLanguage.Initialize(library.String("language", "zh"));
             var commands = new LibraryCommands(root, data);
             var window = new MainWindow(library, commands: commands);
+            if (traceWeChatDrag)
+            {
+                string trace = Path.Combine(install.DiagnosticsDirectory, "wechat-drag-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".log");
+                var traceLock = new object();
+                window.WeChatOleDiagnostics = message =>
+                {
+                    lock (traceLock) File.AppendAllText(trace, DateTime.Now.ToString("O") + " " + message + Environment.NewLine);
+                };
+                window.WeChatOleDiagnostics("微信拖拽目录诊断已启用；包含消息上下文标识和本地账号目录，不记录聊天正文、图片内容或密钥。");
+            }
             if (tracePanelWake) PanelWakeTrace.Current = new(root);
             window.StartupRegistration = LoginStartup.ForCurrentProcess(customData ? data : null, install.Launcher);
             MainWindow = window;

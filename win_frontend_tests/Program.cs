@@ -26,6 +26,40 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--wechat-layout-benchmark", var benchmarkModule, var benchmarkOutput])
+        {
+            try
+            {
+                WeChatWarmupTests.BenchmarkLayout(benchmarkModule, benchmarkOutput);
+                return 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+        if (args is ["--wechat-account-report", var reportOutput])
+        {
+            var reports = new List<object>();
+            foreach (var process in Process.GetProcessesByName("Weixin"))
+                using (process)
+                {
+                    try
+                    {
+                        var details = new List<string>();
+                        var accounts = SuzuEmojy.Windows.WeChat.WeChatProcessAccounts.Find(process.Id, diagnostics: details.Add);
+                        reports.Add(new { Process = process.Id, Accounts = accounts, Details = details });
+                    }
+                    catch (Exception error) { reports.Add(new { Process = process.Id, Error = error.Message }); }
+                }
+            File.WriteAllText(reportOutput, JsonSerializer.Serialize(new {
+                GlobalAccounts = SuzuEmojy.Windows.WeChat.AccountDiscovery.Find(), Processes = reports }));
+            Console.WriteLine("Account path report saved.");
+            return 0;
+        }
+        if (args is ["--wechat-account-tests", var accountOutput])
+        {
+            try { WeChatAccountTests.Run(accountOutput); return 0; }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+        if (args is ["--wechat-account-handle-worker", var accountFile]) return WeChatAccountTests.Hold(accountFile);
         if (args is ["--index-crash-worker", var crashRoot, var checkpoint])
         {
             try { NativeEditTests.CrashWorker(crashRoot, checkpoint); return 1; }
@@ -164,6 +198,7 @@ internal static class Program
                 NativeMigrationBoundaryTests.Run(smoke, install).GetAwaiter().GetResult();
                 NativeMigrationBoundaryTests.CheckShortWebm(StickerVideoConverter.Find(package)!, smoke).GetAwaiter().GetResult();
                 WeChatPeImageTests.Check();
+                SendRoundtripTests.Run(smoke).GetAwaiter().GetResult();
                 NativeExchangeTests.Run(smoke).GetAwaiter().GetResult();
                 NativeApngTests.CheckTelegram().GetAwaiter().GetResult();
                 Console.WriteLine("Native package smoke passed.");
@@ -191,6 +226,11 @@ internal static class Program
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }
+        if (args is ["--send-roundtrip-tests", var roundtripOutput])
+        {
+            try { SendRoundtripTests.Run(roundtripOutput).GetAwaiter().GetResult(); return 0; }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
         if (args is ["--native-edits" or "--native-media-tests", var output])
         {
             try
@@ -206,6 +246,7 @@ internal static class Program
                 }
                 NativeMediaTests.Run(output).GetAwaiter().GetResult();
                 NativeImportTests.Run(output).GetAwaiter().GetResult();
+                SendRoundtripTests.Run(output).GetAwaiter().GetResult();
                 NativeDeletionTests.Run(output).GetAwaiter().GetResult();
                 NativeSimilarityTests.Run(output).GetAwaiter().GetResult();
                 NativeQqTests.Run(output).GetAwaiter().GetResult();
@@ -248,6 +289,7 @@ internal static class Program
             try { WeChatPeImageTests.VerifyLayout(wechatModule, wechatLayoutReference, wechatLayoutOutput); return 0; }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }
+        bool importFramework = args is ["--import-framework-tests", _, _];
         bool fluentInput = args is ["--fluent-input-tests"];
         bool wechat = args is ["--wechat-tests" or "--wechat-real-tests" or "--wechat-native-live", _, _] or ["--wechat-native-replay", _, _, _];
         bool similarityPage = args is ["--similarity-page-tests", _, _];
@@ -264,7 +306,18 @@ internal static class Program
             int code = 0;
             try
             {
-                if (args is ["--wechat-native-replay", _, _, _]) await WeChatTests.NativeReplay(args[1], args[2], args[3]);
+                if (importFramework)
+                {
+                    Directory.CreateDirectory(args[2]);
+                    await ImportFrameworkTests.Run(args[2]);
+                    await CheckPageLifecycle();
+                    string fixtureRoot = Path.Combine(args[2], "fixture-" + Guid.NewGuid().ToString("N"));
+                    NativeGalleryFixture.Create(fixtureRoot, 12, dark: false);
+                    var fixture = await LibrarySnapshot.ReadAsync(Path.Combine(fixtureRoot, "data"));
+                    await CheckExternalStickers(fixture, args[1], args[2]);
+                    await CheckTelegramBatch(fixture, args[2]);
+                }
+                else if (args is ["--wechat-native-replay", _, _, _]) await WeChatTests.NativeReplay(args[1], args[2], args[3]);
                 else if (args is ["--wechat-native-live", _, _]) await WeChatTests.NativeLive(args[1], args[2]);
                 else if (wechat) await WeChatTests.Run(args[1], args[2], args[0] == "--wechat-real-tests");
                 else if (fluentInput)
@@ -1213,6 +1266,7 @@ internal static class Program
         var application = packaged ? backend : Path.Combine(backend, "win_frontend");
         var install = WindowsInstall.Locate(application);
         var portable = install.Launcher is null ? backend : Path.GetDirectoryName(install.Launcher)!;
+        Require(install.DiagnosticsDirectory == portable, "Diagnostic logs must be next to the outer launcher, not hidden in bin.");
         Require(install.Root == backend && install.Data == Path.Combine(portable, "data"),
             "Portable and source builds must locate the installation and its default gallery.");
         if (packaged)
@@ -2891,11 +2945,12 @@ internal static class Program
         {
             var progress = scan.Progress(_ => received++);
             progress.Report(new("scan", 1, 3, null));
-            await host.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            var progressDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (received == 0 && DateTime.UtcNow < progressDeadline) await Task.Delay(10);
             Require(received == 1, "A live scan should receive its progress.");
             progress.Report(new("scan", 2, 3, null));
             host.RequestBack();
-            await host.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            await Task.Delay(80);
             Require(scan.Token.IsCancellationRequested && !scan.AcceptsResult && received == 1 &&
                 host.Page == middle && host.Heading.Text == "middle detail" && left == 1,
                 "Leaving a read-only page must cancel it, ignore queued updates and restore its parent instance.");
@@ -3367,12 +3422,12 @@ internal static class Program
         updates!.Report(new("parsed", 0, 4, null, 0, "第一个包"));
         updates.Report(new("download", 2, 4, null, 0));
         updates.Report(new("parse", 0, 0, null, 1));
-        await page.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
         var rows = page.Packages.Items.OfType<TelegramBatchPage.BatchRow>().ToArray();
+        await Until(() => rows[0].Stage == "下载中" && rows[1].Stage == "解析中");
         Require(rows[0] is { Title: "第一个包", Stage: "下载中", Progress: "2/4" } && rows[1].Stage == "解析中",
             "Concurrent Telegram stages must update the correct pack rows.");
         updates.Report(new("done", 1, 1, "路径", 0));
-        await page.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        await Until(() => page.Work.Bar.Value == 1);
         Require(page.Work.Bar.Value == 1 && page.Work.Bar.Maximum == 2, "Batch progress must reflect completed packs.");
         host.RequestBack();
         Require(stop.IsCancellationRequested && page.IsRunning && !page.Cancel.IsEnabled && ReferenceEquals(host.Page, page),
@@ -3390,6 +3445,12 @@ internal static class Program
         host.RequestBack();
         Require(ReferenceEquals(host.Page, source), "After cancellation settles, Back must restore the same source page.");
         Require(host.TryClose(), "The settled batch must release its route.");
+
+        static async Task Until(Func<bool> ready)
+        {
+            var end = DateTime.UtcNow.AddSeconds(5);
+            while (!ready() && DateTime.UtcNow < end) await Task.Delay(10);
+        }
     }
 
     private static async Task CheckQuickPanel(LibrarySnapshot library, string output)

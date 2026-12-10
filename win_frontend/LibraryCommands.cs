@@ -51,17 +51,9 @@ internal sealed record PreviewFrame(string Png, int Ms);
 
 internal sealed class LibraryCommands(string repository, string data, WeChat.WeChatStickerOperations? wechatOperations = null)
 {
-    private readonly SemaphoreSlim serial = new(1);
-    private readonly SemaphoreSlim thumbnails = new(1);
-    private readonly SemaphoreSlim inspector = new(1);
-    private readonly SemaphoreSlim preview = new(1);
+    private readonly LibraryCommandScheduler scheduler = new();
     private readonly WeChat.WeChatStickerOperations wechat = wechatOperations ?? new();
-    internal async Task ReleaseWeChat()
-    {
-        await serial.WaitAsync();
-        try { wechat.Dispose(); }
-        finally { serial.Release(); }
-    }
+    internal Task ReleaseWeChat() => scheduler.Drain(wechat.Dispose);
     private readonly object imageCutover = new();
     private string? preRefurbishImages;
     private Dictionary<string, string>? refurbishedNames;
@@ -69,19 +61,14 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
 
     internal Task<LibrarySnapshot> ReadForLanSync() => LibrarySnapshot.ReadAsync(data);
 
-    internal async Task<LibrarySnapshot?> RefurbishOnStartup(CancellationToken token)
+    internal Task<LibrarySnapshot?> RefurbishOnStartup(CancellationToken token)
     {
-        await serial.WaitAsync(token);
-        try
+        return scheduler.Run(CommandLane.Library, () =>
         {
-            return await Task.Run(() =>
-            {
-                IndexEditRecovery.Recover(data);
-                return StartupLibraryRefurbish.RunOnce(data, token, publish: Publish)
-                    ? LibrarySnapshotReader.Read(data, CancellationToken.None) : null;
-            }, token);
-        }
-        finally { serial.Release(); }
+            IndexEditRecovery.Recover(data);
+            return StartupLibraryRefurbish.RunOnce(data, token, publish: Publish)
+                ? LibrarySnapshotReader.Read(data, CancellationToken.None) : null;
+        }, token);
 
         void Publish(string originalImages, LibraryRefurbish.Report report, Action install)
         {
@@ -120,64 +107,46 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
         }
     }
 
-    internal async Task Synchronize(System.IO.Stream stream, Action<string> status, CancellationToken token, bool streaming = false)
-    {
-        await serial.WaitAsync(token).ConfigureAwait(false);
-        try
+    internal Task Synchronize(System.IO.Stream stream, Action<string> status, CancellationToken token, bool streaming = false) =>
+        scheduler.Run(CommandLane.Library, () =>
         {
-            await Task.Run(() =>
-            {
-                IndexEditRecovery.Recover(data);
-                LanReconciliation.Run(new(data), stream, status, token, streaming);
-            }, token).ConfigureAwait(false);
-        }
-        finally { serial.Release(); }
-    }
+            IndexEditRecovery.Recover(data);
+            LanReconciliation.Run(new(data), stream, status, token, streaming);
+            return true;
+        }, token);
 
-    internal async Task<Dictionary<string, JsonElement>> SaveSettings(IReadOnlyDictionary<string, object> changes,
-        CancellationToken cancellation = default)
-    {
-        await serial.WaitAsync(cancellation);
-        try
+    internal Task<Dictionary<string, JsonElement>> SaveSettings(IReadOnlyDictionary<string, object> changes,
+        CancellationToken cancellation = default) =>
+        scheduler.Run(CommandLane.Library, () =>
         {
-            return await Task.Run(() =>
-            {
-                IndexEditRecovery.Recover(data);
-                return LibraryPreferences.Save(data, changes, cancellation);
-            }, cancellation);
-        }
-        finally { serial.Release(); }
-    }
+            IndexEditRecovery.Recover(data);
+            return LibraryPreferences.Save(data, changes, cancellation);
+        }, cancellation);
 
-    internal async Task<(LibraryResult Result, LibrarySnapshot? Snapshot)> Run(LibraryCommand command, bool reload,
+    internal Task<(LibraryResult Result, LibrarySnapshot? Snapshot)> Run(LibraryCommand command, bool reload,
         CancellationToken cancellation = default, IProgress<LibraryProgress>? progress = null)
     {
-        var gate = command.Action switch
-        {
-            "qq_previews" or "tg_previews" => thumbnails,
-            "qq_detail" or "tg_detail" => inspector,
-            "preview_animation" => preview,
-            _ => serial
-        };
-        await gate.WaitAsync(cancellation);
-        try
+        var lane = LibraryCommandScheduler.Lane(command.Action);
+        return scheduler.Run(lane, Execute, cancellation);
+
+        async Task<(LibraryResult Result, LibrarySnapshot? Snapshot)> Execute()
         {
             // Raw file export validates image paths and writes only outside the library.
             // Keep it available for salvage even if index recovery is blocked.
-            if (ReferenceEquals(gate, serial) && command.Action != "export_files")
-                await Task.Run(() => IndexEditRecovery.Recover(data), cancellation);
+            if (lane == CommandLane.Library && command.Action != "export_files")
+                IndexEditRecovery.Recover(data);
             if (command.Action == "recent" && command.Paths is { Length: 1 } paths && refurbishedNames is { } names &&
                 !File.Exists(paths[0]) && names.TryGetValue(Path.GetFileName(paths[0]), out var renamed))
                 command = command with { Paths = [Path.Combine(Path.GetDirectoryName(paths[0])!, renamed)] };
             if (command.Action == "export_files")
             {
-                var count = await Task.Run(() => LibraryFileExport.Copy(data, command.Value!, command.Paths ?? [], cancellation), cancellation);
+                var count = await LibraryFileExport.Copy(data, command.Value!, command.Paths ?? [], cancellation).ConfigureAwait(false);
                 return (new(count, 0, 0, null, null, null, null), null);
             }
             var ffmpeg = StickerVideoConverter.Find(repository);
             if (command.Action.StartsWith("wx_", StringComparison.Ordinal))
             {
-                var wx = await Task.Run(() => wechat.Run(data, command, ffmpeg, cancellation, progress), cancellation);
+                var wx = wechat.Run(data, command, ffmpeg, cancellation, progress);
                 return (wx, reload && (command.Action is "wx_import" or "wx_drag" ) && wx.Error is null
                     ? await LibrarySnapshot.ReadAsync(data) : null);
             }
@@ -188,8 +157,7 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
             }
             if (command.Action == "import_inbox")
             {
-                var inbox = await Task.Run(() => InboxLibraryImport.Run(data, command.InboxFiles ?? [], cancellation, progress,
-                    ffmpeg), cancellation);
+                var inbox = InboxLibraryImport.Run(data, command.InboxFiles ?? [], cancellation, progress, ffmpeg);
                 var claimed = inbox ?? Unavailable;
                 return (claimed, reload && (claimed.Count > 0 || claimed.Skipped > 0) ? await LibrarySnapshot.ReadAsync(data) : null);
             }
@@ -198,11 +166,10 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
                 var telegram = await TelegramStickerOperations.Run(repository, data, command, cancellation, progress) ?? Unavailable;
                 return (telegram, reload && telegram.LibraryChanged ? await LibrarySnapshot.ReadAsync(data) : null);
             }
-            var outcome = await Task.Run(() => WindowsLibraryRuntime.TryRun(data, command, cancellation, progress, ffmpeg), cancellation);
+            var outcome = WindowsLibraryRuntime.TryRun(data, command, cancellation, progress, ffmpeg);
             var result = outcome.Result ?? Unavailable;
             return (result, reload && outcome.CanReload && result.Error is null ? await LibrarySnapshot.ReadAsync(data) : null);
         }
-        finally { gate.Release(); }
     }
 
     private static LibraryResult Unavailable => new(0, 0, 0, null, null, null, null,

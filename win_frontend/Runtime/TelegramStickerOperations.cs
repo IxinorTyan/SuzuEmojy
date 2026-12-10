@@ -12,6 +12,7 @@ namespace SuzuEmojy.Windows;
 
 internal static class TelegramStickerOperations
 {
+    // LibraryCommands owns worker dispatch and write serialization for every provider.
     private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
     private static readonly HashSet<string> Formats = new(StringComparer.Ordinal)
         { "png", "apng", "gif", "webp", "webm", "tgs", "jpg", "jpeg" };
@@ -88,9 +89,8 @@ internal static class TelegramStickerOperations
         int failed = files.Count(file => file is null);
         if (library)
         {
-            var result = await Task.Run(() => LocalImageImport.TryRun(data, files.OfType<string>().ToArray(), $"TG_{name}", token, progress,
-                StickerVideoConverter.Find(repository)), token)
-                .ConfigureAwait(false);
+            var result = LocalImageImport.TryRun(data, files.OfType<string>().ToArray(), $"TG_{name}", token, progress,
+                StickerVideoConverter.Find(repository));
             return result is null ? null : result with { Failed = result.Failed + failed, Warnings = null,
                 LibraryChanged = result.Count + result.Skipped > 0 };
         }
@@ -155,9 +155,8 @@ internal static class TelegramStickerOperations
         var warnings = items.Where((_, index) => files[index] is null).Select(item => $"贴纸 #{item.Index + 1} 获取失败").ToArray();
         if (files.Length == warnings.Length) return Empty with { Error = "没有可导出的贴纸，所有贴纸均获取失败。", Warnings = warnings };
         var unconverted = new List<string>();
-        var imported = await Task.Run(() => LocalImageImport.TryRun(data, files.OfType<string>().ToArray(), category, token, progress,
-            StickerVideoConverter.Find(repository), rejected: unconverted.Add), token)
-            .ConfigureAwait(false);
+        var imported = LocalImageImport.TryRun(data, files.OfType<string>().ToArray(), category, token, progress,
+            StickerVideoConverter.Find(repository), rejected: unconverted.Add);
         if (imported is null) return null;
         bool changed = imported.Count + imported.Skipped > 0;
         if (imported.Cancelled > 0 || token.IsCancellationRequested) return imported with { LibraryChanged = changed, Cancelled = 1 };
@@ -167,8 +166,8 @@ internal static class TelegramStickerOperations
         var temp = Path.Combine(target, $".suzu-tg-{Guid.NewGuid():N}.zip");
         try
         {
-            var exported = await Task.Run(() => ExchangeV1Export.TryRun(data, temp, [category], token,
-                new PackageProgress(progress), category, request.SourceUrl, telegramOriginals: attachments), token).ConfigureAwait(false);
+            var exported = ExchangeV1Export.TryRun(data, temp, [category], token,
+                new PackageProgress(progress), category, request.SourceUrl, telegramOriginals: attachments);
             if (exported is null) return imported with { Error = "无法导出资源包，请检查所选目录后重试。", LibraryChanged = changed };
             if (exported.Count == 0 && unconverted.Count == 0)
                 return imported with { Error = "分类夹中没有可导出的资源。", LibraryChanged = changed };

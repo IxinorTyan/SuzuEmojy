@@ -8,6 +8,7 @@ namespace SuzuEmojy.Windows;
 internal sealed record WindowsInstall(string Root, string Data, string? Launcher = null, bool Updatable = false, string? Version = null)
 {
     internal const string PackageMarker = PortableLayout.Marker;
+    internal string DiagnosticsDirectory => Launcher is null ? Root : Path.GetDirectoryName(Launcher)!;
     internal static readonly string[] ProgramFiles = [PortableLayout.Application, PackageMarker,
         "suzu-webp.dll", "suzu-legacy-palette.dll", "rlottie.dll", "ffmpeg/ffmpeg.exe"];
 

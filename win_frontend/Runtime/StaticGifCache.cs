@@ -31,10 +31,7 @@ internal static class StaticGifCache
             if (webp && NativeWebp.Dimensions(original, token) is not { Animated: false }) return default;
             original.Position = 0;
 
-            string key = $"native-send-v1:{Path.GetFullPath(source)}:{RuntimePrimitives.Revision(original.SafeFileHandle)}";
-            using var sha = SHA256.Create();
-            var digest = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(key))).Replace("-", "").ToLowerInvariant();
-            string target = Path.Combine(cache, digest + ".gif");
+            string target = CachePath(source, RuntimePrimitives.Revision(original.SafeFileHandle), cache);
             if (File.Exists(target) && new FileInfo(target).Length > 0) return target;
             var frame = webp ? NativeWebp.Still(NativeWebp.Read(original, token), token)
                 : BitmapDecoder.Create(original, BitmapCreateOptions.PreservePixelFormat |
@@ -108,6 +105,14 @@ internal static class StaticGifCache
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or FormatException or
             ArgumentException or InvalidOperationException or COMException)
         { return null; }
+    }
+
+    internal static string CachePath(string source, string revision, string cache)
+    {
+        string key = $"native-send-v1:{Path.GetFullPath(source)}:{revision}";
+        using var sha = SHA256.Create();
+        var digest = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(key))).Replace("-", "").ToLowerInvariant();
+        return Path.Combine(cache, digest + ".gif");
     }
 
     private static void WriteGif(Stream output, ushort width, ushort height, IList<Color> colors, byte[] pixels, CancellationToken token)

@@ -177,6 +177,8 @@ SuzuEmojy/
 
 - **[QQFavoriteExtract](https://github.com/VanillaNahida/QQFavoriteExtract)** (by [VanillaNahida](https://github.com/VanillaNahida))：为本项目的 QQNT 本地表情扫描、数据解析与提取导出功能提供了重要的实现思路与参考。
 - **[tg_sticker_downloader](https://github.com/Kiowx/tg_sticker_downloader)** (by [Kiowx](https://github.com/Kiowx))：为本项目的 Telegram 贴纸包解析、下载与转码处理功能提供了宝贵的技术借鉴。
+- **[wechat-emoticon-exporter](https://github.com/stilburn007/wechat-emoticon-exporter)** (by [stilburn007](https://github.com/stilburn007))：为 Windows 微信 4.x 表情缓存解密与只读会话密钥查找提供了算法参考（MIT）。
+- **[sticker-manager](https://github.com/wjiajian/sticker-manager)** (by [wjiajian](https://github.com/wjiajian))：其 Windows 微信拖放验收记录与标准拖放接收实现，为排查微信表情拖出时的空载荷问题提供了参考。
 
 #### ⚠️ 合规与正确使用声明
 1. **仅供个人学习与备份**：本项目提供的 QQ 表情扫描与 Telegram 贴纸下载等功能，仅用于用户对自己合法拥有或授权的表情数据进行本地备份、整理与学习交流。
@@ -352,6 +354,8 @@ During development, we referenced and learned from the ideas and implementations
 
 - **[QQFavoriteExtract](https://github.com/VanillaNahida/QQFavoriteExtract)** (by [VanillaNahida](https://github.com/VanillaNahida)): Provided great inspiration and references for local QQNT emoji scanning, parsing, and extraction workflows.
 - **[tg_sticker_downloader](https://github.com/Kiowx/tg_sticker_downloader)** (by [Kiowx](https://github.com/Kiowx)): Provided valuable technical inspiration for Telegram sticker pack parsing, downloading, and conversion.
+- **[wechat-emoticon-exporter](https://github.com/stilburn007/wechat-emoticon-exporter)** (by [stilburn007](https://github.com/stilburn007)): Provided algorithm references for Windows WeChat 4.x emoticon cache decryption and read-only session key discovery (MIT).
+- **[sticker-manager](https://github.com/wjiajian/sticker-manager)** (by [wjiajian](https://github.com/wjiajian)): Its Windows WeChat drag-and-drop validation records and standard drop receiver implementation helped investigate empty payloads when dragging stickers out of WeChat.
 
 #### ⚠️ Fair Use & Compliance Statement
 1. **Personal Backup & Learning Only**: The emoji scanning and sticker downloading features in this project are strictly intended for users to backup, organize, and manage their own legitimately accessed emoji/sticker assets locally for personal study.

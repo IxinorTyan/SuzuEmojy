@@ -16,8 +16,8 @@ internal interface IWeChatOleDropTarget
 }
 
 // WPF rejects an IDataObject with zero formats before raising DragEnter/Drop.
-// A drag that began in WeChat is resolved through its current native message; all
-// other sources keep the original WPF target.
+// Standard file/bitmap/link data keeps the original WPF target, even when it
+// comes from WeChat. Only its private payload needs native message resolution.
 [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
 internal sealed class WeChatOleDropBridge : IWeChatOleDropTarget, IDisposable
 {
@@ -55,10 +55,31 @@ internal sealed class WeChatOleDropBridge : IWeChatOleDropTarget, IDisposable
 
     public int DragEnter(nint data, uint keys, long point, ref uint effect)
     {
-        intercepted = available();
+        intercepted = available() && !HasStandardPayload(data);
         if (!intercepted) return forwardEnter(original, data, keys, point, ref effect);
         effect = Requested(point, effect, false);
         return 0;
+    }
+
+    private static bool HasStandardPayload(nint data)
+    {
+        if (data == 0) return false;
+        // Query formats only; do not materialize a bitmap or request delayed file
+        // rendering during DragEnter. WPF owns reading the ordinary payload.
+        var query = Marshal.GetDelegateForFunctionPointer<QueryData>(
+            Marshal.ReadIntPtr(Marshal.ReadIntPtr(data), 5 * IntPtr.Size));
+        foreach (string name in new[] { DataFormats.FileDrop, DataFormats.Bitmap, DataFormats.Dib,
+            "DeviceIndependentBitmapV5", DataFormats.Html, "text/uri-list", "UniformResourceLocatorW", "UniformResourceLocator" })
+        {
+            var format = new FORMATETC
+            {
+                cfFormat = unchecked((short)DataFormats.GetDataFormat(name).Id),
+                dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = -1,
+                tymed = TYMED.TYMED_HGLOBAL | TYMED.TYMED_GDI | TYMED.TYMED_ISTREAM
+            };
+            if (query(data, ref format) == 0) return true;
+        }
+        return false;
     }
     public int DragOver(uint keys, long point, ref uint effect)
     {
@@ -97,6 +118,7 @@ internal sealed class WeChatOleDropBridge : IWeChatOleDropTarget, IDisposable
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int Enter(nint self, nint data, uint keys, long point, ref uint effect);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int Over(nint self, uint keys, long point, ref uint effect);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int Leave(nint self);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int QueryData(nint self, ref FORMATETC format);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint GetProp(nint window, string name);
     [DllImport("user32.dll")] private static extern bool IsWindow(nint window);
     [DllImport("ole32.dll")] private static extern int RevokeDragDrop(nint window);

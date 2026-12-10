@@ -427,6 +427,7 @@ public partial class ExternalStickerPage : UserControl
     {
         bool canCancel = policy == LeavePolicy.CancelAndWait;
         using var operation = work.Begin(policy, canCancel ? Work.ShowCancelling : null);
+        CancelMediaReads();
         Options.IsEnabled = Results.IsEnabled = false;
         Work.Begin(activity, activity, canCancel ? () => work.RequestCancel() : null);
         try
@@ -445,6 +446,7 @@ public partial class ExternalStickerPage : UserControl
                 });
             });
             var (result, snapshot) = await run(command, reload, operation.Token, progress);
+            operation.StopReporting();
             if (left || !operation.AcceptsResult) return;
             if (snapshot is not null)
             {
@@ -474,7 +476,7 @@ public partial class ExternalStickerPage : UserControl
             operation.Dispose();
             Options.IsEnabled = Results.IsEnabled = true;
             Work.Dismiss();
-            if (!left) _ = LoadVisible();
+            ResumeMediaReads();
         }
     }
 

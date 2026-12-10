@@ -27,6 +27,7 @@ internal static class LibraryResourceIngest
         RuntimePrimitives.EnsureNotReparse(Path.Combine(root, "features.db"));
 
         var existing = new Dictionary<string, List<Existing>>(StringComparer.Ordinal);
+        var sentImages = new SentImageMatch(root);
         var occupied = new HashSet<string>(FileNames);
         var cached = ReadVerifiedKeys(root, token);
         if (Directory.Exists(images))
@@ -233,6 +234,10 @@ internal static class LibraryResourceIngest
         {
             using var prepared = plan.Promote ? item.Asset.Open() : null;
             var match = Find(item.SyncKey, prepared);
+            if (match is null && plan.Promote && sentImages.Find(item.SyncKey, prepared!,
+                existing.Where(pair => pair.Key.StartsWith("p:", StringComparison.Ordinal)).SelectMany(pair => pair.Value)
+                    .Select(candidate => (candidate.Path, candidate.Revision)), persist) is { } sentOriginal)
+                match = existing.Values.SelectMany(candidates => candidates).First(candidate => FileNames.Equals(candidate.Path, sentOriginal));
             if (match is not null || !plan.Promote || item.UnscaledSource is not { } source || !File.Exists(source.Path)) return match;
             // Failed/deferred or sync-protected migrations may still have the exact original in the live library.
             using var original = File.OpenRead(source.Path);

@@ -65,7 +65,7 @@ internal sealed class EmoticonCache(string account, byte[] key)
     internal static EmoticonCache Open(string account, Action<string> progress, CancellationToken token = default)
     {
         string folder = Path.GetFileName(account);
-        string wxid = System.Text.RegularExpressions.Regex.Replace(folder, "_[0-9a-fA-F]{4}$", "");
+        string wxid = WeChatAccountIdentity.FromDirectory(folder);
         var probePaths = new EmoticonCache(account, []).Files()
             .Where(path => new FileInfo(path).Length is > 0 && new FileInfo(path).Length % 16 == 0)
             .Take(2).ToArray();

@@ -38,7 +38,7 @@ internal static class AccountDiscovery
         }
     }
 
-    private static bool IsAccount(string path) =>
+    internal static bool IsAccount(string path) =>
         Directory.Exists(System.IO.Path.Combine(path, "business", "emoticon")) ||
         System.IO.Path.GetFileName(path).StartsWith("wxid_", StringComparison.OrdinalIgnoreCase) &&
         Directory.Exists(System.IO.Path.Combine(path, "cache"));

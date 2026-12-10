@@ -40,6 +40,8 @@ dotnet build win_frontend/SuzuEmojy.Windows.csproj -c Release -p:UseSystemWindow
 
 在主图库按 Ctrl+V，优先导入剪贴板里的本地文件，其次从浏览器复制内容的 `<img src>` 或纯文本 HTTP(S) 直链下载，最后才用剪贴板里的静态位图。也可把浏览器图片/图片直链直接拖到主图库；优先使用浏览器提供的原图地址。网络图片沿用相同的清洗、查重和归类逻辑，APNG 直链会按原始多帧转换成 GIF，不会先拍平成截图。粘贴到搜索框时仍按纯文本编辑处理。
 
+从微信拖入时，已提供标准文件、位图或图片链接的数据同样走普通导入，不等待账号定位；仅未提供标准载荷的微信表情使用原生资源解析通道。标准载荷与私有元数据同时存在时，仍优先使用标准载荷。两条路径共用公共导入队列和结果反馈：单张不显示进度窗，成功、重复或失败使用同样的右上角提示；批量按实际载荷数量显示进度和汇总。
+
 导入进行时，可继续拖入或粘贴图片，后续任务按输入顺序等待，并记住提交时的分类夹。批量文件、目录和链接下载的进度卡可取消当前任务；已经入库的图片保留，后续队列继续，源文件不删除。若当前文件正在清洗或写库，会先等它安全结束。单张本地图片沿用不弹窗的行为，ZIP 资源包写入不支持中途取消。
 
 普通图片导入时，静态图长边超过 720 像素会等比例缩小后清洗入库，小图不放大。动画沿用原导入路径；按内容身份校验的资源包和局域网同步不重新缩放。需要把旧图库按同一规则重新清洗时，可使用[独立图库翻新工具](windows-library-refurbish.md)。
@@ -106,19 +108,27 @@ QQ 扫描结果的「导入到」旁可以新建并选中图库分类夹，不�
 - 分类夹图标网格和主图库共用 `TileColumns` 与 `WheelZoom`；网格内滚动条悬浮在留白上，不会挤掉恰好放得下的一列。主图库仍按可见范围虚拟化。
 - 图片和分类夹排序共用 `DragPreview` 的手势与拖影，以及 `InsertionCue` 的落点算法；分类夹网格直接读取已排好的行列，每次拖动不重新构造卡片边界。`TileMotion` 与 `TileExitLayer` 统一入场、退场和补位，图库只对进出视口的候选卡片核对前后快照。`ThumbnailDecoder` 用于后台缩略图预取和可取消的悬停首帧，两者使用各自的并发额度。
 - 新页面通过 `PageRoute` 注册到 `FluentPageHost`，图库入口用 `MainWindow.OpenPage`，子页用宿主的 `Push`。宿主拥有页头、返回／Esc、焦点和退出检查；父页挂起时保留同一实例。页面只声明自己的暂停、恢复、释放钩子和页内返回（例如先关闭相似度大图）。设置、感知哈希、导入导出及 QQ／TG 子页都走这套导航。
-- 页面任务通过 `OperationScope` 声明离页策略：只读扫描用 `CancelOnLeave`，不可中断的写入用 `FinishBeforeLeaving`，可安全收尾的 QQ 导出和 TG 批量写入用 `CancelAndWait`。宿主管理返回时的取消／阻拦和整栈退出预检；任务租约过滤取消或结束后的迟到进度，`OperationProgress` 负责显示和发出取消请求。
+- 页面任务通过 `OperationScope` 声明离页策略：只读扫描用 `CancelOnLeave`，不可中断的写入用 `FinishBeforeLeaving`，可安全收尾的 QQ 导出和 TG 批量写入用 `CancelAndWait`。宿主管理返回时的取消／阻拦和整栈退出预检。租约拥有 `OperationProgressDispatch`，以约 33 ms 为间隔合并进度、保留各批量行的标题和终态，并过滤取消或结束后的迟到回调；页面不单独实现节流。`OperationProgress` 只负责显示和发出取消请求。
 - `PreferenceState` 分开维护本地预览、待写设置和已保存快照。较早的保存回复不覆盖更新的滚轮预览，失败时恢复已保存值。快捷面板尺寸和主题原地更新，不因设置保存丢掉搜索；自身的缩略图尺寸读取有效值，其他设置仍读取已保存的快照。
 - 新建分类夹、重命名、分类夹选择和确认窗口共用 `FluentDialog`，与页面共享 `FluentFields`；导入导出动作卡片与设置页共用 `SettingCard`。两者不依赖 Qt 界面，分类夹写入仍走 `LibraryCommands`。
-- QQ 和 TG 共用 `VirtualMasonry` 瀑布流、详细预览和选择；扫描和下载分别由 `QqCacheScanner` 和 `TelegramStickerClient` 完成。TG 单包和批量打包共用原文件下载、清洗入库和 v1 ZIP 组装。
+- QQ、TG 和微信共用 `ExternalStickerPage` 的 `VirtualMasonry` 瀑布流、详细预览和选择。缩略图与大图各用一个 `LatestRequestScope` 管理替换、取消和结果归属；重新扫描、页面挂起、写入和离页统一取消旧读取，恢复后只加载当前视口。来源模块负责缓存扫描或下载，不自行管理页面生命周期。TG 单包和批量打包共用原文件下载、清洗入库和 v1 ZIP 组装。
 - `StickerPreview` 统一主面板和快速面板的圆角悬停预览，使用随浅深主题变化的淡细描边。只要主面板仍在鼠标下可见，即使它不在前台也能悬停预览，不夺取焦点；快捷窗口的失焦收起行为不变。`InlineNotice` 提供不抢焦点、自动消失的图库内提示。
 - `Desktop/DesktopSession.cs` 组装托盘、快捷键和点击复制。全局快捷键由单独的不可见消息窗口接收，不依赖主面板是否显示。`PanelWake` 保管当次快捷唤出的目标，`AutoPaste` 验证目标后才交给 Win32 输入层。
 - 两个面板共用 `FluentTheme`、`VirtualGallery`、`PreviewPopup` 和 `StickerSendMedia`。`QuickPanelResults` 管理快速搜索与会话最近使用。
 - `GallerySearchBox` 共用输入、延迟提交、清除和键盘操作，面板仍决定各自的搜索范围。`PanelAppearance` 按变化项更新主题、字体、壁纸和预览，主面板传入滑块的实时预览值，快捷面板读取保存后的值。
 - `FilePreviewLoader` 为悬浮预览和去重页大图管理本地文件首帧、动图播放和请求替换。`OperationProgress` 的紧凑模式复用去重页现有的取消按钮和进度条位置；可取消扫描、不可中断删除的规则仍由页面负责。
-- `LibrarySnapshotReader` 只读打开 SQLite，保留旧 JSON 兼容读取。`LibraryCommands` 串行化写入，媒体预览分通道；原生模块直接接收取消信号并在安全边界结束，已提交的 `similarity-v1.db` 继续可用。
-- `ClipboardImageSource` 解析剪贴板和拖拽数据；`LinkedImageImport` 限制下载协议与响应大小。`ImportQueue` 调度手动导入，`InboxLibraryImport` 复查并暂存收件箱文件。普通文件、链接和收件箱最终共用 `LocalImageImport` 清洗、转码和查重。
+- `LibrarySnapshotReader` 只读打开 SQLite，保留旧 JSON 兼容读取。`LibraryCommands` 的所有入口共用 `LibraryCommandScheduler`：命令包括异步方法首个等待前的同步部分都从后台线程开始；图库写入、缩略图、大图、动画分为四条各自串行的通道。排队等待支持取消，释放微信运行期资源前等待全部通道结束。微信发布不可变资源记录，缓存转换按资源串行，不把独立预览重新塞入写入队列。原生模块直接接收取消信号并在安全边界结束，已提交的 `similarity-v1.db` 继续可用。
+- `ClipboardImageSource` 解析剪贴板和拖拽数据；`LinkedImageImport` 限制下载协议与响应大小。`ImportQueue` 统一调度手动导入，按文件或微信载荷数量区分单张与批量；公共 `RunImport` 和 `ShowImportResult` 负责进度与结果反馈，不按来源静默。`InboxLibraryImport` 复查并暂存收件箱文件。普通文件、目录、链接、收件箱以及 QQ／TG／微信的图片最终共用 `LocalImageImport` 清洗、转码与 `LibraryResourceIngest` 入库查重。发送缓存回收匹配也在公共入库层完成，不另设微信专用哈希或修改旧图库身份。
 
 ## 不弹窗的验证
+
+遇到微信多开账号无法识别时，退出旧实例，在解压后的便携包外层运行 `.\SuzuEmojy.exe --trace-wechat-drag`，从失败账号拖入一次后退出。包外层生成 `wechat-drag-*.log`，记录来源进程、消息上下文标识、进程／全局发现的账号目录、路径查询统计与导入失败原因；`2.1.1-preview.2` 的日志实际在 `bin` 下，新包已改到外层启动器旁。日志含本地路径和上下文标识，分享前可遮去个人目录；不包含聊天正文、图片内容、资源载荷或密钥。该参数默认关闭，不改变微信缓存。原生消息的上下文可能是 `filehelper`、联系人或群聊，不应当作登录账号强制匹配。
+
+微信多账号目录与来源进程专项回归：`SuzuEmojy.Windows.Tests.exe --wechat-account-tests <output-directory>`。使用 256 个账号目录和 8 个同时运行的隔离测试进程检查资源定位、反复切换、同 PID 换账号、独立目录、冲突诊断、句柄释放和只读查询；账号数量不设固定上限。这不是实际微信拖拽验收。完整 `--wechat-tests <repo> <output-directory>` 同时运行此专项与独立目录解密导入回归。
+
+微信拖拽准备在后台共享同一模块文件的解析布局（大小／修改时间变化即失效），每 2 秒发现新进程；对象扫描串行执行，当前拖拽优先于尚未开始的后台账号。后台发现不会更改本次拖拽来源。已准备账号按下鼠标不再重扫或异步刷新；Drop 时只刷新当前进程的账号路径。首次未创建 Qt 拖拽对象的进程仍可能需要拖动后重试。完整微信回归同时检查这些生命周期与单账号热路径，使用可替换的进程／对象源，不宣称是真实微信拖拽实测。实际模块可用 `--wechat-layout-benchmark <Weixin.dll> <output.json>` 对比首次解析、无缓存解析和 32 次缓存读取，检验布局一致；此指标不包含内存扫描或导入耗时。
+
+导入框架专项回归：`SuzuEmojy.Windows.Tests.exe --import-framework-tests <repo> <output-directory>`。用合成来源和临时图库检查后台命令与界面心跳、取消排队、有界预览、运行期资源释放、10 万次进度上报的合并与批量终态，以及 QQ／TG／微信重新扫描、挂起恢复和离页取消；随后运行结果页和 TG 批量页回归，不读取真实聊天缓存。
 
 用合成测试图，不读写真实图库、不注入键鼠，也不使用剪贴板。先解压一个系统运行库便携包到临时目录，让测试可以使用包内的原生解码器：
 

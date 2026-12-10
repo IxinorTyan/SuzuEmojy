@@ -25,7 +25,7 @@ public partial class ExternalStickerPage
     private IReadOnlyList<ExternalSticker> viewport = [];
     private ExternalSticker? inspected, queuedDetail, pinned, hovering;
     private FrameworkElement? hoverTile;
-    private CancellationTokenSource? readingDetail;
+    private readonly LatestRequestScope thumbnailReads = new(), detailReads = new();
     private int sourceVersion, detailVersion;
     private int? selectionAnchor;
     private bool loadingThumbs, loadingDetail, compact, mediaSuspended;
@@ -114,7 +114,7 @@ public partial class ExternalStickerPage
         mediaSuspended = suspend;
         if (suspend)
         {
-            readingDetail?.Cancel();
+            CancelMediaReads();
             hoverIntent.Stop();
             hoverTile = null;
             hovering = null;
@@ -146,8 +146,9 @@ public partial class ExternalStickerPage
                     .Take(ThumbnailBatch).ToArray();
                 if (batch.Length == 0) break;
                 int version = sourceVersion;
-                var results = await ReadMedia(Request("previews", batch));
-                if (left || version != sourceVersion) continue;
+                using var request = thumbnailReads.Begin();
+                var results = await ReadMedia(Request("previews", batch), request.Token);
+                if (!request.AcceptsResult || left || busy || mediaSuspended || version != sourceVersion) continue;
                 foreach (var item in batch)
                 {
                     var media = results.FirstOrDefault(row => row.Id == item.Id);
@@ -170,12 +171,28 @@ public partial class ExternalStickerPage
         finally { loadingThumbs = false; }
     }
 
+    private void CancelMediaReads()
+    {
+        thumbnailReads.Cancel();
+        detailReads.Cancel();
+        if (inspected is not null) queuedDetail = inspected;
+        hoverIntent.Stop();
+        playback.Stop();
+    }
+
+    private void ResumeMediaReads()
+    {
+        if (left || busy || mediaSuspended) return;
+        _ = LoadVisible();
+        _ = LoadDetail();
+    }
+
     private void Inspect(ExternalSticker? item)
     {
         if (inspected?.Index == item?.Index) return;
         inspected = queuedDetail = item;
         detailVersion++;
-        readingDetail?.Cancel();
+        detailReads.Cancel();
         playback.Stop(restoreStill: false);
         if (item is null)
         {
@@ -195,20 +212,23 @@ public partial class ExternalStickerPage
 
     private async Task LoadDetail()
     {
-        if (loadingDetail || left || mediaSuspended) return;
+        if (loadingDetail || left || busy || mediaSuspended) return;
         loadingDetail = true;
         try
         {
-            while (!left && !mediaSuspended && queuedDetail is { } item)
+            while (!left && !busy && !mediaSuspended && queuedDetail is { } item)
             {
                 queuedDetail = null;
                 int version = detailVersion;
-                using var request = new CancellationTokenSource();
-                readingDetail = request;
+                using var request = detailReads.Begin();
                 var media = (await ReadMedia(Request("detail", [item]), request.Token)).FirstOrDefault(result => result.Id == item.Id);
-                readingDetail = null;
+                if (!request.AcceptsResult)
+                {
+                    if (version == detailVersion && inspected == item) queuedDetail = item;
+                    continue;
+                }
                 if (left || version != detailVersion) continue;
-                if (mediaSuspended) { queuedDetail = item; break; }
+                if (busy || mediaSuspended) { queuedDetail = item; break; }
                 var still = media?.Still ?? Decode(media?.Data);
                 if (still is not null) DetailImage.Source = still;
                 if (!mediaSuspended && media?.Native is { } frames)
@@ -274,7 +294,7 @@ public partial class ExternalStickerPage
     {
         sourceVersion++;
         detailVersion++;
-        readingDetail?.Cancel();
+        CancelMediaReads();
         selectionAnchor = null;
         inspected = queuedDetail = pinned = hovering = null;
         hoverTile = null;

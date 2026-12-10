@@ -32,7 +32,10 @@ public partial class MainWindow
         if (!accepted) return false;
         if (!drop) return true;
         if (files is null) return false;
-        _ = imports.Enqueue(new(new("wx_drag", Category: category, WeChatFiles: files)));
+        _ = ImportWeChatFiles(files, category);
         return true;
     }
+
+    internal System.Threading.Tasks.Task ImportWeChatFiles(WeChatDropFile[] files, string? category) =>
+        imports.Enqueue(new(new("wx_drag", Category: category, WeChatFiles: files)));
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 
 namespace SuzuEmojy.Windows;
@@ -32,15 +33,25 @@ internal sealed class OperationScope
     {
         private readonly CancellationTokenSource? cancellation = policy == LeavePolicy.FinishBeforeLeaving ? null : new();
         private bool reporting = true;
+        private readonly List<OperationProgressDispatch> reporters = [];
         internal LeavePolicy Policy { get; } = policy;
         internal CancellationToken Token => cancellation?.Token ?? CancellationToken.None;
         internal bool AcceptsResult => owner.current == this &&
             (Policy == LeavePolicy.CancelAndWait || !Token.IsCancellationRequested);
 
-        internal IProgress<LibraryProgress> Progress(Action<LibraryProgress> update) =>
-            new Progress<LibraryProgress>(value => { if (reporting && AcceptsResult) update(value); });
+        internal IProgress<LibraryProgress> Progress(Action<LibraryProgress> update)
+        {
+            var progress = new OperationProgressDispatch(update, () => reporting && AcceptsResult);
+            reporters.Add(progress);
+            return progress;
+        }
 
-        internal void StopReporting() => reporting = false;
+        internal void StopReporting()
+        {
+            reporting = false;
+            foreach (var progress in reporters) progress.Dispose();
+            reporters.Clear();
+        }
 
         internal bool Cancel()
         {
@@ -52,6 +63,7 @@ internal sealed class OperationScope
 
         public void Dispose()
         {
+            StopReporting();
             if (owner.current != this) return;
             owner.current = null;
             cancellation?.Dispose();

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -12,14 +13,14 @@ using System.Windows.Media.Imaging;
 
 namespace SuzuEmojy.Windows.WeChat;
 
-// Owned by LibraryCommands; all wx commands share its serial gate. Neither keys
-// nor account identities are persisted. Staged originals live only for this run.
+// Writes use the library lane; previews read published immutable assets in their
+// own lanes. Neither keys nor account identities are persisted.
 internal sealed class WeChatStickerOperations : IDisposable
 {
     private sealed record Asset(string Id, string Path, string Preview, string Extension, int Width, int Height, bool Animated);
     private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
     private readonly Dictionary<string, EmoticonCache> keys = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Asset> assets = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Asset> assets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Stamp, string[] Ids, string[] Warnings)> indexes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<string, Action<string>, CancellationToken, EmoticonCache> open;
     private readonly Func<string?, Account[]> discover;
@@ -153,9 +154,11 @@ internal sealed class WeChatStickerOperations : IDisposable
                     {
                         if (bytes.AsSpan().StartsWith(new byte[] { 7, 8, 0x56, 0x32 }))
                             throw new InvalidDataException("当前拖入的是微信 V2 聊天图片缓存，无法按表情格式解密。");
-                        var accounts = discover(null).Where(account => file.Account is null ||
-                            account.Path.Equals(file.Account, StringComparison.OrdinalIgnoreCase)).OrderByDescending(account => file.Source is not null &&
-                            RuntimePrimitives.IsWithin(account.Path, file.Source));
+                        // Native capture can identify an isolated process root
+                        // that is absent from the global WeChat configuration.
+                        var accounts = file.Account is not null ? new[] { new Account(file.Account) } :
+                            discover(null).OrderByDescending(account => file.Source is not null &&
+                                RuntimePrimitives.IsWithin(account.Path, file.Source)).ToArray();
                         byte[]? decoded = null;
                         foreach (var account in accounts)
                         {
@@ -247,7 +250,7 @@ internal sealed class WeChatStickerOperations : IDisposable
                             width = decoder.Frames[0].PixelWidth; height = decoder.Frames[0].PixelHeight;
                             animated = extension == ".wxgf" || decoder.Frames.Count > 1 || extension == ".png" && ApngDecoder.HasAnimationControl(input);
                         }
-                        assets.Add(id, new(id, raw, preview, extension, width, height, animated));
+                        assets.TryAdd(id, new(id, raw, preview, extension, width, height, animated));
                     }
                     found.Add(id);
                 }
@@ -277,6 +280,15 @@ internal sealed class WeChatStickerOperations : IDisposable
         StringComparison.OrdinalIgnoreCase) ? "chat" : path.IndexOf("PersistStore", StringComparison.OrdinalIgnoreCase) >= 0 ? "store" : "personal";
 
     private static string Materialize(Asset asset, string format, string? ffmpeg, CancellationToken token)
+    {
+        lock (asset)
+        {
+            token.ThrowIfCancellationRequested();
+            return MaterializeCore(asset, format, ffmpeg, token);
+        }
+    }
+
+    private static string MaterializeCore(Asset asset, string format, string? ffmpeg, CancellationToken token)
     {
         string extension = format switch
         {

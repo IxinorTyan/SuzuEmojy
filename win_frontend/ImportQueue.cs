@@ -7,7 +7,7 @@ namespace SuzuEmojy.Windows;
 internal sealed record ImportRequest(LibraryCommand Command, bool ContainsFolder = false)
 {
     internal bool IsLink => Command.Action == "import_link";
-    internal int FileCount => Command.Paths?.Length ?? 0;
+    internal int FileCount => Command.Paths?.Length ?? Command.WeChatFiles?.Length ?? 0;
     internal bool IsBatch => ContainsFolder || FileCount > 1;
 }
 

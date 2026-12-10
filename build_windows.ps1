@@ -203,6 +203,10 @@ try {
     if ($EmbedTelegramDefaults) { $suzuSmokeArguments += '--embedded-telegram-defaults' }
     & (Join-Path $suzuSmokeBin 'SuzuEmojy.Windows.Tests.exe') @suzuSmokeArguments
     if ($LASTEXITCODE -ne 0) { throw 'Native package smoke failed.' }
+    & (Join-Path $suzuSmokeBin 'SuzuEmojy.Windows.Tests.exe') --import-framework-tests $suzuSmokeBin (Join-Path $suzuStage 'import-framework-data')
+    if ($LASTEXITCODE -ne 0) { throw 'Import framework package regression failed.' }
+    & (Join-Path $suzuSmokeBin 'SuzuEmojy.Windows.Tests.exe') --wechat-tests $suzuSmokeBin (Join-Path $suzuStage 'wechat-data')
+    if ($LASTEXITCODE -ne 0) { throw 'WeChat package regression failed.' }
     $suzuZip = Join-Path $suzuResult "$suzuName.zip"
     New-PortableArchive $suzuPortable $suzuZip
     $suzuBytes = (Get-Item -LiteralPath $suzuZip).Length
