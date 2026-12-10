@@ -26,6 +26,7 @@ internal static class WeChatTests
         output = Directory.CreateDirectory(Path.Combine(output, "wechat-" + Guid.NewGuid().ToString("N").Substring(0, 8))).FullName;
         if (real) { await Real(repo, output); return; }
         WeChatFormatTests.Check();
+        GifContentMatchTests.Check(output);
         await WeChatOriginalMatchTests.Run(repo, output);
         await WeChatWarmupTests.Run(output);
         WeChatAccountTests.Run(output);

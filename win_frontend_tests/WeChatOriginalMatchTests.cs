@@ -11,6 +11,34 @@ using SuzuEmojy.Windows.WeChat;
 
 internal static class WeChatOriginalMatchTests
 {
+    internal static async Task ReplayGifReturn(string repo, string original, string returned, string output)
+    {
+        string root = Directory.CreateDirectory(Path.Combine(output, "gif-return-" + Guid.NewGuid().ToString("N"))).FullName;
+        string data = Path.Combine(root, "library");
+        string path = Path.Combine(Directory.CreateDirectory(Path.Combine(data, "images")).FullName, "original.gif");
+        byte[] before = File.ReadAllBytes(original), incoming = File.ReadAllBytes(returned);
+        File.WriteAllBytes(path, before);
+        string delivered = Path.Combine(root, "returned.gif"); File.WriteAllBytes(delivered, incoming);
+        using var service = new WeChatStickerOperations { Diagnostics = Console.WriteLine };
+        var commands = new LibraryCommands(repo, data, service);
+        try
+        {
+            foreach (string action in new[] { "wx_drag", "import", "without-identity" })
+            {
+                var result = await commands.Run(new(action == "without-identity" ? "import" : action, [delivered], Category: action,
+                    WeChatResourceId: action == "without-identity" ? null : Md5(incoming),
+                    WeChatFiles: [new("returned.gif", Bytes: incoming, ResourceId: Md5(incoming))]), true);
+                Require(result.Result is { Count: 0, Skipped: 1, Failed: 0, Error: null } &&
+                    result.Snapshot!.Images.Length == 1 && result.Snapshot.Images.Single().Path == path &&
+                    result.Snapshot.Images.Single().Categories.Contains(action) && File.ReadAllBytes(path).SequenceEqual(before),
+                    "GIF return did not reuse the unchanged original: " + action);
+                Console.WriteLine($"GIF return {action}: added=0, skipped=1; original bytes unchanged.");
+            }
+        }
+        finally { await commands.ReleaseWeChat(); }
+        Console.WriteLine("Exact GIF return replay passed. " + root);
+    }
+
     internal static async Task ReplayAndroidStatic(string repo, string original, string returned, string identity, string output, string? existingData = null)
     {
         string root = Directory.CreateDirectory(Path.Combine(output, "android-static-" + Guid.NewGuid().ToString("N"))).FullName;

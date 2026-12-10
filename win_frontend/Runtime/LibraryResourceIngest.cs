@@ -28,6 +28,7 @@ internal static class LibraryResourceIngest
 
         var existing = new Dictionary<string, List<Existing>>(StringComparer.Ordinal);
         var sentImages = new SentImageMatch(root);
+        var gifContents = new GifContentMatch();
         var occupied = new HashSet<string>(FileNames);
         var cached = ReadVerifiedKeys(root, token);
         if (Directory.Exists(images))
@@ -234,6 +235,10 @@ internal static class LibraryResourceIngest
         {
             using var prepared = plan.Promote ? item.Asset.Open() : null;
             var match = Find(item.SyncKey, prepared);
+            if (match is null && plan.Promote && item.SyncKey.StartsWith("f:", StringComparison.Ordinal) &&
+                gifContents.Find(prepared!, existing.Where(pair => pair.Key.StartsWith("f:", StringComparison.Ordinal))
+                    .SelectMany(pair => pair.Value).Select(candidate => (candidate.Path, candidate.Revision)), persist) is { } gifOriginal)
+                match = existing.Values.SelectMany(candidates => candidates).First(candidate => FileNames.Equals(candidate.Path, gifOriginal));
             if (match is null && plan.Promote && sentImages.Find(item.SyncKey, prepared!,
                 existing.Where(pair => pair.Key.StartsWith("p:", StringComparison.Ordinal)).SelectMany(pair => pair.Value)
                     .Select(candidate => (candidate.Path, candidate.Revision)), persist) is { } sentOriginal)
