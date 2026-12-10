@@ -23,7 +23,7 @@ public partial class App : Application
             {
                 var package = WindowsInstall.Locate(AppContext.BaseDirectory);
                 Shutdown(package.Launcher is not null && (!package.Updatable || package.Version == AboutPage.InstalledVersion) &&
-                    NativeWebp.Available && LegacyAnimatedGif.Available && NativeLottie.Available ? 0 : 1);
+                    NativeWebp.Available && LegacyAnimatedGif.Available && NativeLottie.Available && WeChat.WxgfOpacity.Available ? 0 : 1);
             }
             catch (Exception) { Shutdown(1); }
             return;
@@ -90,6 +90,7 @@ public partial class App : Application
                     lock (traceLock) File.AppendAllText(trace, DateTime.Now.ToString("O") + " " + message + Environment.NewLine);
                 };
                 window.WeChatOleDiagnostics("微信拖拽目录诊断已启用；包含消息上下文标识和本地账号目录，不记录聊天正文、图片内容或密钥。");
+                commands.WeChatDiagnostics = window.WeChatOleDiagnostics;
             }
             if (tracePanelWake) PanelWakeTrace.Current = new(root);
             window.StartupRegistration = LoginStartup.ForCurrentProcess(customData ? data : null, install.Launcher);

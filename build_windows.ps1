@@ -118,8 +118,10 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $suzuWebp = Join-Path $suzuDependencies 'webp-decoder'
 $suzuPalette = Join-Path $suzuDependencies 'legacy-palette'
+$suzuJbig = Join-Path $suzuDependencies 'jbig-decoder'
 if (!(Test-Path -LiteralPath (Join-Path $suzuWebp 'suzu-webp.dll'))) { & (Join-Path $PSScriptRoot 'scripts/build_webp_decoder.ps1') }
 if (!(Test-Path -LiteralPath (Join-Path $suzuPalette 'suzu-legacy-palette.dll'))) { & (Join-Path $PSScriptRoot 'scripts/build_legacy_palette.ps1') }
+& (Join-Path $PSScriptRoot 'scripts/build_jbig_decoder.ps1') -OutputDirectory $suzuJbig
 $suzuCache = (New-Item -ItemType Directory -Force -Path (Join-Path $suzuDependencies 'windows-package-cache')).FullName
 # Use the pinned C ABI DLL and its license, not the wheel wrappers or an interpreter.
 $suzuLottieUrl = 'https://files.pythonhosted.org/packages/f9/ca/9b47a54a0553ba4ee1eb57ad279c23ce4e01c30638da5f2a1e4bee4dc357/rlottie_python-1.3.8-cp37-abi3-win_amd64.whl'
@@ -170,6 +172,9 @@ try {
     }
     foreach ($suzuFile in @('suzu-legacy-palette.dll', 'Pillow-LICENSE.txt')) {
         Copy-Item -LiteralPath (Join-Path $suzuPalette $suzuFile) -Destination $suzuApplication
+    }
+    foreach ($suzuFile in @('suzu-jbig.dll', 'JBIG-KIT-COPYING.txt', 'jbigkit-2.1.tar.gz')) {
+        Copy-Item -LiteralPath (Join-Path $suzuJbig $suzuFile) -Destination $suzuApplication
     }
     $suzuWheel = [IO.Compression.ZipFile]::OpenRead($suzuLottie)
     try {

@@ -25,6 +25,8 @@ internal static class WeChatTests
     {
         output = Directory.CreateDirectory(Path.Combine(output, "wechat-" + Guid.NewGuid().ToString("N").Substring(0, 8))).FullName;
         if (real) { await Real(repo, output); return; }
+        WeChatFormatTests.Check();
+        await WeChatOriginalMatchTests.Run(repo, output);
         await WeChatWarmupTests.Run(output);
         WeChatAccountTests.Run(output);
         WeChatNativeMessageTests.Check();
@@ -162,7 +164,10 @@ internal static class WeChatTests
             byte[] bytes = Png(1500, 1000);
             string source = Path.Combine(output, "feedback-source.png");
             File.WriteAllBytes(source, bytes);
-            await window.ImportFiles([source], "普通分类");
+            var ordinaryImport = window.ImportFiles([source], "普通分类");
+            Require(window.ActivityProgress.Visibility == Visibility.Visible && window.ActivityProgress.Heading.Text == "正在导入",
+                "Ordinary single imports must immediately announce work through shared progress.");
+            await ordinaryImport;
             var success = Notice();
             Require(success == ("导入完成", "成功添加了 1 个表情包", "✓", true), "Ordinary import success feedback changed.");
             await window.ImportFiles([source], "普通分类");
@@ -171,7 +176,10 @@ internal static class WeChatTests
 
             byte[] other = Png(900, 1200, true);
             window.GalleryNotice.Dismiss();
-            await window.ImportWeChatFiles([new("first.png", Bytes: other)], "微信分类");
+            var wechatImport = window.ImportWeChatFiles([new("first.png", Bytes: other)], "微信分类");
+            Require(window.ActivityProgress.Visibility == Visibility.Visible && window.ActivityProgress.Heading.Text == "正在导入",
+                "WeChat single imports must announce work through the same progress component.");
+            await wechatImport;
             Require(Notice() == success, "WeChat success must use the same notice and animation as an ordinary import.");
             window.GalleryNotice.Dismiss();
             await window.ImportWeChatFiles([new("duplicate.png", Bytes: other)], "微信分类");
@@ -181,9 +189,9 @@ internal static class WeChatTests
             var second = window.ImportFiles([source], "排队分类");
             var third = window.ImportWeChatFiles([new("queued-again.png", Bytes: other)], "排队分类");
             await Task.WhenAll(first, second, third);
-            Require(Notice() == duplicate && progressShown == 0 && !window.HasPendingWrite &&
+            Require(Notice() == duplicate && progressShown == 7 && !window.HasPendingWrite &&
                 window.ActivityProgress.Visibility == Visibility.Collapsed,
-                "Mixed-source queued single imports must preserve result feedback without opening progress.");
+                "Every mixed-source queued import must own progress and preserve its terminal feedback.");
             var snapshot = await LibrarySnapshot.ReadAsync(data);
             Require(snapshot.Images.Length == 2 && snapshot.Images.All(image => image.Categories.Contains("排队分类")),
                 "Shared import feedback lost deduplication or queued category routing.");
@@ -192,8 +200,9 @@ internal static class WeChatTests
             await window.ImportFiles([broken], "普通分类");
             var failure = Notice();
             await window.ImportWeChatFiles([new("broken.png", Bytes: [1, 2, 3])], "微信分类");
-            Require(progressShown == 0 && window.GalleryNotice.Visibility == Visibility.Visible,
-                "Single failed imports must report a warning without opening progress.");
+            Require(progressShown == 9 && window.GalleryNotice.Visibility == Visibility.Visible &&
+                window.ActivityProgress.Visibility == Visibility.Collapsed,
+                "Single failed imports must finish their progress and report a shared warning.");
             var wechatFailure = Notice();
             Require(wechatFailure.Heading == failure.Heading && wechatFailure.Symbol == failure.Symbol &&
                 !wechatFailure.Sliding && wechatFailure.Detail.StartsWith("成功导入 0 张，跳过 0 张，失败 1 张。", StringComparison.Ordinal),
@@ -283,10 +292,12 @@ internal static class WeChatTests
         window.Show(); window.UpdateLayout();
         try
         {
-            int calls = 0, captures = 0; bool allowed = true;
+            int calls = 0, captures = 0, identityCaptures = 0; bool allowed = true;
+            string? identityForStandard = null;
             using var bridge = new WeChatOleDropBridge(window, () => allowed, (_, _) => true,
                 (_, files) => { Require(files is [{ ResourceId: "native-resource" }], "Native OLE bridge discarded the captured current resource."); calls++; return true; },
-                () => { captures++; return [new("native.gif", Bytes: Convert.FromBase64String(Animated), ResourceId: "native-resource")]; });
+                () => { captures++; return [new("native.gif", Bytes: Convert.FromBase64String(Animated), ResourceId: "native-resource")]; },
+                () => { identityCaptures++; return identityForStandard; }, identity => window.StandardWeChatIdentity = identity);
             nint nativeTarget = GetProp(new WindowInteropHelper(window).Handle, "OleDropTargetInterface");
             var nativeEnter = NativeMethod<NativeEnter>(nativeTarget, 3);
             var nativeOver = NativeMethod<NativeOver>(nativeTarget, 4);
@@ -349,6 +360,34 @@ internal static class WeChatTests
             var pixels = new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.Bitmap, bitmap);
             pixels.SetData("WeChatPrivateTest", false, "private metadata alongside a usable bitmap");
             await ForwardStandard(pixels, true, 360, 720);
+
+            string originalGif = Path.Combine(output, "standard-original.gif");
+            byte[] originalBytes = Convert.FromBase64String(Animated); File.WriteAllBytes(originalGif, originalBytes);
+            var seeded = await commands.Run(new("import", [originalGif]), true);
+            window.AcceptSnapshot(seeded.Snapshot!, null, updateSettings: false);
+            int beforeReturn = seeded.Snapshot!.Images.Length, previousIdentityCaptures = identityCaptures;
+            identityForStandard = WeChatOriginalMatchTests.Md5(originalBytes);
+            string returnedStandardPath = Path.Combine(output, "wechat-transcoded-return.png");
+            File.WriteAllBytes(returnedStandardPath, Png(330, 291, true));
+            var returned = new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, new[] { returnedStandardPath });
+            nint returnedPointer = Marshal.GetComInterfaceForObject(returned, typeof(System.Runtime.InteropServices.ComTypes.IDataObject));
+            var completedReturn = new TaskCompletionSource<LibrarySnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Returned(LibrarySnapshot snapshot) => completedReturn.TrySetResult(snapshot);
+            window.LibraryChanged += Returned;
+            try
+            {
+                Point screen = window.GalleryPage.PointToScreen(new Point(400, 260));
+                long packed = (long)(uint)(int)screen.X | ((long)(int)screen.Y << 32);
+                allowed = true; uint effect = 1;
+                nativeEnter(nativeTarget, returnedPointer, 1, packed, ref effect);
+                nativeDrop(nativeTarget, returnedPointer, 0, packed, ref effect);
+                var snapshot = await completedReturn.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Require(snapshot.Images.Length == beforeReturn && effect == 1 && calls == 1 && captures == 1 &&
+                    identityCaptures == previousIdentityCaptures + 1 && window.StandardWeChatIdentity is null &&
+                    snapshot.Images.Any(item => File.ReadAllBytes(item.Path).SequenceEqual(originalBytes)),
+                    "Standard WPF forwarding did not retain and then clear the native identity, or recaptured/decrypted a private payload.");
+            }
+            finally { window.LibraryChanged -= Returned; Marshal.Release(returnedPointer); identityForStandard = null; }
 
             var privateOnly = new System.Windows.Forms.DataObject("WeChatPrivateTest", "no standard image");
             pointer = Marshal.GetComInterfaceForObject(privateOnly, typeof(System.Runtime.InteropServices.ComTypes.IDataObject));

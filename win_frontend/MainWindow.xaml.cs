@@ -60,7 +60,8 @@ public partial class MainWindow : Window
         if (wechatDrag is not null) Loaded += (_, _) =>
         {
             wechatOle ??= new(this, () => wechatDrag.IsWeChat, (point, drop) => RouteWeChatDrop(point, drop),
-                (point, files) => RouteWeChatDrop(point, true, files), wechatNative!.Capture);
+                (point, files) => RouteWeChatDrop(point, true, files), wechatNative!.Capture,
+                wechatNative!.CaptureIdentity, identity => StandardWeChatIdentity = identity);
             wechatNative!.Warm();
         };
         SearchBox.Configure(UiLanguage.T("搜索表情关键词..."), 300, separateActions: false);

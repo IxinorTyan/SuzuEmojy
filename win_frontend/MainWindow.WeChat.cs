@@ -9,6 +9,7 @@ public partial class MainWindow
 {
     private WeChatOleDropBridge? wechatOle;
     private WeChatNativeDragSource? wechatNative;
+    internal string? StandardWeChatIdentity { get; set; }
     internal System.Action<string>? WeChatOleDiagnostics { get; set; }
 
     internal bool RouteWeChatDrop(Point screenPoint, bool drop, WeChatDropFile[]? files = null)

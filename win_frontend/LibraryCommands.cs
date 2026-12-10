@@ -16,7 +16,7 @@ internal sealed record LibraryCommand(string Action, string[]? Paths = null, str
     string? Account = null, ExternalSticker[]? Items = null, string? BotToken = null, string? ApiProxy = null,
     string? OutputFormat = null, bool ZipOutput = false, string[]? Links = null, string? CancelFile = null,
     InboxFile[]? InboxFiles = null, string? PackageId = null, string? SourceUrl = null, bool OverwritePackage = false,
-    string? NetworkProxy = null, WeChatDropFile[]? WeChatFiles = null)
+    string? NetworkProxy = null, WeChatDropFile[]? WeChatFiles = null, string? WeChatResourceId = null)
 {
     public override string ToString() => Action;
 }
@@ -53,6 +53,7 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
 {
     private readonly LibraryCommandScheduler scheduler = new();
     private readonly WeChat.WeChatStickerOperations wechat = wechatOperations ?? new();
+    internal Action<string>? WeChatDiagnostics { set => wechat.Diagnostics = value; }
     internal Task ReleaseWeChat() => scheduler.Drain(wechat.Dispose);
     private readonly object imageCutover = new();
     private string? preRefurbishImages;
@@ -144,6 +145,9 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
                 return (new(count, 0, 0, null, null, null, null), null);
             }
             var ffmpeg = StickerVideoConverter.Find(repository);
+            if (command.Action == "import" && command.Paths is { Length: 1 } && command.WeChatResourceId is { } identity &&
+                wechat.TryImportOriginal(data, identity, command.Category, cancellation, progress, command.Paths[0]) is { } original)
+                return (original, reload && original.Error is null ? await LibrarySnapshot.ReadAsync(data) : null);
             if (command.Action.StartsWith("wx_", StringComparison.Ordinal))
             {
                 var wx = wechat.Run(data, command, ffmpeg, cancellation, progress);

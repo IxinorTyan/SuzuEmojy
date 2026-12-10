@@ -26,7 +26,8 @@ internal static class LocalImageImport
     }
 
     internal static LibraryResult? TryRunItems(string data, LocalFolderImport.Scan scan,
-        CancellationToken token, IProgress<LibraryProgress>? progress, string? ffmpeg = null, Action<string>? rejected = null)
+        CancellationToken token, IProgress<LibraryProgress>? progress, string? ffmpeg = null, Action<string>? rejected = null,
+        bool preserveOriginal = false, ISet<string>? preserveOriginalPaths = null)
     {
         var empty = new LibraryResult(0, 0, 0, null, [], null, scan.Stats);
         if (token.IsCancellationRequested) return empty with { Cancelled = 1 };
@@ -50,7 +51,8 @@ internal static class LocalImageImport
                 files.Add(temp);
                 try
                 {
-                    if (Prepare(entry.Path, temp, [], token, ffmpeg) is not { } item)
+                    if ((preserveOriginal || preserveOriginalPaths?.Contains(entry.Path) == true
+                        ? PrepareOriginal(entry.Path, temp, token) : Prepare(entry.Path, temp, [], token, ffmpeg)) is not { } item)
                     {
                         failed++;
                         rejected?.Invoke(entry.Path);
@@ -100,6 +102,30 @@ internal static class LocalImageImport
     private sealed class IntakeProgress(IProgress<LibraryProgress>? target, int rejected, int total) : IProgress<LibraryProgress>
     {
         public void Report(LibraryProgress value) => target?.Report(value with { Current = value.Current + rejected, Total = total });
+    }
+
+    // Only for an exact, byte-verified existing library original. Legacy
+    // one-frame GIFs must not become a new PNG during duplicate routing.
+    private static IngestResource? PrepareOriginal(string original, string staged, CancellationToken token)
+    {
+        using var input = File.Open(original, FileMode.Open, FileAccess.Read, FileShare.Read);
+        string? key = ResourceIdentityV1.TryRead(input, token);
+        if (key is null) return null;
+        input.Position = 0;
+        using var output = File.Open(staged, FileMode.CreateNew, FileAccess.ReadWrite);
+        using var md5 = MD5.Create();
+        var buffer = new byte[65536];
+        uint crc = Crc32.Start;
+        int count;
+        while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            token.ThrowIfCancellationRequested();
+            output.Write(buffer, 0, count); crc = Crc32.Update(crc, buffer.AsSpan(0, count));
+            md5.TransformBlock(buffer, 0, count, null, 0);
+        }
+        md5.TransformFinalBlock([], 0, 0);
+        string hash = BitConverter.ToString(md5.Hash!).Replace("-", "").ToLowerInvariant();
+        return new(new(output.Length, Crc32.Finish(crc), () => File.OpenRead(staged)), Path.GetFileName(original), key, hash, 0, [], []);
     }
 
     internal enum RefurbishImage { Unreadable, Animation, WithinLimit, Oversized }

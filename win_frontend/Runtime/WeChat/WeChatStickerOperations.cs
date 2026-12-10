@@ -22,6 +22,7 @@ internal sealed class WeChatStickerOperations : IDisposable
     private readonly Dictionary<string, EmoticonCache> keys = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Asset> assets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Stamp, string[] Ids, string[] Warnings)> indexes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly WeChatOriginalMatch originals = new();
     private readonly Func<string, Action<string>, CancellationToken, EmoticonCache> open;
     private readonly Func<string?, Account[]> discover;
     private string processStamp = "";
@@ -35,6 +36,7 @@ internal sealed class WeChatStickerOperations : IDisposable
     internal int KeyReads { get; private set; }
     internal int ScannedFiles { get; private set; }
     internal int DropFileReads { get; private set; }
+    internal Action<string>? Diagnostics { get; set; }
     private string Working => working ??= Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
         "suzu-wechat-" + Guid.NewGuid().ToString("N"))).FullName;
 
@@ -126,12 +128,42 @@ internal sealed class WeChatStickerOperations : IDisposable
         => LocalImageImport.TryRun(data, ids.Select(id => Materialize(assets[id], "auto", ffmpeg, token)).ToArray(), category,
             token, progress, ffmpeg) ?? Empty with { Error = "微信表情导入失败" };
 
+    internal LibraryResult? TryImportOriginal(string data, string identity, string? category,
+        CancellationToken token, IProgress<LibraryProgress>? progress, string? deliveredPath = null)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(Working, "original-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            string staged = Path.Combine(folder, "original");
+            bool matched = originals.TryStage(data, identity, staged, token);
+            Diagnostics?.Invoke($"微信原始身份：{identity}，图库 {data}，精确原图匹配 {matched}。");
+            if (!matched && deliveredPath is not null)
+            {
+                using var input = File.OpenRead(deliveredPath);
+                if (AndroidStaticGifIdentity.DeliveredSize(input, token) is { } size)
+                    matched = MatchAndroid(data, identity, staged, size, token);
+            }
+            return matched ? LocalImageImport.TryRunItems(data,
+                new([new(staged, LocalFolderImport.Category(category))], null), token, progress, preserveOriginal: true) : null;
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    private bool MatchAndroid(string data, string? identity, string staged, (int Width, int Height) size, CancellationToken token)
+    {
+        int before = originals.AndroidEncodes;
+        bool matched = originals.TryStageAndroid(data, identity, staged, size, token);
+        Diagnostics?.Invoke($"Android 单帧 GIF 身份：{identity ?? "无资源标识"}，尺寸 {size.Width}×{size.Height}，精确匹配 {matched}，本次编码 {originals.AndroidEncodes - before} 张。");
+        return matched;
+    }
+
     private LibraryResult ImportDrop(string data, WeChatDropFile[] files, string? category, string? ffmpeg,
         CancellationToken token, IProgress<LibraryProgress>? progress)
     {
         if (files.Length == 0) return Empty with { Error = "未取得本次微信表情原图。" };
         RefreshProcesses();
         var paths = new List<string>();
+        var matchedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var warnings = new List<string>();
         string folder = Directory.CreateDirectory(Path.Combine(Working, "drop-" + Guid.NewGuid().ToString("N"))).FullName;
         try
@@ -142,6 +174,15 @@ internal sealed class WeChatStickerOperations : IDisposable
                 try
                 {
                     if (file.Error is not null) throw new InvalidDataException(file.Error);
+                    string original = Path.Combine(folder, paths.Count + ".original");
+                    if (originals.TryStage(data, file.ResourceId, original, token))
+                    {
+                        Diagnostics?.Invoke($"微信私有拖拽：{file.ResourceId}，精确原图匹配成功，未解密或转码。");
+                        paths.Add(original);
+                        matchedPaths.Add(original);
+                        continue;
+                    }
+                    Diagnostics?.Invoke($"微信私有拖拽：{file.ResourceId ?? "无资源标识"}，图库 {data}，无精确原图匹配。");
                     byte[] bytes;
                     if (file.Bytes is not null) bytes = file.Bytes;
                     else
@@ -149,7 +190,9 @@ internal sealed class WeChatStickerOperations : IDisposable
                         using var input = new FileStream(file.Source!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                         using var content = new MemoryStream(); input.CopyTo(content); bytes = content.ToArray(); DropFileReads++;
                     }
-                    if (EmoticonCache.Format(bytes) is null && ImageBytes.LegacyXor(bytes) is { } legacy) bytes = legacy;
+                    if (Diagnostics is not null) TracePayload("读取缓存", bytes);
+                    if (EmoticonCache.Format(bytes) is null && ImageBytes.LegacyXor(bytes) is { } legacy)
+                    { bytes = legacy; TracePayload("XOR 解码", bytes); }
                     if (EmoticonCache.Format(bytes) is null)
                     {
                         if (bytes.AsSpan().StartsWith(new byte[] { 7, 8, 0x56, 0x32 }))
@@ -177,8 +220,10 @@ internal sealed class WeChatStickerOperations : IDisposable
                             catch (Exception error) when (MediaFailure(error)) { warnings.Add(account.Name + "：" + error.Message); }
                         }
                         bytes = decoded ?? throw new InvalidDataException("拖出的数据不是可解码的微信表情缓存；未进行全库查找或预览匹配。");
+                        TracePayload("AES 解密", bytes);
                     }
                     string extension = EmoticonCache.Format(bytes)!;
+                    Diagnostics?.Invoke($"微信原始数据：{file.ResourceId ?? "无资源标识"}，格式 {extension}，长度 {bytes.Length}。");
                     if (extension == ".gif")
                     {
                         var parts = GifContainer.Split(bytes);
@@ -186,16 +231,42 @@ internal sealed class WeChatStickerOperations : IDisposable
                     }
                     string path = Path.Combine(folder, paths.Count + extension);
                     File.WriteAllBytes(path, bytes);
-                    if (extension == ".wxgf") path = ConvertWxgf(path, ffmpeg, token);
+                    if (extension == ".wxgf")
+                    {
+                        var container = new WxgfContainer(bytes);
+                        if (container.Frames.Length == 1 && MatchAndroid(data, file.ResourceId, original,
+                            (container.Width, container.Height), token))
+                        {
+                            paths.Add(original); matchedPaths.Add(original); continue;
+                        }
+                        path = ConvertWxgf(path, ffmpeg, token);
+                        if (Diagnostics is not null) TracePayload("WXGF 还原", File.ReadAllBytes(path));
+                    }
+                    else if (extension is ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif")
+                    {
+                        using var input = File.OpenRead(path);
+                        if (AndroidStaticGifIdentity.DeliveredSize(input, token) is { } size && MatchAndroid(data, file.ResourceId, original, size, token))
+                        { paths.Add(original); matchedPaths.Add(original); continue; }
+                    }
                     paths.Add(path);
                 }
                 catch (Exception error) when (MediaFailure(error)) { warnings.Add(file.Name + "：" + error.Message); }
             }
-            var result = LocalImageImport.TryRun(data, paths.ToArray(), category, token, progress, ffmpeg) ?? Empty;
+            var result = LocalImageImport.TryRunItems(data,
+                new(paths.Select(path => new LocalFolderImport.Item(path, LocalFolderImport.Category(category))).ToArray(), null),
+                token, progress, ffmpeg, preserveOriginalPaths: matchedPaths) ?? Empty;
             return result with { Failed = result.Failed + files.Length - paths.Count,
                 Warnings = (result.Warnings ?? []).Concat(warnings).ToArray() };
         }
         finally { Directory.Delete(folder, true); }
+
+        void TracePayload(string stage, byte[] bytes)
+        {
+            if (Diagnostics is null) return;
+            using var md5 = MD5.Create();
+            string hash = BitConverter.ToString(md5.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+            Diagnostics($"微信处理阶段 {stage}：格式 {EmoticonCache.Format(bytes) ?? "加密或未知"}，长度 {bytes.Length}，MD5 {hash}。");
+        }
     }
 
     private (string[] Ids, string[] Warnings) Scan(Account account, string kind, string? ffmpeg,
@@ -248,7 +319,8 @@ internal sealed class WeChatStickerOperations : IDisposable
                             using var input = File.OpenRead(preview);
                             var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
                             width = decoder.Frames[0].PixelWidth; height = decoder.Frames[0].PixelHeight;
-                            animated = extension == ".wxgf" || decoder.Frames.Count > 1 || extension == ".png" && ApngDecoder.HasAnimationControl(input);
+                            animated = extension == ".wxgf" ? new WxgfContainer(bytes).Frames.Length > 1 :
+                                decoder.Frames.Count > 1 || extension == ".png" && ApngDecoder.HasAnimationControl(input);
                         }
                         assets.TryAdd(id, new(id, raw, preview, extension, width, height, animated));
                     }
@@ -298,7 +370,7 @@ internal sealed class WeChatStickerOperations : IDisposable
             _ => asset.Extension == ".wxgf" ? ".gif" : asset.Extension
         };
         if (extension == asset.Extension) return asset.Path;
-        if (asset.Extension == ".wxgf") return ConvertWxgf(asset.Path, ffmpeg, token, extension == ".png");
+        if (asset.Extension == ".wxgf") return ConvertWxgf(asset.Path, ffmpeg, token, extension == ".png", forceGif: format == "gif");
         string target = Path.Combine(Path.GetDirectoryName(asset.Path)!, asset.Id + "-converted" + extension);
         if (File.Exists(target)) return target;
         byte[] output;
@@ -329,16 +401,19 @@ internal sealed class WeChatStickerOperations : IDisposable
         return target;
     }
 
-    private static string ConvertWxgf(string raw, string? ffmpeg, CancellationToken token, bool still = false)
+    internal static string ConvertWxgf(string raw, string? ffmpeg, CancellationToken token, bool still = false, bool forceGif = false)
     {
-        string target = Path.ChangeExtension(raw, still ? ".png" : ".gif");
+        var container = new WxgfContainer(File.ReadAllBytes(raw));
+        string target = Path.ChangeExtension(raw, still || container.Frames.Length == 1 && !forceGif ? ".png" : ".gif");
         if (File.Exists(target)) return target;
         if (ffmpeg is null) throw new IOException("缺少内置 FFmpeg，无法解码微信 WXGF 动图");
         string pending = target + ".part" + Path.GetExtension(target);
-        string[] conversion = still ? ["-frames:v", "1"] :
-            ["-vf", "split[a][b];[a]palettegen=reserve_transparent=1[p];[b][p]paletteuse=alpha_threshold=128", "-loop", "0"];
+        string framesDirectory = Directory.CreateDirectory(raw + ".frames-" + Guid.NewGuid().ToString("N")).FullName;
+        string video = Path.Combine(framesDirectory, "color.hevc");
+        File.WriteAllBytes(video, container.Video);
+        string[] conversion = still ? ["-frames:v", "1"] : [];
         string[] arguments = ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-protocol_whitelist", "file,pipe",
-            "-f", "hevc", "-i", raw, .. conversion, pending];
+            "-f", "hevc", "-i", video, "-vsync", "0", .. conversion, Path.Combine(framesDirectory, "%05d.png")];
         var setup = new ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
 #if NETFRAMEWORK
         setup.Arguments = string.Join(" ", arguments.Select(WindowsCommandLine.QuoteArgument));
@@ -361,10 +436,50 @@ internal sealed class WeChatStickerOperations : IDisposable
             }
             string error = stderr.GetAwaiter().GetResult();
             if (process.ExitCode != 0) throw new InvalidDataException("微信动图转换失败：" + error.Trim());
+            string[] colors = Directory.GetFiles(framesDirectory, "*.png").OrderBy(path => path, StringComparer.Ordinal).ToArray();
+            int count = still ? 1 : container.Frames.Length;
+            if (colors.Length != count) throw new InvalidDataException("微信 WXGF 颜色帧与透明帧数量不一致");
+            if (Path.GetExtension(target) == ".png")
+            {
+                var encoder = new PngBitmapEncoder();
+                var (pixels, width, height) = ReadFrame(0);
+                encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96,
+                    System.Windows.Media.PixelFormats.Bgra32, null, pixels, width * 4)));
+                using var output = File.Create(pending); encoder.Save(output);
+            }
+            else File.WriteAllBytes(pending, LegacyAnimatedGif.Build((add, loop) =>
+            {
+                loop(0);
+                int elapsed = 0, previousTick = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    var (pixels, width, height) = ReadFrame(i);
+                    elapsed += container.Frames[i].Delay;
+                    int tick = (int)Math.Round(elapsed / 10.0, MidpointRounding.AwayFromZero);
+                    add(pixels, width, height, (tick - previousTick) * 10);
+                    previousTick = tick;
+                }
+            }, removeHiddenRgb: true, token, fullFrames: true));
             File.Move(pending, target);
             return target;
+
+            (byte[] Pixels, int Width, int Height) ReadFrame(int index)
+            {
+                token.ThrowIfCancellationRequested();
+                using var source = File.OpenRead(colors[index]);
+                var decoded = BitmapDecoder.Create(source, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+                var bgra = new FormatConvertedBitmap(decoded, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                if (bgra.PixelWidth < container.Width || bgra.PixelHeight < container.Height)
+                    throw new InvalidDataException("微信 WXGF 视频尺寸小于画布");
+                int width = container.Width, height = container.Height;
+                byte[] pixels = new byte[checked(width * height * 4)];
+                bgra.CopyPixels(new System.Windows.Int32Rect(0, 0, width, height), pixels, width * 4, 0);
+                byte[] alpha = WxgfOpacity.Decode(container.Frames[index].Alpha, width, height);
+                for (int i = 0; i < alpha.Length; i++) pixels[i * 4 + 3] = alpha[i];
+                return (pixels, width, height);
+            }
         }
-        finally { RuntimePrimitives.DiscardTemporaryFile(pending); }
+        finally { RuntimePrimitives.DiscardTemporaryFile(pending); Directory.Delete(framesDirectory, true); }
     }
 
     private static bool MediaFailure(Exception error) => error is IOException or InvalidDataException or

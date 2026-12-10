@@ -1,6 +1,7 @@
 # References
 
-The WeChat 4.x emoticon AES key derivation and read-only seed search follow
+The WeChat 4.x emoticon AES key derivation, read-only seed search and the
+WXGF video start marker approach follow
 the documented algorithm in
 https://github.com/stilburn007/wechat-emoticon-exporter (MIT).
 The implementation here is C# and does not invoke that project's application.

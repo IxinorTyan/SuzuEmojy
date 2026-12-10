@@ -161,6 +161,25 @@ internal sealed class WeChatNativeDragSource : IDisposable
         }
     }
 
+    internal string? CaptureIdentity()
+    {
+        try
+        {
+            if (!bindings.TryGetValue(processId, out var binding) || binding.Probe is null) return null;
+            var snapshot = binding.Probe.Capture();
+            var ids = snapshot?.Entries.Where(entry => entry.Format == "WeChat message record/resource-id")
+                .Select(entry => entry.Text).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            string? id = ids is { Length: 1 } ? ids[0] : null;
+            Diagnostics?.Invoke($"微信标准图片拖拽：原始资源标识 {id ?? "未提供"}；不定位账号或读取缓存。");
+            return id;
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or ArgumentException or Win32Exception)
+        {
+            Diagnostics?.Invoke("微信标准图片未附加原始身份，继续普通导入：" + error.Message);
+            return null;
+        }
+    }
+
     internal WeChatDropFile[] Capture()
     {
         try

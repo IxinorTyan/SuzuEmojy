@@ -137,13 +137,13 @@ internal static class StaticGifCache
         writer.Write((byte)0x3b);
     }
 
-    internal static void WriteImageData(BinaryWriter writer, byte[] pixels, CancellationToken token)
+    internal static void WriteImageData(BinaryWriter writer, byte[] pixels, CancellationToken token, int blockSize = 255)
     {
         writer.Write((byte)8); // LZW minimum code size.
 
         const int clear = 256, end = 257, max = 4096;
         int next = 258, bits = 9, pending = 0, pendingBits = 0, position = 0;
-        var block = new byte[255];
+        var block = new byte[blockSize];
         var table = new Dictionary<int, int>(4096);
         Emit(clear);
         int prefix = pixels[0];

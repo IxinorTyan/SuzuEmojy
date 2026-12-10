@@ -92,6 +92,8 @@ internal sealed class InsertionCue
     private DispatcherOperation? leave;
     private (string Id, int Index)? source;
     private Rect? shownMark;
+    private ReorderAutoScroll? scrolling;
+    internal bool IsAutoScrolling => scrolling?.Active == true;
 
     internal InsertionCue(Canvas layer)
     {
@@ -101,7 +103,7 @@ internal sealed class InsertionCue
     }
 
     internal void Bind(UIElement area, string format, DragDropEffects effect, Func<string, int> findSource,
-        Func<DragEventArgs, Hit?> locate, Action<int, int> reorder) =>
+        Func<Point, Hit?> locate, Action<int, int> reorder) =>
         BindCore(area, format, effect, findSource, locate, (source, slot) =>
         {
             int destination = slot.Destination(source);
@@ -109,39 +111,64 @@ internal sealed class InsertionCue
         });
 
     internal void BindAnchored(UIElement area, string format, DragDropEffects effect, Func<string, int> findSource,
-        Func<DragEventArgs, Hit?> locate, Action<int, int, bool> reorder) =>
+        Func<Point, Hit?> locate, Action<int, int, bool> reorder) =>
         BindCore(area, format, effect, findSource, locate, (source, slot) =>
         {
             if (source != slot.TargetIndex) reorder(source, slot.TargetIndex, slot.InsertAfter);
         });
 
     private void BindCore(UIElement area, string format, DragDropEffects effect, Func<string, int> findSource,
-        Func<DragEventArgs, Hit?> locate, Action<int, InsertionSlot> reorder)
+        Func<Point, Hit?> locate, Action<int, InsertionSlot> reorder)
     {
+        Point? pointer = null;
+        if (area is FluentScrollViewer scroll)
+        {
+            scrolling = new ReorderAutoScroll(scroll);
+            scroll.ScrollChanged += (_, _) =>
+            {
+                // Recalculate using the viewport point, not a recycled tile or
+                // the content position captured before scrolling.
+                if (source is { } drag && drag.Index >= 0 && pointer is { } point && locate(point) is { } hit)
+                    Show(hit.Space, hit.Slot.Mark);
+                else { scrolling.Stop(); Hide(); }
+            };
+            scroll.Unloaded += (_, _) => Reset();
+            scroll.IsVisibleChanged += (_, _) => { if (!scroll.IsVisible) Reset(); };
+        }
         area.AllowDrop = true;
         area.AddHandler(DragDrop.DragEnterEvent, new DragEventHandler(Update), handledEventsToo: true);
         area.AddHandler(DragDrop.DragOverEvent, new DragEventHandler(Update), handledEventsToo: true);
         area.AddHandler(DragDrop.DragLeaveEvent, new DragEventHandler((_, e) =>
         {
             if (e.Data.GetDataPresent(format, autoConvert: false) && leave is null)
+            {
+                scrolling?.Stop();
+                pointer = null;
                 leave = layer.Dispatcher.BeginInvoke(new Action(Hide), DispatcherPriority.Render);
+            }
         }), handledEventsToo: true);
         area.AddHandler(DragDrop.DropEvent, new DragEventHandler((_, e) => Process(e, drop: true)), handledEventsToo: true);
 
         void Update(object sender, DragEventArgs e) => Process(e, drop: false);
         void Process(DragEventArgs e, bool drop)
         {
-            if (!e.Data.GetDataPresent(format, autoConvert: false) || e.Data.GetData(format, autoConvert: false) is not string id) return;
+            if (!e.Data.GetDataPresent(format, autoConvert: false) || e.Data.GetData(format, autoConvert: false) is not string id)
+            { scrolling?.Stop(); pointer = null; return; }
+            pointer = e.GetPosition(area);
             e.Handled = true;
             e.Effects = DragDropEffects.None;
             if ((e.AllowedEffects & effect) != 0)
             {
                 if (source is not { } drag || drag.Id != id) source = (id, findSource(id));
                 int index = source.Value.Index;
-                if (index >= 0 && locate(e) is { } hit)
+                if (index >= 0 && locate(pointer.Value) is { } hit)
                 {
                     e.Effects = effect;
-                    if (!drop) Show(hit.Space, hit.Slot.Mark);
+                    if (!drop)
+                    {
+                        Show(hit.Space, hit.Slot.Mark);
+                        scrolling?.Update(pointer.Value);
+                    }
                     else
                     {
                         Reset();
@@ -151,7 +178,7 @@ internal sealed class InsertionCue
                 }
             }
             if (drop) Reset();
-            else Hide();
+            else { scrolling?.Stop(); Hide(); }
         }
     }
 
@@ -180,6 +207,7 @@ internal sealed class InsertionCue
 
     internal void Reset()
     {
+        scrolling?.Stop();
         source = null;
         Hide();
     }

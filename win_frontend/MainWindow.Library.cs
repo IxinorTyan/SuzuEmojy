@@ -386,11 +386,11 @@ public partial class MainWindow
         var cue = sidebarInsertion = new InsertionCue(SidebarInsertionLayer);
         Func<int, Rect> bounds = index => TileMotion.LayoutBounds(categoryButtons[index].Button);
         cue.Bind(SidebarScroll, CategoryDrag, DragDropEffects.Move,
-            name => Array.FindIndex(library.Categories, item => item.Name == name), e =>
+            name => Array.FindIndex(library.Categories, item => item.Name == name), viewportPoint =>
         {
             if (LibraryBusy || selectingCategories) return null;
             var panel = (Panel)categoryButtons[0].Button.Parent;
-            var pointer = e.GetPosition(panel);
+            var pointer = SidebarScroll.TranslatePoint(viewportPoint, panel);
             if (bounds(0).Contains(pointer) || bounds(categoryButtons.Count - 1).Contains(pointer)) return null;
             int count = library.Categories.Length;
             var slot = panel switch
@@ -403,7 +403,6 @@ public partial class MainWindow
             return slot is { } gap ? new(panel, gap with { Index = gap.Index - 1 }) : null;
         }, (from, to) => Run(new("category_order", Categories: InsertionSlot.Move(library.Categories.Select(item => item.Name), from, to)),
             UiLanguage.T("分类夹排序")));
-        SidebarScroll.ScrollChanged += (_, e) => { if (e.VerticalChange != 0) cue.Hide(); };
     }
 
     private void ConfigureCategoryOrder(Button button, Category category) =>
@@ -466,9 +465,9 @@ public partial class MainWindow
         {
             menu.AddItem(UiLanguage.T("批量添加关键词..."), () => Tags("add_tags", UiLanguage.T("批量添加关键词"), UiLanguage.T("请输入关键词：")));
             menu.AddItem(UiLanguage.T("批量移除关键词..."), () => Tags("remove_tags", UiLanguage.T("批量移除关键词"), UiLanguage.T("请输入关键词：")));
-            menu.AddItem(UiLanguage.T("移到最前"), () => Run(new("order_edge", paths, Kind: "front"), UiLanguage.T("表情排序")));
-            menu.AddItem(UiLanguage.T("移到最后"), () => Run(new("order_edge", paths, Kind: "back"), UiLanguage.T("表情排序")));
         }
+        menu.AddItem(UiLanguage.T("移到最前"), () => Run(new("order_edge", paths, Kind: "front"), UiLanguage.T("表情排序")));
+        menu.AddItem(UiLanguage.T("移到最后"), () => Run(new("order_edge", paths, Kind: "back"), UiLanguage.T("表情排序")));
         menu.AddSeparator();
         menu.AddItem(items.Length == 1 ? UiLanguage.T("彻底删除此表情") : UiLanguage.T("批量删除"), () => Delete(items));
         menu.AddItem(UiLanguage.T("导出..."), () => ExportFiles(items));
@@ -510,7 +509,8 @@ public partial class MainWindow
     internal Task ImportFiles(string[] paths, string? category)
     {
         if (paths.Length == 0 || !CanQueueImport) return Task.CompletedTask;
-        return imports.Enqueue(new(new("import", paths.ToArray(), category), paths.Any(Directory.Exists)));
+        return imports.Enqueue(new(new("import", paths.ToArray(), category, WeChatResourceId:
+            paths.Length == 1 && !Directory.Exists(paths[0]) ? StandardWeChatIdentity : null), paths.Any(Directory.Exists)));
     }
 
     internal Task ImportLink(Uri link, string? category) => CanQueueImport
@@ -526,13 +526,12 @@ public partial class MainWindow
     private async Task RunImport(ImportRequest request)
     {
         var writer = commands!;
-        bool showProgress = request.IsBatch || request.IsLink;
         var title = request.IsLink ? UiLanguage.T("下载失败") : UiLanguage.T("导入失败");
-        using var operation = galleryWork.Begin(LeavePolicy.CancelAndWait,
-            showProgress ? ActivityProgress.ShowCancelling : null);
+        using var operation = galleryWork.Begin(LeavePolicy.CancelAndWait, ActivityProgress.ShowCancelling);
+        GalleryNotice.Dismiss();
         if (request.IsLink)
             ActivityProgress.Begin(UiLanguage.T("正在下载"), UiLanguage.T("正在从网络获取图片，请稍候…"), Cancel, imports.WaitingCount);
-        else if (request.IsBatch)
+        else
             ActivityProgress.Begin(UiLanguage.T("正在导入"), request.ContainsFolder ? UiLanguage.T("正在扫描目录…") :
                 UiLanguage.F("准备导入 {0} 个文件…", request.FileCount), Cancel, imports.WaitingCount);
         LibraryResult? result = null;
@@ -540,10 +539,10 @@ public partial class MainWindow
         try
         {
             var response = await writer.Run(request.Command, reload: true, cancellation: operation.Token,
-                progress: showProgress ? operation.Progress(update =>
+                progress: operation.Progress(update =>
                 {
                     if (!operation.Token.IsCancellationRequested) ActivityProgress.Report(update);
-                }) : null);
+                }));
             operation.StopReporting();
             if (response.Snapshot is { } snapshot)
                 AcceptSnapshot(snapshot, null, updateSettings: false, preserveSelection: true, animateEdit: true);
@@ -560,7 +559,7 @@ public partial class MainWindow
             error = failure.Message.Split(['\n'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim() ?? failure.Message;
         }
         finally { ActivityProgress.Dismiss(); }
-        if (request.Command.Action == "wx_drag")
+        if (request.Command.Action == "wx_drag" || request.Command.WeChatResourceId is not null)
         {
             WeChatOleDiagnostics?.Invoke($"微信导入结果：成功 {result?.Count ?? 0}，跳过 {result?.Skipped ?? 0}，失败 {result?.Failed ?? 0}。");
             if (error is not null) WeChatOleDiagnostics?.Invoke("微信导入失败：" + error);

@@ -25,16 +25,20 @@ internal sealed class WeChatOleDropBridge : IWeChatOleDropTarget, IDisposable
     private readonly Func<Point, bool, bool> route;
     private readonly Func<Point, WeChatDropFile[], bool> receive;
     private readonly Func<WeChatDropFile[]> nativeCapture;
+    private readonly Func<string?>? nativeIdentity;
+    private readonly Action<string?>? standardIdentity;
     private readonly nint window, original;
     private readonly Enter forwardEnter, forwardDrop;
     private readonly Over forwardOver;
     private readonly Leave forwardLeave;
-    private bool intercepted, disposed;
+    private bool intercepted, disposed, standardFromWeChat;
 
     internal WeChatOleDropBridge(Window owner, Func<bool> available, Func<Point, bool, bool> route,
-        Func<Point, WeChatDropFile[], bool> receive, Func<WeChatDropFile[]> nativeCapture)
+        Func<Point, WeChatDropFile[], bool> receive, Func<WeChatDropFile[]> nativeCapture,
+        Func<string?>? nativeIdentity = null, Action<string?>? standardIdentity = null)
     {
         this.available = available; this.route = route; this.receive = receive; this.nativeCapture = nativeCapture;
+        this.nativeIdentity = nativeIdentity; this.standardIdentity = standardIdentity;
         window = new WindowInteropHelper(owner).Handle;
         original = GetProp(window, "OleDropTargetInterface");
         if (original == 0) throw new InvalidOperationException("未找到 WPF OLE 拖放目标");
@@ -55,7 +59,9 @@ internal sealed class WeChatOleDropBridge : IWeChatOleDropTarget, IDisposable
 
     public int DragEnter(nint data, uint keys, long point, ref uint effect)
     {
-        intercepted = available() && !HasStandardPayload(data);
+        bool fromWeChat = available();
+        intercepted = fromWeChat && !HasStandardPayload(data);
+        standardFromWeChat = fromWeChat && !intercepted;
         if (!intercepted) return forwardEnter(original, data, keys, point, ref effect);
         effect = Requested(point, effect, false);
         return 0;
@@ -88,12 +94,20 @@ internal sealed class WeChatOleDropBridge : IWeChatOleDropTarget, IDisposable
     }
     public int DragLeave()
     {
+        standardFromWeChat = false;
         if (!intercepted) return forwardLeave(original);
         intercepted = false; return 0;
     }
     public int Drop(nint data, uint keys, long point, ref uint effect)
     {
-        if (!intercepted) return forwardDrop(original, data, keys, point, ref effect);
+        if (!intercepted)
+        {
+            string? identity = standardFromWeChat ? nativeIdentity?.Invoke() : null;
+            standardFromWeChat = false;
+            standardIdentity?.Invoke(identity);
+            try { return forwardDrop(original, data, keys, point, ref effect); }
+            finally { standardIdentity?.Invoke(null); }
+        }
         intercepted = false;
         if (Requested(point, effect, false) != 0)
         {

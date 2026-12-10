@@ -97,7 +97,6 @@ internal sealed class VirtualGallery : IDisposable
             if (e.VerticalChange != 0)
             {
                 unhover();
-                insertionCue?.Hide();
                 if (placedGrid is { } grid && Math.Abs(e.VerticalOffset - grid.Offset) > .5) wheelGesture = null;
             }
             if (e.VerticalChange != 0 || e.ViewportWidthChange != 0 || e.ViewportHeightChange != 0) Schedule();
@@ -206,10 +205,10 @@ internal sealed class VirtualGallery : IDisposable
     {
         var cue = insertionCue = new InsertionCue(layer);
         Func<int, Rect> bounds = ReorderBounds;
-        cue.BindAnchored(scroll, InternalDragFormat, DragDropEffects.Copy, IndexOfPath, e =>
+        cue.BindAnchored(scroll, InternalDragFormat, DragDropEffects.Copy, IndexOfPath, viewportPoint =>
         {
             if (!allowed() || placedGrid is not { } grid) return null;
-            var pointer = e.GetPosition(surface);
+            var pointer = scroll.TranslatePoint(viewportPoint, surface);
             return InsertionSlot.NearGrid(pointer, 0, items.Length, grid.Columns, grid.RowStride, layout.Top - layout.Gap / 2, bounds)
                 is { } slot ? new(surface, slot) : null;
         }, reorder);

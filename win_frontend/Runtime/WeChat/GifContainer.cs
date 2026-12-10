@@ -17,6 +17,16 @@ internal static class GifContainer
         while (start < bytes.Length)
         {
             var data = bytes.Slice(start);
+            // A GIF ends at its structural trailer. Some WeChat resources keep
+            // opaque data after it; ordinary GIF import already preserves that
+            // data. Only an immediately concatenated GIF starts another image.
+            // Keep the suffix so the single resource retains its original MD5.
+            if (start > 0 && !data.StartsWith("GIF"u8))
+            {
+                int previousStart = start - result[result.Count - 1].Length;
+                result[result.Count - 1] = bytes.Slice(previousStart).ToArray();
+                break;
+            }
             if (!(data.StartsWith("GIF87a"u8) || data.StartsWith("GIF89a"u8)) || data.Length < 13)
                 throw new InvalidDataException("GIF 容器头部不完整");
             int position = 13;

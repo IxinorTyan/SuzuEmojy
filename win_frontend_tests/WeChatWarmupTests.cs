@@ -148,6 +148,10 @@ internal static class WeChatWarmupTests
         for (int index = 0; index < 20; index++) source.Prepare(1);
         Require(opens == 1 && first.Scans == 1 && source.Error is null, "Single-account warm clicks restarted preparation or showed a waiting error.");
         Require(source.Capture().Single().Account == one.Path, "Warm single account could not capture immediately.");
+        var originalAccounts = accounts[1];
+        accounts[1] = [];
+        Require(source.CaptureIdentity() == id && first.Scans == 1, "Standard identity required an account directory or a new object scan.");
+        accounts[1] = originalAccounts;
 
         processes = [(1, 100, 1), (2, 200, 1)];
         await source.Discover();

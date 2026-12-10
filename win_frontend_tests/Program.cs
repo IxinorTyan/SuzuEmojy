@@ -291,7 +291,9 @@ internal static class Program
         }
         bool importFramework = args is ["--import-framework-tests", _, _];
         bool fluentInput = args is ["--fluent-input-tests"];
-        bool wechat = args is ["--wechat-tests" or "--wechat-real-tests" or "--wechat-native-live", _, _] or ["--wechat-native-replay", _, _, _];
+        bool wechat = args is ["--wechat-tests" or "--wechat-real-tests" or "--wechat-native-live", _, _] or ["--wechat-native-replay" or "--wechat-format-replay" or "--wechat-original-replay", _, _, _]
+            or ["--wechat-original-existing-replay", _, _, _, _] or ["--wechat-android-static-replay", _, _, _, _, _]
+            or ["--wechat-android-existing-replay", _, _, _, _, _, _];
         bool similarityPage = args is ["--similarity-page-tests", _, _];
         bool longGallery = args is [_, _, _, "--long-gallery"];
         bool galleryInteractions = args is [_, _, _, "--gallery-interactions"];
@@ -317,6 +319,12 @@ internal static class Program
                     await CheckExternalStickers(fixture, args[1], args[2]);
                     await CheckTelegramBatch(fixture, args[2]);
                 }
+                else if (args is ["--usability-tests", _, _]) await UsabilityTests.Run(args[1], args[2]);
+                else if (args is ["--wechat-android-static-replay", _, _, _, _, _]) await WeChatOriginalMatchTests.ReplayAndroidStatic(args[1], args[2], args[3], args[4], args[5]);
+                else if (args is ["--wechat-android-existing-replay", _, _, _, _, _, _]) await WeChatOriginalMatchTests.ReplayAndroidStatic(args[1], args[2], args[3], args[4], args[5], args[6]);
+                else if (args is ["--wechat-format-replay", _, _, _]) await WeChatFormatTests.Replay(args[1], args[2], args[3]);
+                else if (args is ["--wechat-original-replay", _, _, _]) await WeChatOriginalMatchTests.Replay(args[1], args[2], args[3]);
+                else if (args is ["--wechat-original-existing-replay", _, _, _, _]) await WeChatOriginalMatchTests.Replay(args[1], args[2], args[4], args[3]);
                 else if (args is ["--wechat-native-replay", _, _, _]) await WeChatTests.NativeReplay(args[1], args[2], args[3]);
                 else if (args is ["--wechat-native-live", _, _]) await WeChatTests.NativeLive(args[1], args[2]);
                 else if (wechat) await WeChatTests.Run(args[1], args[2], args[0] == "--wechat-real-tests");
@@ -2162,24 +2170,43 @@ internal static class Program
                 Button Card(string name) => window.Cards.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == name);
                 Image Picture(string name) => ((Grid)((Border)Card(name).Content).Child).Children.OfType<Image>().Single();
                 async Task Frame() { Layout(window); await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); }
-                async Task Apply(LibraryCommand command)
+                // Observe the short-lived exit visual during layout, not only
+                // after dispatcher idle when its configured animation may have
+                // already finished. Pixel and eventual-cleanup checks remain.
+                int observedGhosts = 0;
+                BitmapSource? observedCapture = null;
+                async Task Apply(LibraryCommand command, Canvas? ghostLayer = null)
                 {
-                    var result = await commands.Run(command, reload: true);
-                    Require(result.Snapshot is not null && result.Result.Error is null, $"Fixture edit failed: {command.Action}");
-                    window.AcceptSnapshot(result.Snapshot!, null, updateSettings: false, animateEdit: true);
-                    await Frame();
+                    observedGhosts = 0; observedCapture = null;
+                    void Observe(object? sender, EventArgs e)
+                    {
+                        if (ghostLayer is null) return;
+                        observedGhosts = Math.Max(observedGhosts, ghostLayer.Children.Count);
+                        if (ghostLayer.Children.OfType<Image>().FirstOrDefault()?.Source is BitmapSource capture) observedCapture = capture;
+                    }
+                    if (ghostLayer is not null) ghostLayer.LayoutUpdated += Observe;
+                    try
+                    {
+                        var result = await commands.Run(command, reload: true);
+                        Require(result.Snapshot is not null && result.Result.Error is null, $"Fixture edit failed: {command.Action}");
+                        window.AcceptSnapshot(result.Snapshot!, null, updateSettings: false, animateEdit: true);
+                        Observe(null, EventArgs.Empty);
+                        await Frame();
+                        Observe(null, EventArgs.Empty);
+                    }
+                    finally { if (ghostLayer is not null) ghostLayer.LayoutUpdated -= Observe; }
                 }
                 var steady = Folder("静态");
                 await WaitForCards(window, initial.Images.Length);
                 await Apply(new("create_category", Value: "新增"));
                 Require(Folder("新增").HasAnimatedProperties == motion && ReferenceEquals(steady, Folder("静态")),
                     "Only the new folder should fade in; existing controls must be reused.");
-                await Apply(new("remove_category", Category: "新增"));
-                Require(window.SidebarMotionLayer.Children.Count == (motion ? 1 : 0) && ReferenceEquals(steady, Folder("静态")),
+                await Apply(new("remove_category", Category: "新增"), window.SidebarMotionLayer);
+                Require(observedGhosts == (motion ? 1 : 0) && ReferenceEquals(steady, Folder("静态")),
                     "Deleting a folder must leave only one short-lived, non-interactive ghost.");
                 if (motion)
                 {
-                    var capture = (BitmapSource)((Image)window.SidebarMotionLayer.Children[0]).Source;
+                    var capture = observedCapture!;
                     Require(Pixels(capture).Where((_, index) => index % 4 == 3).Any(pixel => pixel > 0),
                         "The folder exit ghost must contain the actual rendered folder.");
                 }
@@ -2195,8 +2222,8 @@ internal static class Program
                 Require(Picture(added.Name).HasAnimatedProperties == motion && !Picture(initial.Images[0].Name).HasAnimatedProperties &&
                     ReferenceEquals(existing, Card(initial.Images[0].Name)),
                     "New images should enter without replacing or fading existing cards.");
-                await Apply(new("delete", [added.Path]));
-                Require(window.GalleryMotion.Children.Count == (motion ? 1 : 0), "A deleted image must leave a short-lived visible ghost.");
+                await Apply(new("delete", [added.Path]), window.GalleryMotion);
+                Require(observedGhosts == (motion ? 1 : 0), "A deleted image must leave a short-lived visible ghost.");
 
                 steady.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await WaitForCards(window, initial.Images.Count(item => item.Categories.Contains("静态")));
@@ -2777,8 +2804,9 @@ internal static class Program
                 "Library settings, exchange and similarity should have enabled entry points.");
             var original = fixture.Images[0].Path;
             var single = window.ImportFiles([original], "中文分类");
-            Require(window.ActivityProgress.Visibility == Visibility.Collapsed && window.BusyProgress.Visibility == Visibility.Collapsed,
-                "A single file should not open a progress panel.");
+            Require(window.ActivityProgress.Visibility == Visibility.Visible && window.ActivityProgress.Bar.IsIndeterminate &&
+                window.BusyProgress.Visibility == Visibility.Collapsed,
+                "A single file must immediately show shared non-modal import progress.");
             await single;
             Require(window.Gallery.Items is [{ } added] && added.Categories.SequenceEqual(new[] { "中文分类" }) &&
                 window.GalleryNotice.Visibility == Visibility.Visible && window.GalleryNotice.Heading.Text == "导入完成" &&
