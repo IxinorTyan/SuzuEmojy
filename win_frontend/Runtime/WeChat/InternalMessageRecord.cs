@@ -34,7 +34,7 @@ internal static class InternalMessageRecord
         var inspectedStrings = new HashSet<ulong>();
         pending.Enqueue(("record", record, 0));
         int nodes = 0;
-        void Inspect(byte[] bytes, string location, bool messageBody)
+        void Inspect(byte[] bytes, string location)
         {
             if (bytes.AsSpan().StartsWith(new byte[] { 0x28, 0xb5, 0x2f, 0xfd }))
             { fields.Add(new(location, bytes.Length, "zstd", "")); return; }
@@ -43,12 +43,9 @@ internal static class InternalMessageRecord
             catch (DecoderFallbackException)
             { fields.Add(new(location, bytes.Length, "binary", "")); return; }
             if (text.Any(c => char.IsControl(c) && c is not '\r' and not '\n' and not '\t')) return;
-            if (type == 49 && messageBody && appEmoji is not null && AppEmojiXml.ResourceId(text) is { } xmlId)
+            if (type == 49 && AppEmojiXml.ResourceId(text) is { } xmlId)
             {
-                ids.Add(xmlId);
                 references.Add(new(xmlId, location + "/msg/appmsg/appattach/emoticonmd5"));
-                evidence.Add(new(xmlId, location + "/msg/appmsg/appattach/emoticonmd5",
-                    "type-49 direct message XML; appmsg type=8; only appattach/emoticonmd5", appEmoji.ParserRva));
             }
             string kind = "text";
             if (text.IndexOf("<emoji", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -79,9 +76,9 @@ internal static class InternalMessageRecord
             {
                 byte[]? bytes = cppBytes(node.Bytes.AsSpan(at, 32).ToArray());
                 if (bytes is null || bytes.Length == 0) continue;
-                if (node.Name == "record" && at == 0xe0 && type == 49)
-                    graph.Add(new("record/content@E0", bytes));
-                Inspect(bytes, node.Name + $"/string@{at:X}", node.Name == "record" && at == 0xe0);
+                // XML encountered while inspecting strings is diagnostic only.
+                // No fixed content offset establishes resource ownership.
+                Inspect(bytes, node.Name + $"/string@{at:X}");
             }
             // Protobuf ArenaStringPtr stores a tagged pointer to a std::string,
             // rather than an inline string header. Follow that one indirection.
@@ -92,7 +89,7 @@ internal static class InternalMessageRecord
                 var header = read(address, 32);
                 if (header.Length != 32) continue;
                 var bytes = cppBytes(header);
-                if (bytes is not null && bytes.Length != 0) Inspect(bytes, node.Name + $"/stringptr@{at:X}", false);
+                if (bytes is not null && bytes.Length != 0) Inspect(bytes, node.Name + $"/stringptr@{at:X}");
             }
             if (node.Depth >= 2) continue;
             for (int at = 0; at + 16 <= node.Bytes.Length; at += 8)
@@ -107,13 +104,22 @@ internal static class InternalMessageRecord
                 int weak = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(12));
                 if (strong is < 1 or > 1048576 || weak is < 1 or > 1048576) continue;
                 visited.Add(data);
-                var child = read(data, 256);
-                if (child.Length != 256) continue;
-                bool emojiNode = type == 47 && node.Name == "record" && at == 0x2a0 && emoji is not null &&
-                    BinaryPrimitives.ReadUInt64LittleEndian(child) == moduleBase + (uint)emoji.VtableRva;
-                bool appEmojiNode = type == 49 && node.Name == "record" && at == 0x2a0 && appEmoji is not null &&
-                    BinaryPrimitives.ReadUInt64LittleEndian(child) == moduleBase + (uint)appEmoji.VtableRva &&
-                    BinaryPrimitives.ReadUInt32LittleEndian(child.AsSpan(appEmoji.AppTypeOffset)) == 8;
+                // The copied record can grow or shrink between releases. Its
+                // direct shared payload is identified by the semantic model's
+                // process-local vtable, not by a fixed record size or offset.
+                // Identity reads only the model fields: the diagnostic graph's
+                // 256-byte window is larger than some older emoji objects.
+                var vtable = read(data, 8);
+                if (vtable.Length != 8) continue;
+                bool emojiNode = type == 47 && node.Name == "record" && emoji is not null &&
+                    BinaryPrimitives.ReadUInt64LittleEndian(vtable) == moduleBase + (uint)emoji.VtableRva;
+                bool appEmojiNode = type == 49 && node.Name == "record" && appEmoji is not null &&
+                    BinaryPrimitives.ReadUInt64LittleEndian(vtable) == moduleBase + (uint)appEmoji.VtableRva;
+                if (appEmojiNode)
+                {
+                    var appType = read(data + (uint)appEmoji!.AppTypeOffset, 4);
+                    appEmojiNode = appType.Length == 4 && BinaryPrimitives.ReadUInt32LittleEndian(appType) == 8;
+                }
                 if (emojiNode || appEmojiNode)
                 {
                     int offset = emojiNode ? emoji!.Md5Offset : appEmoji!.Md5Offset;
@@ -123,17 +129,18 @@ internal static class InternalMessageRecord
                     if (Regex.IsMatch(id, "\\A[0-9a-fA-F]{32}\\z"))
                     {
                         id = id.ToLowerInvariant();
-                        string location = $"record/shared@2A0/string@{offset:X}";
+                        string location = $"record/shared@{at:X}/string@{offset:X}";
                         ids.Add(id);
                         references.Add(new(id, location));
                         evidence.Add(new(id, location, emojiNode
-                            ? "native emoji XML serializer md5 field; module hash and object vtable verified"
-                            : "native appmsg parser appattach/emoticonmd5; outer type=49, app type=8; module hash and vtable verified",
+                            ? "native emoji MD5 field; XML parser/serializer correlation and process-local object vtable verified"
+                            : "native appattach/emoticonmd5; outer type=49, app type=8; XML parser/serializer correlation and process-local vtable verified",
                             emojiNode ? emoji!.SerializerRva : appEmoji!.ParserRva));
                         graph.Add(new(location + "/value", md5!));
                     }
                 }
-                pending.Enqueue((node.Name + $"/shared@{at:X}", child, node.Depth + 1));
+                var child = read(data, 256);
+                if (child.Length == 256) pending.Enqueue((node.Name + $"/shared@{at:X}", child, node.Depth + 1));
             }
         }
         if (ids.Count > 1)

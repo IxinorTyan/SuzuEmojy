@@ -26,6 +26,16 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--wechat-native-parser-tests"])
+        {
+            try { WeChatNativeMessageTests.Check(); Console.WriteLine("Native message parser tests passed."); return 0; }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+        if (args is ["--wechat-4x-matrix", var versionSamples, var versionOutput])
+        {
+            try { WeChatVersionMatrixTests.Run(versionSamples, versionOutput); return 0; }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
         if (args is ["--wechat-layout-benchmark", var benchmarkModule, var benchmarkOutput])
         {
             try

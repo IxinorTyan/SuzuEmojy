@@ -11,6 +11,7 @@ internal static class WeChatNativeMessageTests
 {
     internal static void Check()
     {
+        WeChatSemanticLayoutTests.Check();
         const string original = "1234567890abcdef1234567890abcdef", unrelated = "fedcba0987654321fedcba0987654321";
         var record = new byte[1088]; BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(8), 47);
         BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(0x100), 0x7000);
@@ -42,7 +43,7 @@ internal static class WeChatNativeMessageTests
         BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(8), 1);
         if (Analyze(record, Cpp, ReadMemory, memory.ContainsKey).Ids.Length != 0) throw new InvalidDataException("把非表情消息当作表情资源。");
         // The real client's +0x100 field was msgsource, not content. Only the
-        // hash-bound native emoji serializer field establishes resource identity.
+        // semantically located native emoji serializer field establishes identity.
         var emoji = new QtSourceProbe.EmojiObjectLayout(0x1000, 0x228, 0x248, 0x2000);
         var native = new byte[0x248];
         BinaryPrimitives.WriteUInt64LittleEndian(native, 0x100000 + 0x1000);
@@ -57,10 +58,51 @@ internal static class WeChatNativeMessageTests
             throw new InvalidDataException("未从已验证表情对象的 md5 字段定位资源。");
         if (Analyze(record, NativeCpp, ReadMemory, memory.ContainsKey, emoji, 0x200000).Ids.Length != 0)
             throw new InvalidDataException("接受了不匹配的原生对象虚表。");
+        foreach (int size in new[] { 976, 1088, 1200 })
+        foreach (int sharedAt in new[] { 0x180, 0x2a0, 0x350 })
+        {
+            var moved = new byte[size]; BinaryPrimitives.WriteUInt32LittleEndian(moved.AsSpan(8), 47);
+            BinaryPrimitives.WriteUInt64LittleEndian(moved.AsSpan(sharedAt), 0x20010);
+            BinaryPrimitives.WriteUInt64LittleEndian(moved.AsSpan(sharedAt + 8), 0x20000);
+            var result = Analyze(moved, NativeCpp, ReadMemory, memory.ContainsKey, emoji, 0x100000);
+            if (result.Ids.Length != 1 || result.Ids[0] != original ||
+                result.Evidence.Single().Location != $"record/shared@{sharedAt:X}/string@228")
+                throw new InvalidDataException("消息长度或共享对象位置变化后未定位精确表情。");
+        }
         BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(8), 1);
         if (Analyze(record, NativeCpp, ReadMemory, memory.ContainsKey, emoji, 0x100000).Ids.Length != 0)
             throw new InvalidDataException("非表情消息使用了表情资源字段。");
         CheckAppEmoji(record, control, memory, ReadMemory, original, unrelated);
+        CheckSmallModel(original);
+    }
+
+    private static void CheckSmallModel(string original)
+    {
+        var record = new byte[976];
+        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(8), 47);
+        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(0x180), 0x20010);
+        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(0x188), 0x20000);
+        var control = new byte[16];
+        BinaryPrimitives.WriteInt32LittleEndian(control.AsSpan(8), 1);
+        BinaryPrimitives.WriteInt32LittleEndian(control.AsSpan(12), 1);
+        var model = new byte[0xa0];
+        BinaryPrimitives.WriteUInt64LittleEndian(model, 0x101000);
+        BinaryPrimitives.WriteUInt64LittleEndian(model.AsSpan(0x80), 0x7000);
+        int graphReads = 0;
+        byte[] Read(ulong address, int length)
+        {
+            if (address == 0x20000 && length == 16) return control;
+            if (address == 0x20010 && length == 256) { graphReads++; return []; }
+            if (address >= 0x20010 && address + (uint)length <= 0x20010 + (uint)model.Length)
+                return model.AsSpan((int)(address - 0x20010), length).ToArray();
+            return [];
+        }
+        byte[]? Cpp(byte[] header) => header.Length == 32 && BinaryPrimitives.ReadUInt64LittleEndian(header) == 0x7000
+            ? Encoding.ASCII.GetBytes(original) : null;
+        var result = Analyze(record, Cpp, Read, address => address == 0x20000,
+            new(0x1000, 0x80, 0xa0, 0x2000), 0x100000);
+        if (!result.Ids.SequenceEqual(new[] { original }) || graphReads != 1)
+            throw new InvalidDataException("旧版小表情对象的身份读取依赖了额外诊断窗口。");
     }
 
     private static void CheckAppEmoji(byte[] record, byte[] control, Dictionary<ulong, byte[]> memory,
@@ -82,10 +124,14 @@ internal static class WeChatNativeMessageTests
         { 0x7300 => Encoding.UTF8.GetBytes(xml), 0x7400 => Encoding.ASCII.GetBytes(nativeId), _ => null } : null;
         Analysis Run() => Analyze(record, Cpp, read, memory.ContainsKey, null, 0x100000, layout);
         var both = Run();
-        if (both.Ids.Length != 1 || both.Ids[0] != original || both.Evidence.Length != 2)
+        if (both.Ids.Length != 1 || both.Ids[0] != original || both.Evidence.Length != 1)
             throw new InvalidDataException("49/8 表情的原生 MD5 与 XML 字段解析错误。");
+        // XML at a historical content offset is not authoritative. A quoted
+        // message or a changed record layout must not override the native ID.
         nativeId = unrelated;
-        if (Run().Ids.Length != 0) throw new InvalidDataException("接受了相互冲突的表情资源标识。");
+        if (!Run().Ids.SequenceEqual(new[] { unrelated })) throw new InvalidDataException("非权威 XML 覆盖了原生资源标识。");
+        nativeId = "invalid";
+        if (Run().Ids.Length != 0) throw new InvalidDataException("使用固定位置的 XML 替代了原生资源标识。");
         nativeId = original;
         xml = xml.Replace("<type>8</type>", "<type>6</type>");
         BinaryPrimitives.WriteUInt32LittleEndian(model.AsSpan(0xc), 6);

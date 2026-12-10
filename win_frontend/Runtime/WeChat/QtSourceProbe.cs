@@ -122,7 +122,6 @@ internal sealed class QtSourceProbe : IWeChatSourceProbe
         var payload = Read(begin, (int)(end - begin));
         if ((ulong)payload.Length != end - begin) return [];
         var entries = new List<MimeEntry> { new("WeChat message records/private-vector", 0, payload, null) };
-        if (payload.Length != 1088) return entries.ToArray();
         var analysis = InternalMessageRecord.Analyze(payload, ReadCppBytes, Read, PrivateReadable, Layout.Emoji, ModuleBase, Layout.AppEmoji);
         foreach (var node in analysis.Graph.Skip(1))
             entries.Add(new("WeChat message graph/" + node.Location, 0, node.Bytes, null));
@@ -294,15 +293,9 @@ internal sealed class QtSourceProbe : IWeChatSourceProbe
                 "RecordMimeData", "DragFileMessageMimeData", "DragFileRecordMimeData"];
             var types = names.SelectMany(FindTypes).ToArray();
             string hash = NativeDragPlatform.Hex(NativeDragPlatform.Sha256(bytes));
-            // Verified from this module's own virtual serializer, not a guessed
-            // hex string: it reads this std::string and writes <emoji md5=...>.
-            // Other module builds require their own verified native layout.
-            EmojiObjectLayout? emoji = hash == "AC6B174D98EE1B69E95C99A7A39C3197C8C167B7C6D32F5B72C7A7659C104825"
-                ? new(0x91a6858, 0x228, 0x248, 0x233aed0) : null;
-            // The appmsg parser at AE6DB0 reads type into +C, then reads
-            // appattach/emoticonmd5 into +510. It separately reads thumbnail
-            // hashes and AES keys; those are not sticker resource identities.
-            AppEmojiObjectLayout? appEmoji = emoji is not null ? new(0x91a61c8, 0xc, 0x510, 0xae6db0) : null;
+            var native = NativeMessageLayout.Discover(bytes, pe);
+            EmojiObjectLayout? emoji = native.Emoji is { } e ? new(e.VtableRva, e.Md5Offset, e.Size, e.SerializerRva) : null;
+            AppEmojiObjectLayout? appEmoji = native.AppEmoji is { } a ? new(a.VtableRva, a.AppTypeOffset, a.Md5Offset, a.ParserRva) : null;
             Report = new(path, FileVersionInfo.GetVersionInfo(path).FileVersion ?? "", hash, types, emoji, appEmoji);
         }
 
