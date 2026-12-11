@@ -301,6 +301,7 @@ internal static class Program
         }
         bool importFramework = args is ["--import-framework-tests", _, _];
         bool fluentInput = args is ["--fluent-input-tests"];
+        bool panelWake = args is ["--panel-wake-tests"];
         bool wechat = args is ["--wechat-tests" or "--wechat-real-tests" or "--wechat-native-live", _, _] or ["--wechat-native-replay" or "--wechat-format-replay" or "--wechat-original-replay", _, _, _]
             or ["--wechat-original-existing-replay", _, _, _, _] or ["--wechat-android-static-replay", _, _, _, _, _]
             or ["--wechat-cdn-return-replay", _, _, _, _, _]
@@ -308,9 +309,9 @@ internal static class Program
         bool similarityPage = args is ["--similarity-page-tests", _, _];
         bool longGallery = args is [_, _, _, "--long-gallery"];
         bool galleryInteractions = args is [_, _, _, "--gallery-interactions"];
-        if (args.Length != 3 && !fluentInput && !longGallery && !galleryInteractions && !wechat)
+        if (args.Length != 3 && !fluentInput && !panelWake && !longGallery && !galleryInteractions && !wechat)
         {
-            Console.Error.WriteLine("Usage: SuzuEmojy.Windows.Tests <repo> <fixture-data> <output-directory> [--long-gallery|--gallery-interactions] | --fluent-input-tests | --similarity-page-tests <repo> <output-directory>");
+            Console.Error.WriteLine("Usage: SuzuEmojy.Windows.Tests <repo> <fixture-data> <output-directory> [--long-gallery|--gallery-interactions] | --fluent-input-tests | --panel-wake-tests | --similarity-page-tests <repo> <output-directory>");
             return 2;
         }
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -341,11 +342,18 @@ internal static class Program
                 else if (args is ["--wechat-native-replay", _, _, _]) await WeChatTests.NativeReplay(args[1], args[2], args[3]);
                 else if (args is ["--wechat-native-live", _, _]) await WeChatTests.NativeLive(args[1], args[2]);
                 else if (wechat) await WeChatTests.Run(args[1], args[2], args[0] == "--wechat-real-tests");
+                else if (panelWake)
+                {
+                    await PanelFrameTests.Run();
+                    await CheckQuickPanelTransitions();
+                    Console.WriteLine("Panel wake tests passed.");
+                }
                 else if (fluentInput)
                 {
                     DesktopTests.Run();
                     await FluentInputTests.Run();
                     await CheckQuickPanelSendHandoff();
+                    await PanelFrameTests.Run();
                     await CheckQuickPanelTransitions();
                     await CheckCategoryBatchDeletion();
                     Console.WriteLine("Fluent input tests passed.");
@@ -1018,7 +1026,7 @@ internal static class Program
 
             if (animate)
             {
-                foreach (var duration in new[] { 50, 100, 200 })
+                foreach (var duration in new[] { 44, 50, 100, 200 })
                 {
                     main.Root.SetValue(FluentMotion.SurfaceDurationProperty, duration);
                     quick.Root.SetValue(FluentMotion.SurfaceDurationProperty, duration);
@@ -1143,9 +1151,13 @@ internal static class Program
                 "The diagnostic report must include wake events and frame samples without recording the wallpaper path.");
             int exitRequested = Array.FindLastIndex(savedAudit, row => row.Contains("\tMainWindow\tTransparentExitFrameRequested\t"));
             int exitFrame = Array.FindIndex(savedAudit, exitRequested + 1, row => row.Contains("\tMainWindow\tFirstWpfFrame\t"));
+            int exitNextFrame = Array.FindIndex(savedAudit, exitRequested + 1, row => row.Contains("\tMainWindow\tNextWpfFrame\t"));
+            int exitBoundary = Array.FindIndex(savedAudit, exitRequested + 1, row => row.Contains("\tMainWindow\tFrameBoundaryPassed\t"));
             int exitHidden = Array.FindIndex(savedAudit, exitRequested + 1, row => row.Contains("\tMainWindow\tIsVisibleChanged\t"));
-            Require(exitRequested >= 0 && exitFrame > exitRequested && exitHidden > exitFrame && savedAudit[exitFrame].Split('\t')[7] == "0.0000",
-                "The main window must pass a transparent WPF render callback before its native hide.");
+            Require(exitRequested >= 0 && exitFrame > exitRequested && exitNextFrame > exitFrame &&
+                exitBoundary > exitNextFrame && exitHidden > exitBoundary &&
+                savedAudit[exitFrame].Split('\t')[7] == "0.0000" && savedAudit[exitNextFrame].Split('\t')[7] == "0.0000",
+                "The main window must stay transparent across distinct WPF render cycles before its native hide.");
         }
         finally
         {
@@ -1208,7 +1220,8 @@ internal static class Program
                 await Until(() => frames.Count != 0 && frames[^1].Alpha == 1);
                 Require(frames[0].Alpha == 0 && frames.Zip(frames.Skip(1), (a, b) => a.Alpha <= b.Alpha).All(value => value) &&
                     frames.All(frame => frame.Alpha == 0 || frame.HasWallpaper),
-                    "A single wake must not dip in opacity or expose a frame without its wallpaper.");
+                    $"A single wake must not dip in opacity or expose a frame without its wallpaper ({panel.GetType().Name}: " +
+                    string.Join(", ", frames.Select(frame => $"{frame.Alpha:F4}/{frame.HasWallpaper}")) + ").");
                 var moving = frames.Count(frame => frame.Alpha is > 0 and < 1);
                 var maxStep = frames.Zip(frames.Skip(1), (a, b) => b.Alpha - a.Alpha).Max();
                 Console.WriteLine($"Wake audit: {panel.GetType().Name}, {FluentMotion.SurfaceDuration(surface)} ms, {moving} intermediate WPF frames, max opacity step {maxStep:F3}, monotonic, wallpaper ready.");

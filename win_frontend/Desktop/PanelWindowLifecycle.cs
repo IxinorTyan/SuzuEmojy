@@ -118,6 +118,7 @@ internal sealed class PanelWindowLifecycle
     private Task WaitForFrame()
     {
         var frame = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TimeSpan? firstFrame = null;
         cancelFrame = () =>
         {
             CompositionTarget.Rendering -= Rendering;
@@ -128,13 +129,26 @@ internal sealed class PanelWindowLifecycle
 
         void Rendering(object? sender, EventArgs e)
         {
-            trace?.Invoke("FirstWpfFrame");
+            var renderingTime = ((RenderingEventArgs)e).RenderingTime;
+            if (firstFrame is null)
+            {
+                trace?.Invoke("FirstWpfFrame");
+                firstFrame = renderingTime;
+                return;
+            }
+            // Rendering is a pre-draw notification. The first callback is
+            // not evidence that the transparent surface has reached the
+            // layered HWND. Keep it alive across a distinct render cycle;
+            // layout can raise Rendering twice with the same timestamp.
+            if (renderingTime <= firstFrame.Value) return;
+            trace?.Invoke("NextWpfFrame");
             CompositionTarget.Rendering -= Rendering;
-            // Rendering is raised before the draw; resume below render priority
-            // after WPF has submitted the frame with the final wallpaper/layout.
             window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
-                if (frame.TrySetResult(true)) cancelFrame = null;
+                if (frame.Task.IsCompleted) return;
+                trace?.Invoke("FrameBoundaryPassed");
+                cancelFrame = null;
+                frame.TrySetResult(true);
             }));
         }
     }
