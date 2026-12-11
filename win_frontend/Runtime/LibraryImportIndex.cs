@@ -1,0 +1,263 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Threading;
+
+namespace SuzuEmojy.Windows;
+
+// Derived, durable lookup data. These tables do not replace any v1 identity,
+// original, or legacy JSON mirror. Every selected candidate is still verified.
+internal sealed class LibraryImportIndex
+{
+    internal const string FilesTable = "import_file_identities_v1";
+    internal const string SendsTable = "import_sent_identities_v1";
+    internal const string AndroidTable = "import_android_identities_v1";
+    internal sealed record Entry(string Revision, long Size, long Modified, string Md5, string? GifMd5, long? GifLength);
+    internal sealed record Sent(string SourceRevision, string GifPath, string GifRevision, long Size, long Modified, string Md5, string PixelKey);
+    internal sealed record Android(string Revision, int Width, int Height, string? Md5);
+    internal readonly Dictionary<string, Entry> Files = new(LibraryImagePaths.Comparer);
+    internal readonly Dictionary<string, Sent> Sends = new(LibraryImagePaths.Comparer);
+    internal readonly Dictionary<string, Android> Androids = new(LibraryImagePaths.Comparer);
+
+    internal static void EnsureSchema(WindowsSqlite db, CancellationToken token)
+    {
+        db.Execute($"CREATE TABLE IF NOT EXISTS {FilesTable} (image_path TEXT PRIMARY KEY, revision TEXT NOT NULL, " +
+            "file_size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, md5 TEXT NOT NULL, gif_md5 TEXT, gif_length INTEGER)", token);
+        db.Execute($"CREATE INDEX IF NOT EXISTS idx_import_file_md5_v1 ON {FilesTable}(md5)", token);
+        db.Execute($"CREATE INDEX IF NOT EXISTS idx_import_gif_md5_v1 ON {FilesTable}(gif_md5)", token);
+        db.Execute($"CREATE TABLE IF NOT EXISTS {SendsTable} (image_path TEXT PRIMARY KEY, source_revision TEXT NOT NULL, " +
+            "gif_path TEXT NOT NULL, gif_revision TEXT NOT NULL, file_size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, " +
+            "md5 TEXT NOT NULL, pixel_key TEXT NOT NULL)", token);
+        db.Execute($"CREATE INDEX IF NOT EXISTS idx_import_sent_md5_v1 ON {SendsTable}(md5)", token);
+        db.Execute($"CREATE INDEX IF NOT EXISTS idx_import_sent_pixels_v1 ON {SendsTable}(pixel_key)", token);
+        db.Execute($"CREATE TABLE IF NOT EXISTS {AndroidTable} (image_path TEXT PRIMARY KEY, revision TEXT NOT NULL, " +
+            "width INTEGER NOT NULL, height INTEGER NOT NULL, md5 TEXT)", token);
+        db.Execute($"CREATE INDEX IF NOT EXISTS idx_import_android_md5_v1 ON {AndroidTable}(md5, width, height)", token);
+    }
+
+    internal static LibraryImportIndex Read(string root, CancellationToken token)
+    {
+        var result = new LibraryImportIndex();
+        using var db = WindowsSqlite.OpenIfPresent(Path.Combine(root, "features.db"));
+        if (db is null || db.Read("SELECT name FROM sqlite_master WHERE type='table' AND name=?", 1, token, FilesTable).Count == 0)
+            return result; // One-time upgrade has not reached this library yet.
+        foreach (var row in db.Read($"SELECT image_path, revision, file_size, mtime_ns, md5, gif_md5, gif_length FROM {FilesTable}", 7, token))
+            result.Files[row[0]!] = new(row[1]!, Number(row[2]), Number(row[3]), row[4]!, row[5], row[6] is null ? null : Number(row[6]));
+        foreach (var row in db.Read($"SELECT image_path, source_revision, gif_path, gif_revision, file_size, mtime_ns, md5, pixel_key FROM {SendsTable}", 8, token))
+            result.Sends[row[0]!] = new(row[1]!, row[2]!, row[3]!, Number(row[4]), Number(row[5]), row[6]!, row[7]!);
+        if (db.Read("SELECT name FROM sqlite_master WHERE type='table' AND name=?", 1, token, AndroidTable).Count != 0)
+            foreach (var row in db.Read($"SELECT image_path, revision, width, height, md5 FROM {AndroidTable}", 5, token))
+                result.Androids[row[0]!] = new(row[1]!, (int)Number(row[2]), (int)Number(row[3]), row[4]);
+        return result;
+    }
+
+    internal static bool Current(FileInfo file, Entry entry)
+    {
+        if (!file.Exists || file.Length != entry.Size || Modified(file.LastWriteTimeUtc) != entry.Modified) return false;
+        using var input = File.Open(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return RuntimePrimitives.Revision(input.SafeFileHandle) == entry.Revision;
+    }
+    internal static bool Current(Sent sent)
+    {
+        var file = new FileInfo(sent.GifPath);
+        if (!file.Exists || file.Length != sent.Size || Modified(file.LastWriteTimeUtc) != sent.Modified) return false;
+        using var input = File.Open(sent.GifPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return RuntimePrimitives.Revision(input.SafeFileHandle) == sent.GifRevision;
+    }
+
+    internal static HashSet<string> FindRaw(string root, string identity, CancellationToken token) =>
+        Query(root, FilesTable, $"SELECT image_path FROM {FilesTable} WHERE md5 = ? UNION SELECT image_path FROM {SendsTable} WHERE md5 = ?",
+            token, identity.ToLowerInvariant(), identity.ToLowerInvariant());
+    internal static HashSet<string> FindGif(string root, string identity, CancellationToken token) =>
+        Query(root, FilesTable, $"SELECT image_path FROM {FilesTable} WHERE gif_md5 = ?", token, identity);
+    internal static HashSet<string> FindSentPixels(string root, string key, CancellationToken token) =>
+        Query(root, SendsTable, $"SELECT image_path FROM {SendsTable} WHERE pixel_key = ?", token, key);
+    internal static HashSet<string> FindAndroid(string root, string identity, int width, int height, CancellationToken token) =>
+        Query(root, AndroidTable, $"SELECT image_path FROM {AndroidTable} WHERE md5 = ? AND width = ? AND height = ?",
+            token, identity.ToLowerInvariant(), width, height);
+    private static HashSet<string> Query(string root, string table, string sql, CancellationToken token, params object?[] parameters)
+    {
+        var result = new HashSet<string>(LibraryImagePaths.Comparer);
+        using var db = WindowsSqlite.OpenIfPresent(Path.Combine(root, "features.db"));
+        if (db is null || db.Read("SELECT name FROM sqlite_master WHERE type='table' AND name=?", 1, token, table).Count == 0) return result;
+        foreach (var row in db.Read(sql, 1, token, parameters)) result.Add(row[0]!);
+        return result;
+    }
+    private static long Modified(DateTime time) => checked((time.Ticks - RuntimePrimitives.UnixEpoch.Ticks) * 100);
+    private static long Number(string? value) => long.Parse(value!, CultureInfo.InvariantCulture);
+
+    internal static Entry Inspect(FileStream input, CancellationToken token, string? knownMd5 = null)
+    {
+        string revision = RuntimePrimitives.Revision(input.SafeFileHandle);
+        long size = input.Length, modified = Modified(RuntimePrimitives.LastWriteTimeUtc(input.SafeFileHandle));
+        long? gifLength = GifSyncValidation.ContentLength(input, token);
+        string md5 = knownMd5 ?? Hash(input, size, token);
+        string? gifMd5 = gifLength is { } length ? length == size ? md5 : Hash(input, length, token) : null;
+        if (gifLength is { } end)
+        {
+            input.Position = end;
+            var next = new byte[3];
+            if (input.Read(next, 0, next.Length) == 3 && next.AsSpan().SequenceEqual("GIF"u8))
+            { gifLength = null; gifMd5 = null; }
+        }
+        return new(revision, size, modified, md5, gifMd5, gifLength);
+    }
+
+    internal static string Hash(Stream input, long length, CancellationToken token)
+    {
+        input.Position = 0;
+        using var md5 = MD5.Create();
+        var buffer = new byte[65536];
+        while (length > 0)
+        {
+            token.ThrowIfCancellationRequested();
+            int count = input.Read(buffer, 0, (int)Math.Min(length, buffer.Length));
+            if (count == 0) throw new EndOfStreamException();
+            md5.TransformBlock(buffer, 0, count, null, 0); length -= count;
+        }
+        md5.TransformFinalBlock([], 0, 0);
+        return BitConverter.ToString(md5.Hash!).Replace("-", "").ToLowerInvariant();
+    }
+
+    internal static void Record(WindowsSqlite db, string name, Entry entry, CancellationToken token) =>
+        db.Execute($"INSERT OR REPLACE INTO {FilesTable} VALUES (?, ?, ?, ?, ?, ?, ?)", token,
+            name, entry.Revision, entry.Size, entry.Modified, entry.Md5, entry.GifMd5, entry.GifLength);
+    private static void Record(WindowsSqlite db, string name, Sent sent, CancellationToken token) =>
+        db.Execute($"INSERT OR REPLACE INTO {SendsTable} VALUES (?, ?, ?, ?, ?, ?, ?, ?)", token,
+            name, sent.SourceRevision, sent.GifPath, sent.GifRevision, sent.Size, sent.Modified, sent.Md5, sent.PixelKey);
+    internal static void RecordAndroid(string root, string name, Android entry, CancellationToken token)
+    {
+        using var db = OpenWriter(root, token);
+        db.Execute($"INSERT OR REPLACE INTO {AndroidTable} VALUES (?, ?, ?, ?, ?)", token,
+            name, entry.Revision, entry.Width, entry.Height, entry.Md5);
+    }
+
+    private static Android InspectAndroid(string path, CancellationToken token)
+    {
+        string revision;
+        (int Width, int Height)? size;
+        System.Windows.Media.Imaging.BitmapSource image;
+        using (var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            revision = RuntimePrimitives.Revision(input.SafeFileHandle);
+            try
+            {
+                size = WeChat.AndroidStaticGifIdentity.Size(input, token);
+                if (size is not { } dimensions || dimensions.Width > ushort.MaxValue || dimensions.Height > ushort.MaxValue ||
+                    (long)dimensions.Width * dimensions.Height > 16_000_000) return new(revision, 0, 0, null);
+                image = WeChat.AndroidStaticGifIdentity.Read(input, token);
+            }
+            catch (Exception error) when (error is FormatException or NotSupportedException or ArgumentException or
+                InvalidOperationException or System.Runtime.InteropServices.COMException)
+            { return new(revision, 0, 0, null); }
+        }
+        return new(revision, size.Value.Width, size.Value.Height, WeChat.AndroidStaticGifIdentity.Hash(image, token));
+    }
+
+    private static Sent? InspectSend(string sourceRevision, string gif, CancellationToken token)
+    {
+        using var input = File.OpenRead(gif);
+        if (SentImageMatch.Decode(input, token) is not { } image) return null;
+        return new(sourceRevision, gif, RuntimePrimitives.Revision(input.SafeFileHandle), input.Length,
+            Modified(RuntimePrimitives.LastWriteTimeUtc(input.SafeFileHandle)), Hash(input, input.Length, token),
+            ResourceIdentityV1.HashPixels(image, token));
+    }
+
+    internal static void RecordSend(string source, string gif, CancellationToken token)
+    {
+        var directory = Directory.GetParent(Path.GetFullPath(source));
+        if (directory?.Name != "images" || directory.Parent is null) return; // Not a library send.
+        string root = directory.Parent.FullName;
+        if (!RuntimePrimitives.IsWithin(Path.Combine(root, "cache", "gif_output"), Path.GetFullPath(gif))) return;
+        var cached = Read(root, token);
+        string name = Path.GetFileName(source);
+        using var original = File.OpenRead(source);
+        string revision = RuntimePrimitives.Revision(original.SafeFileHandle);
+        if (cached.Sends.TryGetValue(name, out var previous) && previous.SourceRevision == revision && Current(previous)) return;
+        var entry = cached.Files.TryGetValue(name, out var existing) && existing.Revision == revision ? existing : Inspect(original, token);
+        var sent = InspectSend(revision, gif, token);
+        using var db = OpenWriter(root, token);
+        db.Execute("BEGIN IMMEDIATE", token);
+        Record(db, name, entry, token);
+        if (sent is not null) Record(db, name, sent, token);
+        db.Execute("COMMIT", token);
+    }
+
+    internal static int Warm(string root, CancellationToken token)
+    {
+        if (!Directory.Exists(Path.Combine(root, "images"))) return 0;
+        var cached = Read(root, token);
+        using var db = OpenWriter(root, token);
+        var updated = new HashSet<string>(LibraryImagePaths.Comparer);
+        var pending = new List<(string Name, Entry Entry, Sent? Sent)>(30);
+        // No transaction is held while reading or decoding image bytes. The
+        // background lane publishes short, independent derived-index updates.
+        foreach (var file in new DirectoryInfo(Path.Combine(root, "images")).EnumerateFiles())
+        {
+            token.ThrowIfCancellationRequested();
+            if (!LibrarySnapshotReader.IsImageName(file.Name) || (file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            Entry entry;
+            bool changed = !cached.Files.TryGetValue(file.Name, out var previous) || !Current(file, previous);
+            if (changed)
+            {
+                using var input = File.Open(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
+                entry = Inspect(input, token);
+            }
+            else entry = previous!;
+            cached.Files[file.Name] = entry;
+            string gif = StaticGifCache.CachePath(file.FullName, entry.Revision, Path.Combine(root, "cache", "gif_output"));
+            Sent? sent = null;
+            if (File.Exists(gif) && (!cached.Sends.TryGetValue(file.Name, out var oldSend) ||
+                oldSend.SourceRevision != entry.Revision || !Current(oldSend))) sent = InspectSend(entry.Revision, gif, token);
+            if (!changed && sent is null) continue;
+            pending.Add((file.Name, entry, sent));
+            if (pending.Count == 30) Flush();
+        }
+        Flush();
+        foreach (var file in cached.Files)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Path.GetExtension(file.Key).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg" or ".webp")) continue;
+            if (cached.Androids.TryGetValue(file.Key, out var android) && android.Revision == file.Value.Revision) continue;
+            string path = Path.Combine(root, "images", file.Key);
+            if (!File.Exists(path)) continue;
+            var identity = InspectAndroid(path, token);
+            db.Execute($"INSERT OR REPLACE INTO {AndroidTable} VALUES (?, ?, ?, ?, ?)", token,
+                file.Key, identity.Revision, identity.Width, identity.Height, identity.Md5);
+            updated.Add(file.Key);
+        }
+        return updated.Count;
+
+        void Flush()
+        {
+            if (pending.Count == 0) return;
+            db.Execute("BEGIN IMMEDIATE", token);
+            foreach (var item in pending)
+            {
+                Record(db, item.Name, item.Entry, token);
+                if (item.Sent is not null) Record(db, item.Name, item.Sent, token);
+                updated.Add(item.Name);
+            }
+            db.Execute("COMMIT", token);
+            pending.Clear();
+        }
+    }
+
+    private static WindowsSqlite OpenWriter(string root, CancellationToken token)
+    {
+        string path = Path.Combine(root, "features.db");
+        RuntimePrimitives.EnsureNotReparse(path);
+        var db = WindowsSqlite.OpenForWrite(path);
+        try
+        {
+            db.Execute("BEGIN IMMEDIATE", token);
+            LibraryIndexWarmup.EnsureSchema(db, token);
+            db.Execute("COMMIT", token);
+            return db;
+        }
+        catch { db.Dispose(); throw; }
+    }
+}

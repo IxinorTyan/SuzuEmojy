@@ -4,16 +4,17 @@ using System.Threading.Tasks;
 
 namespace SuzuEmojy.Windows;
 
-internal enum CommandLane { Library, Thumbnails, Inspector, Animation }
+internal enum CommandLane { Library, Thumbnails, Inspector, Animation, ImportIndex }
 
 // Every command starts on a worker, even when an async provider completes its
 // first await synchronously. Preview traffic never queues ahead of library writes.
 internal sealed class LibraryCommandScheduler
 {
-    private readonly SemaphoreSlim[] lanes = [new(1), new(1), new(1), new(1)];
+    private readonly SemaphoreSlim[] lanes = [new(1), new(1), new(1), new(1), new(1)];
 
     internal static CommandLane Lane(string action) => action switch
     {
+        "warm_import_indexes" => CommandLane.ImportIndex,
         "qq_previews" or "tg_previews" or "wx_previews" => CommandLane.Thumbnails,
         "qq_detail" or "tg_detail" or "wx_detail" => CommandLane.Inspector,
         "preview_animation" => CommandLane.Animation,

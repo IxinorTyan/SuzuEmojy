@@ -28,7 +28,7 @@ internal static class LibraryResourceIngest
 
         var existing = new Dictionary<string, List<Existing>>(StringComparer.Ordinal);
         var sentImages = new SentImageMatch(root);
-        var gifContents = new GifContentMatch();
+        var gifContents = new GifContentMatch(root, token);
         var occupied = new HashSet<string>(FileNames);
         var cached = ReadVerifiedKeys(root, token);
         if (Directory.Exists(images))
@@ -160,6 +160,7 @@ internal static class LibraryResourceIngest
                     db.Execute("INSERT INTO image_features(image_path, md5, quality_score, sync_key, file_size, mtime_ns) VALUES (?, ?, ?, ?, ?, ?)",
                         persist, name, item.Md5, item.Quality, item.SyncKey, saved.Length, modified);
                     db.Execute("INSERT INTO gallery_order.item_orders VALUES (?, ?)", persist, name, nextOrder++);
+                    LibraryImportIndex.Record(db, name, LibraryImportIndex.Inspect(saved, persist, item.Md5), persist);
                     Remember(item.SyncKey, destination, saved);
                     order.Add(name);
                     added++;
@@ -297,7 +298,7 @@ internal static class LibraryResourceIngest
     private const string KeyFormat = "^[pf]:[0-9a-f]{32}$";
     private static long Modified(FileStream stream) =>
         checked((RuntimePrimitives.LastWriteTimeUtc(stream.SafeFileHandle).Ticks - RuntimePrimitives.UnixEpoch.Ticks) * 100);
-    private static Dictionary<string, (string Key, long Size, long Modified)> ReadVerifiedKeys(string root, CancellationToken token)
+    internal static Dictionary<string, (string Key, long Size, long Modified)> ReadVerifiedKeys(string root, CancellationToken token)
     {
         var receipts = new Dictionary<string, (string, long, long)>(FileNames);
         try

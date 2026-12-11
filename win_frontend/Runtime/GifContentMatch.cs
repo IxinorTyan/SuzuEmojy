@@ -12,21 +12,45 @@ namespace SuzuEmojy.Windows;
 // visual-similarity thresholds are involved.
 internal sealed class GifContentMatch
 {
+    private readonly LibraryImportIndex? persisted;
+    private readonly string? root;
+    internal GifContentMatch() { }
+    internal GifContentMatch(string root, CancellationToken token)
+    {
+        this.root = root;
+        persisted = LibraryImportIndex.Read(root, token);
+    }
     private readonly Dictionary<string, (string Revision, long? Length)> index =
         new(StringComparer.OrdinalIgnoreCase);
+    internal int ParsedCandidates { get; private set; }
 
     internal string? Find(Stream incoming, IEnumerable<(string Path, string Revision)> candidates, CancellationToken token)
     {
         if (Length(incoming, token) is not { } delivered) return null;
+        // Exact GIF matches must also share their prefix. Reject unrelated
+        // animations before walking every sub-block in every library file.
+        // This is only a filter; structural and full-byte checks still follow.
+        int prefixLength = (int)Math.Min(delivered, 4096);
+        var prefix = new byte[prefixLength];
+        var candidatePrefix = new byte[prefixLength];
+        incoming.Position = 0;
+        Read(incoming, prefix, prefixLength);
+        string? contentHash = persisted is null ? null : LibraryImportIndex.Hash(incoming, delivered, token);
+        var indexedMatches = root is null ? null : LibraryImportIndex.FindGif(root, contentHash!, token);
         foreach (var candidate in candidates)
         {
             token.ThrowIfCancellationRequested();
+            if (persisted?.Files.TryGetValue(Path.GetFileName(candidate.Path), out var receipt) == true &&
+                receipt.Revision == candidate.Revision && !indexedMatches!.Contains(Path.GetFileName(candidate.Path))) continue;
             using var original = File.Open(candidate.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (RuntimePrimitives.Revision(original.SafeFileHandle) != candidate.Revision)
                 throw new IOException("导入时图库图片已变化");
             if (original.Length < delivered) continue;
+            Read(original, candidatePrefix, prefixLength);
+            if (!prefix.AsSpan().SequenceEqual(candidatePrefix)) continue;
             if (!index.TryGetValue(candidate.Path, out var cached) || cached.Revision != candidate.Revision)
             {
+                ParsedCandidates++;
                 index[candidate.Path] = cached = (candidate.Revision, Length(original, token));
             }
             if (cached.Length == delivered && SameContent(original, incoming, delivered, token))
@@ -63,14 +87,15 @@ internal sealed class GifContentMatch
         }
         return true;
 
-        static void Read(Stream input, byte[] buffer, int count)
+    }
+
+    private static void Read(Stream input, byte[] buffer, int count)
+    {
+        for (int offset = 0; offset < count;)
         {
-            for (int offset = 0; offset < count;)
-            {
-                int read = input.Read(buffer, offset, count - offset);
-                if (read == 0) throw new EndOfStreamException();
-                offset += read;
-            }
+            int read = input.Read(buffer, offset, count - offset);
+            if (read == 0) throw new EndOfStreamException();
+            offset += read;
         }
     }
 }

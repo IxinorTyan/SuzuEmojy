@@ -91,6 +91,7 @@ internal static class LibraryIndexWarmup
 
     internal static void EnsureSchema(WindowsSqlite db, CancellationToken token)
     {
+        LibraryImportIndex.EnsureSchema(db, token);
         db.Execute("CREATE TABLE IF NOT EXISTS image_features (image_path TEXT PRIMARY KEY, md5 TEXT, dhash TEXT, phash TEXT, " +
             "quality_score REAL DEFAULT 0.0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)", token);
         var columns = new HashSet<string?>(db.Read("PRAGMA table_info(image_features)", 2, token).Select(row => row[1]), StringComparer.Ordinal);

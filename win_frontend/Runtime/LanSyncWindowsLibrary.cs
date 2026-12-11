@@ -361,7 +361,8 @@ internal sealed class LanSyncWindowsLibrary(string data)
                 db.Execute("INSERT INTO category.category_images(category_name, image_path) VALUES (?, ?)", token, category, member);
         if (removing.Length > 0)
         {
-            foreach (var table in new[] { "image_features", "sync_key_checks", "meta.image_metadata" }.Concat(hasRecent ? ["history.recent_history"] : Array.Empty<string>()))
+            foreach (var table in new[] { "image_features", "sync_key_checks", LibraryImportIndex.FilesTable,
+                LibraryImportIndex.SendsTable, LibraryImportIndex.AndroidTable, "meta.image_metadata" }.Concat(hasRecent ? ["history.recent_history"] : Array.Empty<string>()))
                 foreach (var row in db.Read($"SELECT DISTINCT image_path FROM {table}", 1, token))
                     if (row[0] is { } path && removingSet.Contains(Name(path)))
                         db.Execute($"DELETE FROM {table} WHERE image_path = ?", token, path);

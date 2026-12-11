@@ -26,6 +26,37 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--import-index-warm", var warmData])
+        {
+            try
+            {
+                var timer = Stopwatch.StartNew();
+                int changed = LibraryImportIndex.Warm(Path.GetFullPath(warmData), CancellationToken.None);
+                Console.WriteLine($"Import index: updated files = {changed}, elapsed = {timer.ElapsedMilliseconds} ms.");
+                return 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+        if (args is ["--import-profile-copy", var copyData, var copyOutput])
+        {
+            try { ImportPerformanceTests.ProfileCopy(copyData, copyOutput); return 0; }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+        if (args is ["--import-index-tests", var indexOutput])
+        {
+            try { ImportIndexTests.Run(Path.GetFullPath(indexOutput)).GetAwaiter().GetResult(); return 0; }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+        if (args is ["--import-index-cold-worker", var indexedData])
+        {
+            try { ImportIndexTests.ColdProcess(indexedData); return 0; }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+        if (args is ["--import-profile", var importData, var importOutput])
+        {
+            try { ImportPerformanceTests.ProfileReadOnly(importData, importOutput); return 0; }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
         if (args is ["--wechat-native-parser-tests"])
         {
             try { WeChatNativeMessageTests.Check(); Console.WriteLine("Native message parser tests passed."); return 0; }
@@ -209,6 +240,7 @@ internal static class Program
                 NativeMigrationBoundaryTests.CheckShortWebm(StickerVideoConverter.Find(package)!, smoke).GetAwaiter().GetResult();
                 WeChatPeImageTests.Check();
                 SendRoundtripTests.Run(smoke).GetAwaiter().GetResult();
+                ImportIndexTests.Run(smoke).GetAwaiter().GetResult();
                 NativeExchangeTests.Run(smoke).GetAwaiter().GetResult();
                 NativeApngTests.CheckTelegram().GetAwaiter().GetResult();
                 Console.WriteLine("Native package smoke passed.");
@@ -256,6 +288,7 @@ internal static class Program
                 }
                 NativeMediaTests.Run(output).GetAwaiter().GetResult();
                 NativeImportTests.Run(output).GetAwaiter().GetResult();
+                ImportIndexTests.Run(output).GetAwaiter().GetResult();
                 SendRoundtripTests.Run(output).GetAwaiter().GetResult();
                 NativeDeletionTests.Run(output).GetAwaiter().GetResult();
                 NativeSimilarityTests.Run(output).GetAwaiter().GetResult();

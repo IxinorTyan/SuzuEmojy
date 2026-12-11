@@ -32,7 +32,11 @@ internal static class StaticGifCache
             original.Position = 0;
 
             string target = CachePath(source, RuntimePrimitives.Revision(original.SafeFileHandle), cache);
-            if (File.Exists(target) && new FileInfo(target).Length > 0) return target;
+            if (File.Exists(target) && new FileInfo(target).Length > 0)
+            {
+                LibraryImportIndex.RecordSend(source, target, token);
+                return target;
+            }
             var frame = webp ? NativeWebp.Still(NativeWebp.Read(original, token), token)
                 : BitmapDecoder.Create(original, BitmapCreateOptions.PreservePixelFormat |
                     BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnDemand).Frames[0];
@@ -98,6 +102,7 @@ internal static class StaticGifCache
                 }
                 if (!RuntimePrimitives.CommitFile(temporary, target, overwrite: false, token) && new FileInfo(target).Length == 0)
                     return default;
+                LibraryImportIndex.RecordSend(source, target, token);
                 return target;
             }
             finally { RuntimePrimitives.DiscardTemporaryFile(temporary); }

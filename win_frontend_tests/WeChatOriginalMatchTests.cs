@@ -247,6 +247,7 @@ internal static class WeChatOriginalMatchTests
             Require(!matcher.TryStage(ambiguous, Md5(File.ReadAllBytes(firstSent)), staged, CancellationToken.None) && !File.Exists(staged),
                 "Identical lossy send caches selected an arbitrary distinct original.");
             Require(!matcher.TryStage(data, "../bad-id", staged, CancellationToken.None), "Malformed resource ID was used as a path.");
+            VerifiedGifReceipts(root, original);
             AndroidStatic(root);
             using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
             try { matcher.TryStage(data, Md5(original), staged, cancelled.Token); }
@@ -297,6 +298,43 @@ internal static class WeChatOriginalMatchTests
         catch (OperationCanceledException) { stopped = true; }
         Require(stopped && !File.Exists(staged), "Android identity ignored cancellation or published a partial match.");
         Console.WriteLine("Android static identity passed: exact source, transparent pixels, cached warm lookup, dimensions, revision invalidation, ambiguous lossy sources, GIF exclusion, library isolation and cancellation.");
+    }
+
+    private static void VerifiedGifReceipts(string root, byte[] gif)
+    {
+        string data = Path.Combine(root, "verified-gif-receipts");
+        string images = Directory.CreateDirectory(Path.Combine(data, "images")).FullName;
+        string first = Path.Combine(images, "first.gif"), second = Path.Combine(images, "second.gif");
+        string staged = Path.Combine(root, "verified-gif-staged");
+        File.WriteAllBytes(first, gif);
+        byte[] other = [.. gif, 7]; File.WriteAllBytes(second, other);
+        LibraryIndexWarmup.Run(data, CancellationToken.None);
+        var matcher = new WeChatOriginalMatch();
+        Require(!matcher.TryStage(data, new string('0', 32), staged, CancellationToken.None) && matcher.HashedBytes == 0,
+            "A cold miss rehashed GIFs with current verified file identities.");
+        Require(matcher.TryStage(data, Md5(gif), staged, CancellationToken.None) && matcher.HashedBytes == gif.Length &&
+            File.ReadAllBytes(staged).SequenceEqual(gif), "An indexed hit did not verify the actual GIF bytes.");
+        File.Delete(staged);
+        byte[] changed = [.. gif, 8]; File.WriteAllBytes(second, changed);
+        File.SetLastWriteTimeUtc(second, DateTime.UtcNow.AddSeconds(2));
+        var stale = new WeChatOriginalMatch();
+        Require(!stale.TryStage(data, Md5(other), staged, CancellationToken.None) && stale.HashedBytes == changed.Length,
+            "A stale GIF receipt was trusted instead of hashing the changed source.");
+        Require(stale.TryStage(data, Md5(changed), staged, CancellationToken.None) && File.ReadAllBytes(staged).SequenceEqual(changed),
+            "A changed GIF became unfindable behind its old receipt.");
+        File.Delete(staged);
+        LibraryIndexWarmup.Run(data, CancellationToken.None);
+        DateTime modified = File.GetLastWriteTimeUtc(second);
+        File.Move(second, second + ".old");
+        File.WriteAllBytes(second, other);
+        File.SetLastWriteTimeUtc(second, modified);
+        LibraryImportIndex.Warm(data, CancellationToken.None);
+        var replaced = new WeChatOriginalMatch();
+        Require(replaced.TryStage(data, Md5(other), staged, CancellationToken.None) &&
+            File.ReadAllBytes(staged).SequenceEqual(other),
+            "An older size/time receipt overruled the durable identity of a replaced file.");
+        File.Delete(staged);
+        Console.WriteLine("Verified GIF lookup passed: zero unrelated GIF bytes hashed, exact hits verified, stale receipts invalidated.");
     }
 
     internal static string Md5(byte[] bytes)

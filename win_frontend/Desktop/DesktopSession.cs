@@ -38,6 +38,8 @@ internal sealed class DesktopSession : IDisposable
     private readonly InboxMonitor inbox;
     private readonly CancellationTokenSource maintenance = new();
     private Task warmup = Task.CompletedTask;
+    private Task importIndexWarmup = Task.CompletedTask;
+    private bool importIndexStarted, importIndexAgain;
     private readonly ForegroundObservation? foregroundObservation;
     private PasteTarget? lastMainPasteTarget;
     private readonly HwndSource? hotkeyMessages;
@@ -149,11 +151,13 @@ internal sealed class DesktopSession : IDisposable
 
     private void RefreshLibrary(LibrarySnapshot snapshot)
     {
+        bool newImages = snapshot.Images.Length > settings.Images.Length;
         results.Refresh(snapshot);
         bool bindingsChanged = settings.String("global_hotkey", "ctrl+shift+e") != snapshot.String("global_hotkey", "ctrl+shift+e") ||
             settings.String("quick_panel_hotkey", "alt+2") != snapshot.String("quick_panel_hotkey", "alt+2");
         bool sendFormatChanged = settings.Flag("convert_static_to_gif", true) != snapshot.Flag("convert_static_to_gif", true);
         settings = snapshot;
+        if (newImages && importIndexStarted) _ = WarmImportIndex();
         if (sendFormatChanged) sendMedia = new StickerSendMedia(cache, settings.Flag("convert_static_to_gif", true));
         if (bindingsChanged) BindHotkeys();
         // Keep the departing surface stable until the next wake.
@@ -244,9 +248,36 @@ internal sealed class DesktopSession : IDisposable
                 window.GalleryNotice.Show(title, message, warning: failed);
             else tray.NotifyLibraryMaintenance(title, message, failed);
         }
-        try { await commands.Run(new("warm_indexes"), reload: false, cancellation); }
+        try
+        {
+            importIndexStarted = true;
+            _ = WarmImportIndex();
+            await commands.Run(new("warm_indexes"), reload: false, cancellation);
+        }
         catch (OperationCanceledException) { }
         catch (Exception error) { Trace.TraceWarning("Could not warm library indexes: {0}", error.Message); }
+    }
+
+    private Task WarmImportIndex()
+    {
+        importIndexAgain = true;
+        if (!importIndexWarmup.IsCompleted) return importIndexWarmup;
+        return importIndexWarmup = Run();
+
+        async Task Run()
+        {
+            try
+            {
+                do
+                {
+                    importIndexAgain = false;
+                    await commands.Run(new("warm_import_indexes"), reload: false, maintenance.Token);
+                }
+                while (importIndexAgain && !maintenance.IsCancellationRequested);
+            }
+            catch (OperationCanceledException) { }
+            catch (IOException error) { Trace.TraceWarning("Could not refresh import identity indexes: {0}", error.Message); }
+        }
     }
 
     private void ShowMain() => _ = MainPresentation.Show(place: placement.BeforeShow,

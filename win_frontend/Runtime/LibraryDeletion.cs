@@ -92,6 +92,9 @@ internal static class LibraryDeletion
             {
                 Remove("image_features");
                 Remove("sync_key_checks");
+                Remove(LibraryImportIndex.FilesTable);
+                Remove(LibraryImportIndex.SendsTable);
+                Remove(LibraryImportIndex.AndroidTable);
                 Remove("meta.image_metadata");
                 Remove("category.category_images");
                 Remove("gallery_order.item_orders");

@@ -35,6 +35,8 @@ internal static class WindowsLibraryRuntime
             case "warm_indexes":
                 var warmup = LibraryIndexWarmup.Run(data, token);
                 return new(new(warmup.Count, 0, 0, null, null, null, null));
+            case "warm_import_indexes":
+                return new(new(LibraryImportIndex.Warm(data, token), 0, 0, null, null, null, null));
             case "export_zip":
                 return new(ExchangeV1Export.TryRun(data, command.Value!, command.Categories, token, progress));
             case "export_category_zips":

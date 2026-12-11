@@ -39,6 +39,36 @@ internal static class GifContentMatchTests
         File.WriteAllBytes(path, palette);
         Require(!Match(tailed), "A changed original reused its stale content fingerprint.");
         File.WriteAllBytes(path, gif);
+        using (var original = File.OpenRead(path))
+        using (var input = new MemoryStream(palette))
+        {
+            var filtered = new GifContentMatch();
+            Require(filtered.Find(input, [(path, RuntimePrimitives.Revision(original.SafeFileHandle))], CancellationToken.None) is null &&
+                filtered.ParsedCandidates == 0, "A different GIF prefix still triggered whole-file structural parsing.");
+        }
+
+        // Equal prefixes are not enough: differences after the 4 KiB filter
+        // and a second GIF after a matching trailer must still be rejected.
+        using (var large = new MemoryStream())
+        {
+            large.Write(gif, 0, gif.Length - 1);
+            large.WriteByte(0x21); large.WriteByte(0xfe);
+            for (int block = 0; block < 40; block++)
+            {
+                large.WriteByte(255);
+                var content = Enumerable.Repeat((byte)block, 255).ToArray();
+                large.Write(content, 0, content.Length);
+            }
+            large.WriteByte(0); large.WriteByte(0x3b);
+            byte[] full = large.ToArray();
+            File.WriteAllBytes(path, full);
+            Require(Match([.. full, 17, 18]), "A large GIF failed full content matching after its prefix matched.");
+            byte[] lateDifference = full.ToArray(); lateDifference[^5]++;
+            Require(!Match(lateDifference), "Matching prefixes swallowed a difference beyond 4 KiB.");
+            File.WriteAllBytes(path, [.. full, .. "GIF89"u8.ToArray()]);
+            Require(!Match(full), "A candidate with a second truncated GIF passed the prefix filter as an exact match.");
+        }
+        File.WriteAllBytes(path, gif);
         using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
         bool stopped = false;
         try { Match(tailed, cancelled.Token); }

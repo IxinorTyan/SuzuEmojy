@@ -208,7 +208,8 @@ internal static class LibraryRefurbish
         {
             using var db = LibraryDatabases.TryOpen(stage, recent: true, token, out var recent)
                 ?? throw new InvalidDataException("无法更新翻新副本的索引：" + stage);
-            foreach (var table in new[] { "image_features", "sync_key_checks", "meta.image_metadata", "category.category_images" })
+            foreach (var table in new[] { "image_features", "sync_key_checks", LibraryImportIndex.FilesTable,
+                LibraryImportIndex.SendsTable, LibraryImportIndex.AndroidTable, "meta.image_metadata", "category.category_images" })
                 RenameRows(table);
             if (recent) RenameRows("history.recent_history");
             foreach (var row in db.Read("SELECT name, icon_path FROM category.categories WHERE icon_path IS NOT NULL", 2, token))
