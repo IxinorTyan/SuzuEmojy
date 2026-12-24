@@ -47,11 +47,7 @@ internal sealed class WeChatNativeDragSource : IDisposable
         discovery.Tick += (_, _) => _ = Discover();
     }
 
-    internal void Warm()
-    {
-        discovery.Start();
-        _ = Discover();
-    }
+    internal void SetActive(bool active) => discovery.IsEnabled = active;
 
     private static (int Id, long Started, long Memory)[] ListProcesses()
     {

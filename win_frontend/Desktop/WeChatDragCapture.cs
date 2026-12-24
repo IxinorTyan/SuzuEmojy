@@ -16,7 +16,12 @@ internal sealed class WeChatDragCapture : IDisposable
     internal WeChatDragCapture()
     {
         timer.Tick += (_, _) => Sample();
-        timer.Start();
+    }
+
+    internal void SetActive(bool active)
+    {
+        timer.IsEnabled = active;
+        if (!active) held = fromWeChat = false;
     }
 
     internal bool IsWeChat

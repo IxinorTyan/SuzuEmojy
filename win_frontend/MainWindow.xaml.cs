@@ -56,14 +56,30 @@ public partial class MainWindow : Window
             wechatNative = new();
             wechatDrag = new() { DragStarted = wechatNative.Prepare };
             wechatNative.Diagnostics = message => WeChatOleDiagnostics?.Invoke(message);
+            GalleryPage.IsVisibleChanged += (_, _) => UpdateDragTracking();
+            StateChanged += (_, _) => UpdateDragTracking();
+
+            void UpdateDragTracking()
+            {
+                bool active = GalleryPage.IsVisible && WindowState != WindowState.Minimized;
+                wechatDrag.SetActive(active);
+                wechatNative.SetActive(active);
+            }
         }
         if (wechatDrag is not null) Loaded += (_, _) =>
         {
             wechatOle ??= new(this, () => wechatDrag.IsWeChat, (point, drop) => RouteWeChatDrop(point, drop),
                 (point, files) => RouteWeChatDrop(point, true, files), wechatNative!.Capture,
                 wechatNative!.CaptureIdentity, identity => StandardWeChatIdentity = identity);
-            wechatNative!.Warm();
+            if (GalleryPage.IsVisible && WindowState != WindowState.Minimized) _ = wechatNative!.Discover();
         };
+        IsVisibleChanged += (_, _) => UpdatePagePlayback();
+        StateChanged += (_, _) => UpdatePagePlayback();
+        void UpdatePagePlayback()
+        {
+            if (Pages.Page is ExternalStickerPage source)
+                source.SuspendMedia(!IsVisible || WindowState == WindowState.Minimized);
+        }
         SearchBox.Configure(UiLanguage.T("搜索表情关键词..."), 300, separateActions: false);
         System.Windows.Automation.AutomationProperties.SetName(Cards, UiLanguage.T("全部表情"));
         SelectAll.Content = UiLanguage.T("全选");

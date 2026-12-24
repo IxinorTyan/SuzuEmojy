@@ -361,6 +361,7 @@ internal static class Program
                     string fixtureRoot = Path.Combine(args[2], "fixture-" + Guid.NewGuid().ToString("N"));
                     NativeGalleryFixture.Create(fixtureRoot, 12, dark: false);
                     var fixture = await LibrarySnapshot.ReadAsync(Path.Combine(fixtureRoot, "data"));
+                    await CheckImportSources(fixture, args[1], args[2]);
                     await CheckExternalStickers(fixture, args[1], args[2]);
                     await CheckTelegramBatch(fixture, args[2]);
                 }
@@ -375,6 +376,8 @@ internal static class Program
                 else if (args is ["--wechat-native-replay", _, _, _]) await WeChatTests.NativeReplay(args[1], args[2], args[3]);
                 else if (args is ["--wechat-native-live", _, _]) await WeChatTests.NativeLive(args[1], args[2]);
                 else if (wechat) await WeChatTests.Run(args[1], args[2], args[0] == "--wechat-real-tests");
+                else if (args is ["--idle-wake-tests", "main" or "quick", var seconds])
+                    await CheckQuickPanelTransitions(args[1], int.Parse(seconds));
                 else if (panelWake)
                 {
                     await PanelFrameTests.Run();
@@ -993,7 +996,7 @@ internal static class Program
         }
     }
 
-    private static async Task CheckQuickPanelTransitions()
+    private static async Task CheckQuickPanelTransitions(string? idlePanel = null, int idleSeconds = 0)
     {
         var fixture = Path.Combine(Path.GetTempPath(), $"suzu-quick-wake-{Guid.NewGuid():N}");
         NativeGalleryFixture.Create(fixture, 3, dark: false);
@@ -1056,6 +1059,12 @@ internal static class Program
             Require(escape.Handled && quick.IsDismissing && quick.IsVisible,
                 "Escape must use the same quick exit path, even with reduced motion.");
             await Until(() => !quick.IsVisible);
+
+            if (idlePanel is not null)
+            {
+                await CheckAfterIdle(idlePanel == "quick");
+                return;
+            }
 
             if (animate)
             {
@@ -1200,6 +1209,54 @@ internal static class Program
             main.Close();
             try { Directory.Delete(fixture, recursive: true); }
             catch (IOException) { }
+        }
+
+        async Task CheckAfterIdle(bool useQuick)
+        {
+            Require(idleSeconds > 0, "Specify the number of seconds to stay hidden.");
+            Window panel = useQuick ? quick : main;
+            var cards = useQuick ? quick.Cards : main.Cards;
+            var first = cards.Children.OfType<Button>().First();
+            await Task.Delay(1200); // Let the last wake trace and layout settle.
+            Require(!main.IsVisible && !quick.IsVisible, "Both windows must be hidden before the idle interval.");
+            var process = Process.GetCurrentProcess();
+            var cpu = process.TotalProcessorTime;
+            Console.WriteLine($"{idlePanel} hidden at {DateTime.UtcNow:O}, waiting {idleSeconds}s");
+            var elapsed = Stopwatch.StartNew();
+            await Task.Delay(TimeSpan.FromSeconds(idleSeconds));
+            Console.WriteLine($"Idle {elapsed.Elapsed.TotalSeconds:F2}s; CPU {(process.TotalProcessorTime - cpu).TotalMilliseconds:F1}ms");
+            elapsed.Restart();
+            if (useQuick)
+            {
+                var wake = BeginQuickWake();
+                ConfirmQuickWake();
+                await wake.WaitAsync(TimeSpan.FromSeconds(3));
+                await Until(() => quick.Root.Opacity == 1);
+            }
+            else
+            {
+                platform.Foreground = StartupPastePlatform.OtherTarget;
+                typeof(DesktopSession).GetMethod("ToggleFromHotkey", privateInstance)!.Invoke(session, null);
+                await Until(() => main.Root.Opacity == 1);
+            }
+            var shown = elapsed.Elapsed;
+            if (useQuick)
+            {
+                var text = new TextComposition(InputManager.Current, quick.Search, "h");
+                quick.Search.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, text)
+                    { RoutedEvent = TextCompositionManager.TextInputEvent });
+                Require(quick.Search.Text == "h", "The first text input after waking was lost.");
+            }
+            Require(panel.IsVisible && platform.Foreground == new System.Windows.Interop.WindowInteropHelper(panel).Handle &&
+                first.IsVisible && first.IsEnabled && first.IsHitTestVisible && first.InputHitTest(
+                    new Point(first.ActualWidth / 2, first.ActualHeight / 2)) is not null, "First card unavailable after idle.");
+            var clicked = elapsed.Elapsed;
+            first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => platform.Pastes == 1);
+            Require(platform.Media.Count == 1 && platform.Foreground == (useQuick ? StartupPastePlatform.Target : StartupPastePlatform.OtherTarget),
+                "The first click must send once to the current recipient.");
+            Console.WriteLine($"{idlePanel}: visible {shown.TotalMilliseconds:F1}ms, first click to simulated paste {(elapsed.Elapsed - clicked).TotalMilliseconds:F1}ms");
+            await Until(() => !main.HasPendingWrite && !quick.IsVisible);
         }
 
         Task BeginQuickWake()
@@ -2808,10 +2865,10 @@ internal static class Program
                 "The accepted inbox file should be consumed and the background lease cleared.");
             Require(window.Gallery.Items.Count == 2, "Inbox intake must not switch the current category.");
 
-            // Start the actual timer while the main window is hidden. Nothing touches the shell.
+            // A browser can rename its completed download after the hidden window has gone idle.
             var nextSource = fixture.Images.First(item => !item.Animated && item.Path != png).Path;
             var automatic = Path.Combine(inbox, "automatic.png");
-            File.Copy(nextSource, automatic);
+            File.Copy(nextSource, automatic + ".part");
             var polled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using (var monitor = new InboxMonitor(data, window.Dispatcher, async ready =>
             {
@@ -2821,10 +2878,19 @@ internal static class Program
             }))
             {
                 monitor.Start();
+                async Task WaitForIdle()
+                {
+                    var wait = Stopwatch.StartNew();
+                    while (!monitor.IsIdle && wait.Elapsed < TimeSpan.FromSeconds(6)) await Task.Delay(30);
+                    Require(monitor.IsIdle, "An empty inbox should stop polling and wait for file notifications.");
+                }
+                await WaitForIdle();
+                File.Move(automatic + ".part", automatic);
                 Require(File.Exists(automatic), "The inbox must not consume a file before the stability check.");
                 Require(await polled.Task.WaitAsync(TimeSpan.FromSeconds(8)) && !File.Exists(automatic) &&
                     window.GalleryNotice.Heading.Text == "收件箱自动导入完成" && window.Gallery.Items.Count == 2,
                     "The running monitor must import from the hidden window without changing the current category.");
+                await WaitForIdle();
             }
             var persisted = await LibrarySnapshot.ReadAsync(data);
             Require(persisted.Images.Count(item => item.Categories.Length == 0) == 2, "Automatic inbox intake should be unclassified.");

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 
@@ -15,7 +16,10 @@ internal sealed class InboxMonitor : IDisposable
     private readonly DispatcherTimer timer;
     private readonly InboxReadiness readiness = new();
     private readonly Stopwatch clock = Stopwatch.StartNew();
+    private FileSystemWatcher? watcher;
+    private int changeQueued;
     private bool polling, disposed;
+    internal bool IsIdle => !polling && !timer.IsEnabled && watcher is not null;
 
     internal InboxMonitor(string data, Dispatcher dispatcher, Func<InboxFile[], Task<bool>> import)
     {
@@ -25,20 +29,58 @@ internal sealed class InboxMonitor : IDisposable
         timer.Tick += Poll;
     }
 
-    internal void Start()
+    internal void Start() => Poll(this, EventArgs.Empty);
+
+    private FileSystemWatcher? Watch()
     {
-        timer.Start();
-        Poll(this, EventArgs.Empty);
+        Directory.CreateDirectory(folder);
+        if (!PlainFolder(folder)) return null;
+        var monitor = new FileSystemWatcher(folder)
+        {
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.Size | NotifyFilters.LastWrite
+        };
+        monitor.Created += Changed;
+        monitor.Changed += Changed;
+        monitor.Renamed += Changed;
+        monitor.Error += (_, _) => timer.Dispatcher.InvokeAsync(() =>
+        {
+            if (disposed || watcher != monitor) return;
+            monitor.Dispose();
+            watcher = null;
+            timer.Start();
+        }, DispatcherPriority.Background);
+        try { monitor.EnableRaisingEvents = true; }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            monitor.Dispose();
+            return null; // File notifications unavailable: retain the polling path.
+        }
+        return monitor;
+    }
+
+    private void Changed(object sender, FileSystemEventArgs e)
+    {
+        if (Interlocked.Exchange(ref changeQueued, 1) != 0) return;
+        timer.Dispatcher.InvokeAsync(() => { if (!disposed) timer.Start(); }, DispatcherPriority.Background);
     }
 
     private async void Poll(object? sender, EventArgs e)
     {
         if (polling || disposed) return;
+        Interlocked.Exchange(ref changeQueued, 0);
+        timer.Stop();
         polling = true;
         try
         {
+            // Subscribe before reading so a file arriving during the scan cannot be missed.
+            if (watcher is null)
+            {
+                watcher = await Task.Run(Watch);
+                if (disposed) { watcher?.Dispose(); return; }
+            }
             var files = await Task.Run(() => ReadCandidates(folder));
             if (disposed) return;
+            if (files.Length != 0 || watcher is null) timer.Start();
             var ready = readiness.Observe(files, clock.Elapsed);
             if (ready.Length > 0) ready = await Task.Run(() => KeepReadable(folder, ready));
             if (disposed) return;
@@ -46,9 +88,14 @@ internal sealed class InboxMonitor : IDisposable
                 readiness.MarkAttempted(ready, clock.Elapsed);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        { Trace.TraceWarning("Cannot read the inbox: {0}", error.Message); }
+        {
+            Trace.TraceWarning("Cannot read the inbox: {0}", error.Message);
+            if (!disposed) timer.Start();
+        }
         finally { polling = false; }
     }
+
+    private static bool PlainFolder(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
 
     internal static InboxFile[] ReadCandidates(string folder)
     {
@@ -59,7 +106,6 @@ internal sealed class InboxMonitor : IDisposable
             ? Read(processing, staged: true) : Enumerable.Empty<InboxFile>();
         return staged.Concat(Read(folder, staged: false)).ToArray();
 
-        static bool PlainFolder(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
         static IEnumerable<InboxFile> Read(string path, bool staged)
         {
             foreach (var file in new DirectoryInfo(path).EnumerateFiles())
@@ -93,6 +139,7 @@ internal sealed class InboxMonitor : IDisposable
     public void Dispose()
     {
         disposed = true;
+        watcher?.Dispose();
         timer.Stop();
         timer.Tick -= Poll;
     }

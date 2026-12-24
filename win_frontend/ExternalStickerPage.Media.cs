@@ -93,6 +93,7 @@ public partial class ExternalStickerPage
 
     internal void SuspendMedia(bool suspend)
     {
+        if (mediaSuspended == suspend || left) return;
         mediaSuspended = suspend;
         if (suspend)
         {
