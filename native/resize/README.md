@@ -10,7 +10,7 @@ rustup target add --toolchain 1.99.1-x86_64-pc-windows-gnu aarch64-linux-android
 $out = Join-Path $env:TEMP 'suzu-resize'
 $bin = Join-Path $env:ANDROID_NDK_HOME 'toolchains/llvm/prebuilt/windows-x86_64/bin'
 $android = '../../../SuzuEmojy_Android/app/src'
-cargo +1.99.1-x86_64-pc-windows-gnu build --locked --release --target-dir $out
+cargo +1.99.1-x86_64-pc-windows-gnu rustc --locked --release --target-dir $out -- -C opt-level=s -C lto=fat
 if ($LASTEXITCODE) { throw 'Windows build failed' }
 Copy-Item "$out/release/suzu_resize.dll" .
 foreach ($arch in 'aarch64','x86_64') {
