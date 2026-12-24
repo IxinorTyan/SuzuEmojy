@@ -6,13 +6,14 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace SuzuEmojy.Windows.Controls;
 
 // One owned player per preview surface. GIF/APNG stay in-process.
 internal sealed class GifPlayback
 {
-    private PreviewFrames? frames;
+    private FrameSequence? frames;
     private CancellationTokenSource? loading;
     private readonly LibraryCommands? commands;
     private Image? target;
@@ -28,7 +29,8 @@ internal sealed class GifPlayback
     internal bool Play(Image picture, string path, int pixels, Action? ready = null)
     {
         if (Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
-            return PlayGif(picture, () => File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), pixels, ready);
+            return PlayGif(picture, () => File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete),
+                pixels, GifFrameBuffer.LocalFileLimit, ready);
         Stop();
         if (commands is null || !PreviewFrames.CanDecode(path, picture.Source is not null)) return false;
         loading = new();
@@ -64,7 +66,7 @@ internal sealed class GifPlayback
     }
 
     internal bool Play(Image picture, byte[] data, int pixels) =>
-        PlayGif(picture, () => new MemoryStream(data, writable: false), pixels, null);
+        PlayGif(picture, () => new MemoryStream(data, writable: false), pixels, StickerPreviewMedia.AnimationLimit, null);
 
     internal void Play(Image picture, PreviewFrames decoded)
     {
@@ -72,7 +74,7 @@ internal sealed class GifPlayback
         Attach(picture, decoded);
     }
 
-    private void Attach(Image picture, PreviewFrames decoded)
+    private void Attach(Image picture, FrameSequence decoded)
     {
         frames = decoded;
         target = picture;
@@ -86,25 +88,37 @@ internal sealed class GifPlayback
         }
     }
 
-    private bool PlayGif(Image picture, Func<Stream> open, int pixels, Action? ready)
+    private bool PlayGif(Image picture, Func<Stream> open, int pixels, int limit, Action? ready)
     {
         Stop();
         loading = new();
-        _ = LoadGif(picture, open, pixels, loading, ready);
+        _ = LoadGif(picture, open, pixels, limit, loading, ready);
         return true;
     }
 
-    private async Task LoadGif(Image picture, Func<Stream> open, int pixels, CancellationTokenSource request, Action? ready)
+    private async Task LoadGif(Image picture, Func<Stream> open, int pixels, int limit, CancellationTokenSource request, Action? ready)
     {
-        try
+        var token = request.Token;
+        Task Present(GifFrameBuffer decoded) => picture.Dispatcher.InvokeAsync(() =>
         {
-            var decoded = await Task.Run(() => GifPreview.DecodeFrames(open(), pixels, request.Token), request.Token);
-            if (decoded is null || !ReferenceEquals(request, loading) || request.IsCancellationRequested) return;
+            if (request != loading) return;
             Attach(picture, decoded);
             ready?.Invoke();
+        }, DispatcherPriority.Normal, token).Task;
+
+        try
+        {
+            await Task.Run(async () =>
+            {
+                using var source = open();
+                if (source.Length <= limit) await GifFrameBuffer.Decode(source, pixels, Present, token);
+            }, token);
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or ArgumentException or UnauthorizedAccessException
-            or ExternalException or NotSupportedException or InvalidOperationException) { }
+            or ExternalException or NotSupportedException or InvalidOperationException)
+        {
+            if (request == loading) Stop();
+        }
         finally
         {
             if (ReferenceEquals(request, loading)) loading = null;
@@ -123,10 +137,12 @@ internal sealed class GifPlayback
         // latest due frame instead of adding dispatcher latency to every frame.
         for (int n = 0; n < 8 && now >= due; n++)
         {
-            if (!decoded.Advance()) { Unsubscribe(); break; }
+            var step = decoded.Step();
+            if (step == FrameStep.Ended) { Unsubscribe(); break; }
+            if (step == FrameStep.Waiting) { due = now; break; }
             due += decoded.Delay.TotalMilliseconds;
+            if (n == 7 && now >= due) due = now + decoded.Delay.TotalMilliseconds;
         }
-        if (now >= due) due = now + decoded.Delay.TotalMilliseconds;
         target.Source = decoded.Current;
     }
 

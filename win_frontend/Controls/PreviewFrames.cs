@@ -6,12 +6,23 @@ using System.Windows.Media.Imaging;
 
 namespace SuzuEmojy.Windows.Controls;
 
-internal sealed class PreviewFrames(BitmapSource[] frames, int[] delays, int plays)
+internal enum FrameStep { Advanced, Waiting, Ended }
+
+internal abstract class FrameSequence
+{
+    internal abstract bool HasMotion { get; }
+    internal abstract ImageSource Current { get; }
+    internal abstract TimeSpan Delay { get; }
+    internal abstract FrameStep Step();
+}
+
+internal sealed class PreviewFrames(BitmapSource[] frames, int[] delays, int plays) : FrameSequence
 {
     private int position, completed;
-    internal bool HasMotion => frames.Length > 1;
-    internal ImageSource Current => frames[position];
-    internal TimeSpan Delay => TimeSpan.FromMilliseconds(Math.Max(10, delays[position]));
+    internal override bool HasMotion => frames.Length > 1;
+    internal override ImageSource Current => frames[position];
+    internal override TimeSpan Delay => TimeSpan.FromMilliseconds(Math.Max(10, delays[position]));
+    internal override FrameStep Step() => Advance() ? FrameStep.Advanced : FrameStep.Ended;
 
     internal bool Advance()
     {

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SuzuEmojy.Windows;
+using SuzuEmojy.Windows.Controls;
 using SuzuEmojy.Windows.Desktop;
 
 internal static class NativeMediaTests
@@ -14,6 +15,7 @@ internal static class NativeMediaTests
     {
         var data = Directory.CreateDirectory(Path.Combine(output, $"原生媒体-{Guid.NewGuid():N}")).FullName;
         var command = new LibraryCommands(Path.Combine(data, "missing-backend"), data);
+        await CheckGifPlayback();
         var origin = Path.Combine(data, "当前图片.png");
         const int side = 256;
         var pixels = new byte[side * side * 4];
@@ -77,6 +79,59 @@ internal static class NativeMediaTests
         Require(cleared.Snapshot!.Wallpaper is null && !File.Exists(asset.Path) && File.Exists(origin) && File.Exists(newOrigin),
             "Clearing a wallpaper must remove only the managed copy.");
 
+    }
+
+    private static async Task CheckGifPlayback()
+    {
+        // Two different local palettes, 1 and 15 centiseconds. Repeat the pair
+        // on a large logical canvas so the four frames cannot all be cached.
+        byte[] pair = Convert.FromBase64String("R0lGODlhBgAFAIEAAMg8tAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACQAAACwAAAAABgAFAAAIDAABCBxIsKDBgwIDAgAh+QQBDwABACwAAAAABgAFAIEoZCgAAAAAAAAAAAAIDAABCBxIsKDBgwIDAgA7");
+        pair[48] = 1;
+        GifFrameBuffer? cached = null;
+        await GifFrameBuffer.Decode(new MemoryStream(pair), 320, frames =>
+        {
+            cached = frames;
+            return Task.CompletedTask;
+        }, CancellationToken.None);
+        var first = cached!.Current;
+        Require(cached.Delay.TotalMilliseconds == 10 && cached.Step() == FrameStep.Advanced &&
+            cached.Delay.TotalMilliseconds == 150 && cached.Step() == FrameStep.Advanced && cached.Current == first,
+            "The cached GIF must reuse its first frame without rounding 10 ms delays.");
+
+        byte[] large = [.. pair.Take(44), .. pair.Skip(44).Take(pair.Length - 45), .. pair.Skip(44)];
+        large[6] = large[8] = 0;
+        large[7] = large[9] = 4; // 1024 x 1024
+        large[41] = 1; // play twice
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        GifFrameBuffer? streaming = null;
+        var producer = GifFrameBuffer.Decode(new MemoryStream(large), 1024, frames =>
+        {
+            streaming = frames;
+            Require(frames.Step() == FrameStep.Advanced && frames.Step() == FrameStep.Waiting,
+                "Playback must start after two frames and hold the second while decoding.");
+            return Task.CompletedTask;
+        }, timeout.Token);
+        for (int i = 1; i < 8; i++)
+        {
+            var image = (BitmapSource)streaming!.Current;
+            var pixel = new byte[4];
+            image.CopyPixels(new System.Windows.Int32Rect(0, 0, 1, 1), pixel, 4, 0);
+            Require(image.PixelWidth == 1024 && image.PixelHeight == 1024 && pixel[2] == (i % 2 == 0 ? 200 : 40),
+                "Streaming lost the logical canvas, palette or loop order.");
+            FrameStep step;
+            while ((step = streaming.Step()) == FrameStep.Waiting) await Task.Delay(1, timeout.Token);
+            Require(step == (i == 7 ? FrameStep.Ended : FrameStep.Advanced), "GIF finite repeat count changed.");
+        }
+        await producer;
+
+        large[41] = 0;
+        using var source = new MemoryStream(large);
+        var waiting = GifFrameBuffer.Decode(source, 1024, _ => Task.CompletedTask, timeout.Token);
+        Require(!waiting.IsCompleted, "A looping producer must pause at the buffer limit.");
+        timeout.Cancel();
+        try { await waiting; }
+        catch (OperationCanceledException) { }
+        Require(waiting.IsCanceled && !source.CanRead, "Cancelling a full queue must close the decoder and stream.");
     }
 
     private static void Save(string path, BitmapEncoder encoder, int width, int height, byte[] pixels, BitmapMetadata? metadata = null)

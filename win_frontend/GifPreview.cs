@@ -19,9 +19,23 @@ internal sealed class GifPreview : IDisposable
     private readonly Drawing.Bitmap pixels;
     private readonly byte[]? delays;
     private int remaining, frame;
-    private readonly int plays;
+    internal int Plays { get; }
     internal int FrameCount { get; }
-    internal WriteableBitmap Bitmap { get; }
+    internal int FrameBytes => pixels.Width * pixels.Height * 4;
+    internal const int PixelBudget = 16_000_000;
+    private WriteableBitmap? bitmap;
+    internal WriteableBitmap Bitmap
+    {
+        get
+        {
+            if (bitmap is null)
+            {
+                bitmap = new WriteableBitmap(pixels.Width, pixels.Height, 96, 96, PixelFormats.Pbgra32, null);
+                UpdatePixels();
+            }
+            return bitmap;
+        }
+    }
 
     private GifPreview(Stream source, Drawing.Image gif, int frameCount, int maxSide)
     {
@@ -31,23 +45,20 @@ internal sealed class GifPreview : IDisposable
         delays = Property(gif, 0x5100);
         var loop = Property(gif, 0x5101);
         remaining = loop is { Length: >= 2 } ? BitConverter.ToUInt16(loop, 0) : -1;
-        plays = remaining == 0 ? 0 : Math.Max(1, remaining + 1);
+        Plays = remaining == 0 ? 0 : Math.Max(1, remaining + 1);
         if (remaining == 0) remaining = int.MaxValue;
 
         double scale = Math.Min(1.0, (double)maxSide / Math.Max(gif.Width, gif.Height));
         int width = Math.Max(1, (int)(gif.Width * scale));
         int height = Math.Max(1, (int)(gif.Height * scale));
-        Bitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Pbgra32, null);
         pixels = new Drawing.Bitmap(width, height, PixelFormat);
-        try { UpdatePixels(); }
-        catch { pixels.Dispose(); throw; }
     }
 
     internal static GifPreview? Open(string path, int maxSide) =>
         Open(File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), maxSide);
 
     // Owns the stream, including the no-animation and invalid-data paths.
-    internal static GifPreview? Open(Stream source, int maxSide, bool bounded = false)
+    internal static GifPreview? Open(Stream source, int maxSide, int bufferedFrames = 0)
     {
         Drawing.Image? gif = null;
         var keep = false;
@@ -58,10 +69,12 @@ internal sealed class GifPreview : IDisposable
                 return null;
             var frames = gif.GetFrameCount(DrawingImaging.FrameDimension.Time);
             if (frames < 2) return null;
-            if (bounded)
+            if (bufferedFrames > 0)
             {
                 if (frames > 1200 || (long)gif.Width * gif.Height * frames > 160_000_000) return null;
-                maxSide = Math.Min(maxSide, (int)Math.Sqrt(4_000_000 / frames));
+                int retained = Math.Min(bufferedFrames, frames);
+                double scale = Math.Sqrt(PixelBudget / (4d * retained * gif.Width * gif.Height));
+                if (scale < 1) maxSide = Math.Min(maxSide, (int)(Math.Max(gif.Width, gif.Height) * scale));
             }
             var preview = new GifPreview(source, gif, frames, maxSide);
             keep = true;
@@ -76,8 +89,7 @@ internal sealed class GifPreview : IDisposable
     private static byte[]? Property(Drawing.Image image, int id) =>
         Array.IndexOf(image.PropertyIdList, id) < 0 ? null : image.GetPropertyItem(id)?.Value;
 
-    internal TimeSpan Delay => TimeSpan.FromMilliseconds(delays is { } samples && frame < samples.Length / 4
-        ? Math.Max(20, 10.0 * BitConverter.ToUInt32(samples, frame * 4)) : 100);
+    internal TimeSpan Delay => TimeSpan.FromMilliseconds(DelayMs);
 
     // Decode/composite off the dispatcher, detach frame pixels and spend at
     // most 16 MB on each preview regardless of frame count or requested size.
@@ -86,25 +98,27 @@ internal sealed class GifPreview : IDisposable
         using var owned = source;
         if (source.Length > StickerPreviewMedia.AnimationLimit) return null;
         token.ThrowIfCancellationRequested();
-        using var decoded = Open(source, maxSide, bounded: true);
+        using var decoded = Open(source, maxSide, bufferedFrames: int.MaxValue);
         if (decoded is null) return null;
-        var bitmap = decoded.Bitmap;
-        int w = bitmap.PixelWidth, h = bitmap.PixelHeight, stride = w * 4;
-        var pixels = new byte[stride * h];
         var frames = new BitmapSource[decoded.FrameCount];
         var times = new int[frames.Length];
         for (int i = 0; i < frames.Length; i++)
         {
             token.ThrowIfCancellationRequested();
-            bitmap.CopyPixels(pixels, stride, 0);
-            var frame = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, stride);
-            frame.Freeze();
-            frames[i] = frame;
-            uint ticks = decoded.delays is { } delays && i < delays.Length / 4 ? BitConverter.ToUInt32(delays, i * 4) : 0;
-            times[i] = ticks is > 0 and <= ushort.MaxValue ? (int)ticks * 10 : 100;
+            frames[i] = decoded.Snapshot();
+            times[i] = decoded.DelayMs;
             if (i + 1 < frames.Length) decoded.Advance();
         }
-        return new(frames, times, decoded.plays);
+        return new(frames, times, decoded.Plays);
+    }
+
+    internal int DelayMs
+    {
+        get
+        {
+            uint ticks = delays is { } samples && frame < samples.Length / 4 ? BitConverter.ToUInt32(samples, frame * 4) : 0;
+            return ticks is > 0 and <= ushort.MaxValue ? (int)ticks * 10 : 100;
+        }
     }
 
     internal int SimilarityDelay(int index)
@@ -124,7 +138,7 @@ internal sealed class GifPreview : IDisposable
         }
         frame = next;
         gif.SelectActiveFrame(DrawingImaging.FrameDimension.Time, frame);
-        UpdatePixels();
+        if (bitmap is not null) UpdatePixels();
         return true;
     }
 
@@ -175,14 +189,33 @@ internal sealed class GifPreview : IDisposable
         }
     }
 
-    private void UpdatePixels()
+    private DrawingImaging.BitmapData LockFrame()
     {
         DrawFrame(gif, pixels);
-        var data = pixels.LockBits(new Drawing.Rectangle(0, 0, pixels.Width, pixels.Height),
+        return pixels.LockBits(new Drawing.Rectangle(0, 0, pixels.Width, pixels.Height),
             DrawingImaging.ImageLockMode.ReadOnly, PixelFormat);
+    }
+
+    // Copy directly from the composited GDI frame; no dispatcher-bound intermediate.
+    internal BitmapSource Snapshot()
+    {
+        var data = LockFrame();
         try
         {
-            Bitmap.WritePixels(new Int32Rect(0, 0, pixels.Width, pixels.Height),
+            var result = BitmapSource.Create(data.Width, data.Height, 96, 96, PixelFormats.Pbgra32,
+                null, data.Scan0, data.Stride * data.Height, data.Stride);
+            result.Freeze();
+            return result;
+        }
+        finally { pixels.UnlockBits(data); }
+    }
+
+    private void UpdatePixels()
+    {
+        var data = LockFrame();
+        try
+        {
+            bitmap!.WritePixels(new Int32Rect(0, 0, pixels.Width, pixels.Height),
                 data.Scan0, data.Stride * data.Height, data.Stride);
         }
         finally { pixels.UnlockBits(data); }
