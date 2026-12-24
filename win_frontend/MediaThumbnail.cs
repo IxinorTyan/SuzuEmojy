@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +12,17 @@ internal readonly record struct ImageDetails(int Width, int Height, long Bytes)
     internal static ImageDetails Read(string path, CancellationToken token)
     {
         using var stream = File.OpenRead(path);
+        // Library-wide filtering only needs the PNG IHDR or GIF logical canvas.
+        var header = new byte[24];
+        var bytes = header.AsSpan(0, stream.Read(header, 0, header.Length));
+        if (bytes.Length == 24 && bytes[0] == 0x89 && bytes.Slice(1, 7).SequenceEqual("PNG\r\n\x1a\n"u8) &&
+            bytes.Slice(12, 4).SequenceEqual("IHDR"u8))
+            return new(BinaryPrimitives.ReadInt32BigEndian(bytes.Slice(16)),
+                BinaryPrimitives.ReadInt32BigEndian(bytes.Slice(20)), stream.Length);
+        if (bytes.Length >= 13 && (bytes.StartsWith("GIF87a"u8) || bytes.StartsWith("GIF89a"u8)))
+            return new(BinaryPrimitives.ReadUInt16LittleEndian(bytes.Slice(6)),
+                BinaryPrimitives.ReadUInt16LittleEndian(bytes.Slice(8)), stream.Length);
+        stream.Position = 0;
         if (NativeWebp.Available && NativeWebp.IsWebp(stream) && NativeWebp.Dimensions(stream, token) is { } webp)
             return new(webp.Width, webp.Height, stream.Length);
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);

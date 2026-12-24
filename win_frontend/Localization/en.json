@@ -1,4 +1,9 @@
 {
+  "图片工具": "Image tools",
+  "最长边": "Longest edge",
+  "最小边长": "Minimum edge length",
+  "最大边长": "Maximum edge length",
+  "调整所选": "Resize selected",
   "调整图片尺寸": "Resize images",
   "导入最大边长": "Maximum edge on import",
   "最大边长（1–{0} px）": "Longest edge (1–{0} px)",

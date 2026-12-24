@@ -16,6 +16,7 @@ internal static class FluentGlyph
         ["add"] = "M8,1 V15 M1,8 H15",
         ["tiles"] = "M1,1 H8 V7 H1 Z M11,1 H15 V7 H11 Z M1,10 H5 V15 H1 Z M8,10 H15 V15 H8 Z",
         ["filter"] = "M1,2 H15 L10,8 V14 L6,12 V8 Z",
+        ["tools"] = "M5,5 V3 Q5,2 6,2 H10 Q11,2 11,3 V5 M2,5 H14 Q15,5 15,6 V13 Q15,14 14,14 H2 Q1,14 1,13 V6 Q1,5 2,5 M1,9 H15 M5,8 V10 M11,8 V10",
         ["search"] = "M7,1 A5,5 0 1 0 7,11 A5,5 0 1 0 7,1 M11,10 L15,15",
         ["share"] = "M8,4 H3 Q1,4 1,6 V13 Q1,15 3,15 H12 Q14,15 14,13 V10 M4,12 C4,7 7,6 10,6 V2 L15,7 10,11 V8 C8,8 6,9 4,12",
         ["external-link"] = "M9,2 H14 V7 M14,2 L7,9 M7,4 H2 V14 H12 V9",

@@ -61,6 +61,7 @@ internal sealed class VirtualGallery : IDisposable
     internal int CardSize => size;
     internal int LoadedThumbnails => live.Values.Count(card => card.Thumbnail.Source is not null);
     internal int ActiveCards => live.Count;
+    internal Func<Sticker, string>? Caption { get; init; }
 
     private sealed class Card(Sticker item, Button button, Border surface, TextBlock mark, Image thumbnail)
     {
@@ -432,6 +433,18 @@ internal sealed class VirtualGallery : IDisposable
             });
         }
         content.Children.Add(badge);
+        if (Caption is not null)
+        {
+            content.RowDefinitions.Add(new RowDefinition());
+            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var label = new TextBlock {
+                Text = Caption(item), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "Hint");
+            Grid.SetRow(label, 1);
+            content.Children.Add(label);
+        }
         var frame = new Border { CornerRadius = new CornerRadius(8), Child = content };
         var button = new Button {
             Width = size, Height = size, Cursor = Cursors.Hand, Content = frame,

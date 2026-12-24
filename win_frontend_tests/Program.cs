@@ -1540,6 +1540,7 @@ internal static class Program
 
     private static async Task CheckSimilarityPage(LibrarySnapshot fixture, string repo, string output)
     {
+        await CheckResizePage(repo, output);
         var data = Path.Combine(output, $"similarity-fixture-{Guid.NewGuid():N}");
         var images = Directory.CreateDirectory(Path.Combine(data, "images")).FullName;
         var still = fixture.Images.First(item => item.Name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)).Path;
@@ -1563,8 +1564,7 @@ internal static class Program
         }
         try
         {
-            var tool = window.Toolbar.Children.OfType<Button>().Single(button => Equals(button.ToolTip, "感知哈希去重"));
-            Click(tool);
+            OpenImageTool(window, "感知哈希去重");
             Layout(window);
             Require(window.Pages.Page is SimilarityPage && !window.OnGalleryPage && window.Caption.Visibility == Visibility.Visible,
                 "Similarity must occupy the same full-window host as settings.");
@@ -1902,8 +1902,7 @@ internal static class Program
             SavePng(popupRoot, (int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height),
                 Path.Combine(output, "wpf-category-submenu.png"));
 
-            var tool = window.Toolbar.Children.OfType<Button>().Single(button => Equals(button.ToolTip, "感知哈希去重"));
-            tool.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            OpenImageTool(window, "感知哈希去重");
             Layout(window);
             var page = (SimilarityPage)window.Pages.Page!;
             var scope = page.Options.Children.OfType<FluentChoice>().Single(choice => choice.Value == "");
@@ -2848,6 +2847,66 @@ internal static class Program
         finally { window.Close(); }
     }
 
+    private static void OpenImageTool(MainWindow window, string name)
+    {
+        var tool = window.Toolbar.Children.OfType<Button>().Single(button => Equals(button.ToolTip, "图片工具"));
+        tool.ContextMenu.Items.OfType<MenuItem>().Single(row => Equals(row.Header, name))
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    }
+
+    private static async Task CheckResizePage(string repo, string output)
+    {
+        var data = Path.Combine(output, $"resize-page-{Guid.NewGuid():N}");
+        var images = Directory.CreateDirectory(Path.Combine(data, "images")).FullName;
+        string Picture(string name) => Path.Combine(images, name + ".png");
+        LibraryRefurbishTests.SavePicture(Picture("wide"), 600, 300);
+        LibraryRefurbishTests.SavePicture(Picture("tall"), 240, 480);
+        LibraryRefurbishTests.SavePicture(Picture("other"), 600, 300);
+        LibraryRefurbishTests.SavePicture(Picture("small"), 96, 96);
+        File.WriteAllText(Path.Combine(data, "categories.json"), """{"测试":["wide.png","tall.png","small.png"]}""");
+        var window = new MainWindow(await LibrarySnapshot.ReadAsync(data), true, new LibraryCommands(repo, data));
+        try
+        {
+            Layout(window);
+            OpenImageTool(window, "调整图片尺寸");
+            var page = (ResizePage)window.Pages.Page!;
+            async Task WaitForCount(int count)
+            {
+                var timer = Stopwatch.StartNew();
+                do
+                {
+                    Layout(window);
+                    await Task.Delay(20);
+                    if (!window.LibraryBusy && page.Results.Children.Count == count) return;
+                } while (timer.Elapsed < TimeSpan.FromSeconds(8));
+                throw new InvalidOperationException("Resize results did not settle: " + page.Status.Text);
+            }
+            await WaitForCount(4);
+            page.SelectAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var scope = page.Filters.Children.OfType<FluentChoice>().Single();
+            scope.ContextMenu.Items.OfType<MenuItem>().Single(row => Equals(row.Header, "测试"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            page.Minimum.Text = "480";
+            page.Maximum.Text = "600";
+            await WaitForCount(2);
+            page.Target.Text = "721";
+            Require(!page.Apply.IsEnabled, "The batch tool cannot exceed the hard cap.");
+            page.Target.Text = "240";
+            Require(page.Apply.IsEnabled, "Both inclusive boundaries must remain selected.");
+            page.Apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitForCount(0);
+            Require(LibraryRefurbishTests.PixelSize(Picture("wide")) == (240, 120) &&
+                LibraryRefurbishTests.PixelSize(Picture("tall")) == (120, 240) &&
+                LibraryRefurbishTests.PixelSize(Picture("other")) == (600, 300) &&
+                LibraryRefurbishTests.PixelSize(Picture("small")) == (96, 96),
+                "Resize must process only selected matches, using the longest edge in either orientation.");
+            page.Reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitForCount(4);
+            Require(!page.Apply.IsEnabled && window.ShowGalleryPage(), "The tool must clear completed selections and return to the gallery.");
+        }
+        finally { window.Close(); }
+    }
+
     private static async Task CheckLibraryCommands(LibrarySnapshot fixture, string repo, string output)
     {
         var data = Path.Combine(output, $"command-fixture-{Guid.NewGuid():N}");
@@ -2859,7 +2918,7 @@ internal static class Program
         {
             Layout(window);
             Require(window.Toolbar.Children.OfType<Button>().Where(button => Equals(button.ToolTip, "设置") ||
-                Equals(button.ToolTip, "导入导出") || Equals(button.ToolTip, "感知哈希去重")).Count(button => button.IsEnabled) == 3,
+                Equals(button.ToolTip, "导入导出") || Equals(button.ToolTip, "图片工具")).Count(button => button.IsEnabled) == 3,
                 "Library settings, exchange and similarity should have enabled entry points.");
             var original = fixture.Images[0].Path;
             var single = window.ImportFiles([original], "中文分类");

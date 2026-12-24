@@ -496,18 +496,30 @@ public partial class MainWindow
     {
         int limit = int.Parse(ResizeSide.Text);
         var paths = selected.Select(item => item.Path).ToArray();
+        if (await ResizeSelected(paths, limit, ResizeDefault.IsChecked == true) is not null) CloseResize();
+    }
+
+    private void ShowResizePage()
+    {
+        if (!OnGalleryPage || LibraryBusy || commands is null) return;
+        var page = new ResizePage(library, MenuPalette, preview, ResizeSelected, offscreen);
+        OpenPage(new(UiLanguage.T("调整图片尺寸"), page, Leave: page.Leave, Work: galleryWork), imageToolsButton);
+    }
+
+    private async Task<LibrarySnapshot?> ResizeSelected(string[] paths, int limit, bool save)
+    {
         var title = UiLanguage.T("调整图片尺寸");
         var result = await RunAction(new("resize", paths, Limit: limit), title, preserveGallery: true, inlineErrors: true,
-            activity: paths.Length > 1 ? (title, SelectionCount.Text) : null);
-        if (result is null) return;
+            activity: paths.Length > 1 ? (title, UiLanguage.F("已选择 {0} 项", paths.Length)) : null);
+        if (result is null) return null;
         if (result.Failed > 0)
             ReportIssue(title, string.Join(Environment.NewLine, result.Warnings!), MessageBoxImage.Warning, inline: true);
-        if (ResizeDefault.IsChecked == true && result.Failed == 0)
+        if (save && result.Failed == 0)
         {
             settingsPage = null;
             SaveSettings(new() { [ImportImageSize.Setting] = limit });
         }
-        CloseResize();
+        return library;
     }
 
     private FluentMenu CardMenu(Sticker[] items)

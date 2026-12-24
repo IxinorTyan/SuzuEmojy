@@ -20,7 +20,7 @@ public partial class MainWindow : Window
     private readonly PreferenceState preferences;
     private readonly LibraryCommands? commands;
     private readonly bool offscreen;
-    private readonly Button filterButton, settingsButton, multiSelectButton, similarityButton, exchangeButton;
+    private readonly Button filterButton, settingsButton, multiSelectButton, imageToolsButton, exchangeButton;
     private readonly VirtualGallery gallery;
     private readonly PreviewPopup preview;
     private readonly PanelAppearance appearance;
@@ -113,7 +113,12 @@ public partial class MainWindow : Window
         multiSelectButton.Visibility =
             library.Flag("show_multi_select_button", true) ? Visibility.Visible : Visibility.Collapsed;
         filterButton = AddTool("filter", UiLanguage.T("筛选"), null, active: true);
-        similarityButton = AddTool("search", UiLanguage.T("感知哈希去重"), commands is null ? null : ShowSimilarity);
+        imageToolsButton = AddTool("tools", UiLanguage.T("图片工具"), null, active: commands is not null);
+        var tools = new FluentMenu(MenuPalette) { PlacementTarget = imageToolsButton };
+        tools.AddItem(UiLanguage.T("感知哈希去重"), ShowSimilarity);
+        tools.AddItem(UiLanguage.T("调整图片尺寸"), ShowResizePage);
+        imageToolsButton.ContextMenu = tools;
+        imageToolsButton.Click += (_, _) => tools.IsOpen = true;
         exchangeButton = AddTool("share", UiLanguage.T("导入导出"), commands is null ? null : ShowExchange);
         settingsButton = AddTool("settings", UiLanguage.T("设置"), commands is null ? null : ShowSettings);
         settingsButton.Visibility =
