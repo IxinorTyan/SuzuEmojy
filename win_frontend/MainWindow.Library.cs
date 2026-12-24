@@ -212,6 +212,7 @@ public partial class MainWindow
     internal void AcceptRefurbishedLibrary(LibrarySnapshot snapshot)
     {
         gallery.InvalidateThumbnails();
+        ImagesResized?.Invoke();
         AcceptSnapshot(snapshot, null, updateSettings: false, preserveSelection: true);
     }
 

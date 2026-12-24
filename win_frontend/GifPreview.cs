@@ -153,7 +153,7 @@ internal sealed class GifPreview : IDisposable
         var (width, height, _) = ImageDetails.Read(source, decoder);
         var (w, h) = ImportImageSize.Target(width, height, limit);
         if ((w, h) == (width, height)) return null;
-        if (!LegacyAnimatedGif.Available) throw new NotSupportedException("suzu-legacy-palette.dll");
+        if (!LegacyAnimatedGif.Available) throw new FileNotFoundException("suzu-legacy-palette.dll");
         // GDI+ invents a repeat count of 1 when no loop extension exists.
         var metadata = decoder.Metadata as BitmapMetadata;
         int? repeats = metadata?.GetQuery("/appext/application") is byte[] app &&

@@ -11,7 +11,8 @@ namespace SuzuEmojy.Windows;
 // The receipt is published only after the images and indexes have switched.
 internal static class StartupLibraryRefurbish
 {
-    internal const string Receipt = ".windows-library-refurbish-v1";
+    private const string PreviousReceipt = ".windows-library-refurbish-v1";
+    internal const string Receipt = ".windows-library-refurbish-v2";
     private const string Journal = Receipt + ".journal";
     private static readonly string[] Payload =
         [.. LibraryRefurbish.Databases, .. LibraryRefurbish.Mirrors, "images", LibraryRefurbish.ReportFile];
@@ -23,9 +24,16 @@ internal static class StartupLibraryRefurbish
 
     internal static void Recover(string data)
     {
-        if (!File.Exists(Path.Combine(data, Journal))) return;
+        Recover(data, PreviousReceipt);
+        Recover(data, Receipt);
+    }
+
+    private static void Recover(string data, string marker)
+    {
+        var journalName = marker + ".journal";
+        if (!File.Exists(Path.Combine(data, journalName))) return;
         var root = RuntimePrimitives.ExistingPath(Path.GetFullPath(data));
-        var journal = Path.Combine(root, Journal);
+        var journal = Path.Combine(root, journalName);
         RuntimePrimitives.EnsureNotReparse(journal);
         var pending = JsonSerializer.Deserialize<Pending>(File.ReadAllText(journal));
         if (pending is null || pending.Id == Guid.Empty || pending.Install is null ||
@@ -36,7 +44,7 @@ internal static class StartupLibraryRefurbish
         var original = Path.Combine(work, "original");
         RuntimePrimitives.EnsureNotReparse(next);
         RuntimePrimitives.EnsureNotReparse(original);
-        var receipt = Path.Combine(root, Receipt);
+        var receipt = Path.Combine(root, marker);
         RuntimePrimitives.EnsureNotReparse(receipt);
         bool committed = File.Exists(receipt);
         if (!committed)
@@ -66,7 +74,9 @@ internal static class StartupLibraryRefurbish
             var root = RuntimePrimitives.ExistingPath(Directory.CreateDirectory(data).FullName);
             var images = Path.Combine(root, "images");
             RuntimePrimitives.EnsureNotReparse(images);
-            if (!Directory.Exists(images) || !LibrarySnapshotReader.ImageFiles(root, token).Any())
+            var files = LibrarySnapshotReader.ImageFiles(root, token);
+            bool gifOnly = File.Exists(Path.Combine(root, PreviousReceipt));
+            if (files.Count == 0 || (gifOnly && !files.Any(file => NeedsGifResize(file.Path))))
             {
                 WriteReceipt(root, token);
                 return false;
@@ -84,11 +94,20 @@ internal static class StartupLibraryRefurbish
             journaled = true;
             var next = Directory.CreateDirectory(Path.Combine(work, "next")).FullName;
             var original = Directory.CreateDirectory(Path.Combine(work, "original")).FullName;
-            var report = LibraryRefurbish.Build(root, next, token, standalone: false);
+            var report = LibraryRefurbish.Build(root, next, token, standalone: false, gifOnly: gifOnly);
             var pending = new Pending(id, Payload.Where(name => Exists(Path.Combine(next, name))).ToArray());
             foreach (var name in Slots) RuntimePrimitives.EnsureNotReparse(Path.Combine(root, name));
             if (publish is null) Install();
             else publish(Path.Combine(original, "images"), report, Install);
+
+            bool NeedsGifResize(string path)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)) return false;
+                RuntimePrimitives.EnsureNotReparse(path);
+                using var input = File.OpenRead(path);
+                return LocalImageImport.OversizedGif(input);
+            }
 
             void Install()
             {
@@ -125,7 +144,7 @@ internal static class StartupLibraryRefurbish
     }
 
     internal static void WriteReceipt(string root, CancellationToken token) =>
-        WriteState(root, Receipt, output => output.WriteByte((byte)'1'), token);
+        WriteState(root, Receipt, output => output.WriteByte((byte)'2'), token);
 
     private static void WriteState(string root, string name, Action<FileStream> write, CancellationToken token, bool overwrite = false)
     {

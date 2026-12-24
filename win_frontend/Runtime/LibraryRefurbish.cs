@@ -68,7 +68,8 @@ internal static class LibraryRefurbish
         return result;
     }
 
-    internal static Report Build(string source, string stage, CancellationToken token, bool standalone, Action<int, int>? progress = null)
+    internal static Report Build(string source, string stage, CancellationToken token, bool standalone, Action<int, int>? progress = null,
+        bool gifOnly = false)
     {
         foreach (var name in Mirrors)
         {
@@ -114,6 +115,7 @@ internal static class LibraryRefurbish
             token.ThrowIfCancellationRequested();
             if (i % 100 == 0) progress?.Invoke(i, files.Count);
             var (path, name) = files[i];
+            if (gifOnly && !name.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)) continue;
             try
             {
                 switch (LocalImageImport.InspectForRefurbish(path, token))
@@ -127,7 +129,6 @@ internal static class LibraryRefurbish
                     unreadable.Add(name);
                     continue;
                 }
-                if (image.SyncKey.StartsWith("f:", StringComparison.Ordinal)) { animations++; continue; }
                 if (synced.Count > 0)
                 {
                     var oldKey = ResourceIdentityV1.TryRead(path, token);
@@ -138,11 +139,12 @@ internal static class LibraryRefurbish
                     }
                 }
                 string newName = name;
-                if (!name.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                var extension = Path.GetExtension(image.Name);
+                if (!name.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
                 {
                     var stem = Path.GetFileNameWithoutExtension(name);
-                    newName = stem + ".png";
-                    for (int suffix = 2; !names.Add(newName); suffix++) newName = $"{stem}_{suffix}.png";
+                    newName = stem + extension;
+                    for (int suffix = 2; !names.Add(newName); suffix++) newName = $"{stem}_{suffix}{extension}";
                     renames.Add(name, newName);
                 }
                 var destination = Path.Combine(images, newName);

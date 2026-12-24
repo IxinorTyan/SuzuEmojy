@@ -11,7 +11,7 @@ using System.Windows.Media.Imaging;
 
 namespace SuzuEmojy.Windows;
 
-// Direct local PNGs and pass-through animated GIFs use the same transaction
+// Direct local PNGs and animated GIFs use the same transaction
 // as v1 ZIP imports; only the byte preparation and UI semantics differ.
 internal static class LocalImageImport
 {
@@ -32,7 +32,7 @@ internal static class LocalImageImport
         var empty = new LibraryResult(0, 0, 0, null, [], null, scan.Stats);
         if (token.IsCancellationRequested) return empty with { Cancelled = 1 };
         if (scan.Items.Length == 0) return empty;
-        var limit = ImportImageSize.Configured(LibrarySnapshotReader.ReadObject(data, "config.json"));
+        var limit = ImportImageSize.Configured(LibrarySnapshotReader.ReadObject(data, "config.json")) ?? ImportImageSize.MaxSide;
         var categoryIds = new Dictionary<string, int>(StringComparer.Ordinal);
         var groups = new List<IngestCategory>();
         var working = Path.Combine(Path.GetTempPath(), $"suzu-native-import-{Guid.NewGuid():N}");
@@ -131,6 +131,15 @@ internal static class LocalImageImport
 
     internal enum RefurbishImage { Unreadable, Animation, WithinLimit, Oversized }
 
+    internal static bool OversizedGif(Stream input)
+    {
+        var header = new byte[10];
+        return input.Read(header, 0, header.Length) == header.Length &&
+            (header.AsSpan().StartsWith("GIF87a"u8) || header.AsSpan().StartsWith("GIF89a"u8)) &&
+            Math.Max(BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(6)),
+                BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(8))) > ImportImageSize.MaxSide;
+    }
+
     internal static RefurbishImage InspectForRefurbish(string original, CancellationToken token)
     {
         var extension = Path.GetExtension(original).ToLowerInvariant();
@@ -139,12 +148,10 @@ internal static class LocalImageImport
         {
             if (extension == ".gif")
             {
-                if (!GifSyncValidation.Check(input, token, maximumFrames: 1))
-                    return GifSyncValidation.Check(input, token) ? RefurbishImage.Animation : RefurbishImage.Unreadable;
-                var canvas = new byte[4];
-                input.Position = 6;
-                if (input.Read(canvas, 0, canvas.Length) != canvas.Length) return RefurbishImage.Unreadable;
-                return Bounds(BinaryPrimitives.ReadUInt16LittleEndian(canvas), BinaryPrimitives.ReadUInt16LittleEndian(canvas.AsSpan(2)));
+                if (OversizedGif(input))
+                    return GifSyncValidation.Check(input, token) ? RefurbishImage.Oversized : RefurbishImage.Unreadable;
+                if (GifSyncValidation.Check(input, token, maximumFrames: 1)) return RefurbishImage.WithinLimit;
+                return GifSyncValidation.Check(input, token) ? RefurbishImage.Animation : RefurbishImage.Unreadable;
             }
             try
             {
@@ -172,7 +179,7 @@ internal static class LocalImageImport
         Prepare(original, staged, [], token, failOnIo: true, oversizedOnly: true);
 
     internal static IngestResource? Prepare(string original, string staged, int[] categories, CancellationToken token,
-        string? ffmpeg = null, bool keepGif = false, bool failOnIo = false, bool oversizedOnly = false, int? limit = null)
+        string? ffmpeg = null, bool keepGif = false, bool failOnIo = false, bool oversizedOnly = false, int limit = ImportImageSize.MaxSide)
     {
         try
         {
@@ -209,7 +216,11 @@ internal static class LocalImageImport
                     needsOriginal = true;
                 }
                 else if (gif.Frames.Count == 0) return null;
-                else if (limit is int side) resizedGif = GifPreview.Resize(input, gif, side, token);
+                else
+                {
+                    resizedGif = GifPreview.Resize(input, gif, limit, token);
+                    if (oversizedOnly && resizedGif is null) return null;
+                }
             }
             using var output = new FileStream(staged, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
             if (animated)
@@ -235,7 +246,7 @@ internal static class LocalImageImport
             {
                 image ??= ResourceIdentityV1.DecodePng(input, token) ?? ResourceIdentityV1.DecodeOtherStill(input, token);
                 if (image is null) return null;
-                var fitted = ImportImageSize.Fit(image, limit ?? ImportImageSize.MaxSide);
+                var fitted = ImportImageSize.Fit(image, limit);
                 if (!ReferenceEquals(fitted, image)) needsOriginal = true;
                 else if (oversizedOnly) return null;
                 image = fitted;

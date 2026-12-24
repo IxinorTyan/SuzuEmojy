@@ -132,7 +132,7 @@ internal static class LibraryRefurbishTests
         await commands.Run(new("tags", paths, Value: "标签"), false);
         var unchanged = File.ReadAllBytes(paths[2]);
         Require(PixelSize(paths[0]) == (720, 360) && File.ReadAllBytes(paths[1]).SequenceEqual(File.ReadAllBytes(gif)),
-            "Without a custom size, preserve animated GIF bytes and cap stills at 720.");
+            "The default 720 limit must preserve smaller animated GIFs byte for byte.");
         try
         {
             await commands.Run(new("resize", paths, Limit: 721), false);
@@ -151,6 +151,7 @@ internal static class LibraryRefurbishTests
             Require(PixelSize(paths[0]) == (64, 32), "A single static image should resize without a GIF encoder.");
             return;
         }
+        CheckDefaultGifLimit(work, gif);
         var result = await commands.Run(new("resize", paths, Limit: 64), true);
         var saved = LibrarySnapshotReader.Read(data, token);
         Require(result.Result is { Count: 2, Skipped: 1, Failed: 0 } && PixelSize(paths[0]) == (64, 32) &&
@@ -172,6 +173,47 @@ internal static class LibraryRefurbishTests
         await fresh.SaveSettings(new Dictionary<string, object> { [ImportImageSize.Setting] = 0 });
         Require(ImportImageSize.Configured((await LibrarySnapshot.ReadAsync(Path.Combine(work, "custom-size"))).Settings) is null,
             "Reset must restore the original import policy.");
+    }
+
+    private static void CheckDefaultGifLimit(string work, string gif)
+    {
+        var token = CancellationToken.None;
+        var old = Path.Combine(work, "gif-upgrade");
+        var images = Directory.CreateDirectory(Path.Combine(old, "images")).FullName;
+        var live = Path.Combine(images, "large.gif");
+        var original = Path.Combine(work, "large.gif");
+        var bytes = File.ReadAllBytes(gif);
+        // Both frames occupy only a small part of the logical canvas.
+        BitConverter.GetBytes((ushort)480).CopyTo(bytes, 6);
+        BitConverter.GetBytes((ushort)960).CopyTo(bytes, 8);
+        File.WriteAllBytes(original, bytes);
+        File.Copy(original, live);
+        File.WriteAllText(Path.Combine(old, ".windows-library-refurbish-v1"), "1");
+        var fresh = Path.Combine(work, "gif-import");
+        Require(LocalImageImport.TryRun(fresh, [original], null, token, null) is { Count: 1 },
+            "Default import must resize an oversized GIF.");
+        var imported = Directory.GetFiles(Path.Combine(fresh, "images"), "*.gif").Single();
+        Require(ImageDetails.Read(imported, token) is { Width: 360, Height: 720 } &&
+            bytes.SequenceEqual(File.ReadAllBytes(original)), "Resize the canvas proportionally without editing the source.");
+        using (var movie = GifPreview.Open(imported, 128))
+            Require(movie is { FrameCount: 2 } && movie.Delay.TotalMilliseconds == 180 && movie.Advance() &&
+                movie.Delay.TotalMilliseconds == 180 && movie.Advance(), "Default import changed GIF timing or looping.");
+        Require(!StartupLibraryRefurbish.RunOnce(old, token, afterInstall: name =>
+            {
+                if (name == "images") throw new IOException("Interrupt GIF upgrade");
+            }) && StartupLibraryRefurbish.NeedsRun(old) && bytes.SequenceEqual(File.ReadAllBytes(live)),
+            "A v1 receipt must not mark an interrupted v2 upgrade as complete.");
+        Require(StartupLibraryRefurbish.RunOnce(old, token) && !StartupLibraryRefurbish.NeedsRun(old) &&
+            File.ReadAllBytes(imported).SequenceEqual(File.ReadAllBytes(live)) &&
+            LocalImageImport.TryRun(old, [original], null, token, null) is { Count: 0, Skipped: 1 },
+            "A v1 library must upgrade once and index the same GIF as ordinary import.");
+        var backup = Directory.GetFiles(Path.Combine(old, "maintenance-backups"), "large.gif", SearchOption.AllDirectories).Single();
+        Require(bytes.SequenceEqual(File.ReadAllBytes(backup)), "The upgraded gallery must retain the original GIF backup.");
+
+        File.WriteAllText(Path.Combine(fresh, ".windows-library-refurbish-v1"), "1");
+        Require(!StartupLibraryRefurbish.RunOnce(fresh, token) && !StartupLibraryRefurbish.NeedsRun(fresh) &&
+            !Directory.Exists(Path.Combine(fresh, "maintenance-backups")),
+            "A v1 library at the 720 boundary must not be copied or re-encoded.");
     }
 
     private static async Task CheckStartup(string source, string wide, string work, Dictionary<string, byte[]> original)
@@ -204,6 +246,8 @@ internal static class LibraryRefurbishTests
             Require(child.ExitCode != 0 && File.Exists(Path.Combine(source, StartupLibraryRefurbish.Receipt + ".journal")) &&
                 PixelSize(wide) == (720, 360), "The worker must be terminated after publishing images, before marking completion.");
         }
+        // The staging layout is unchanged. Simulate an upgrade after a v1 crash.
+        File.Move(receipt + ".journal", Path.Combine(source, ".windows-library-refurbish-v1.journal"));
         StartupLibraryRefurbish.Recover(source);
         Require(!File.Exists(receipt) && featuresBefore.SequenceEqual(File.ReadAllBytes(features)) && File.ReadAllText(report) == "old report" &&
             original.All(item => item.Value.SequenceEqual(File.ReadAllBytes(Path.Combine(source, "images", item.Key)))),

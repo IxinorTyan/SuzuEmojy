@@ -11,7 +11,7 @@ internal static class ImportImageSize
     internal const int MaxSide = 720;
     internal const string Setting = "import_max_side";
 
-    // Zero or absent keeps the original policy: cap stills only, pass animations through.
+    // Zero or absent means no custom limit; ordinary imports still use MaxSide.
     internal static int? Configured(Dictionary<string, JsonElement> settings) =>
         settings.TryGetValue(Setting, out var value) && value.ValueKind == JsonValueKind.Number &&
         value.TryGetInt32(out int side) && side > 0 ? Math.Min(side, MaxSide) : null;
