@@ -138,7 +138,7 @@ public partial class ExternalStickerPage : UserControl
             category = new(palette, (Style)FindResource("FluentChoiceButton"), current ?? "", CategoryOptions(categories));
             Field(Actions, UiLanguage.T("导入到"), category);
             if (askCategory is not null)
-                ButtonIn(Actions, UiLanguage.T("新建分类夹"), () =>
+                ButtonIn(Actions, UiLanguage.T("新建分组"), () =>
                 {
                     if (!busy && !left && cleanup is null && askCategory() is { } name)
                         _ = CreateImportCategory(name);
@@ -223,8 +223,8 @@ public partial class ExternalStickerPage : UserControl
     {
         if (telegram || busy || left || cleanup is not null) return;
         name = name.Trim();
-        await Execute(new("create_category", Value: name), UiLanguage.T("正在新建分类夹…"), LeavePolicy.FinishBeforeLeaving,
-            _ => Status.Text = UiLanguage.F("已新建分类夹：{0}", name), reload: true, target: name);
+        await Execute(new("create_category", Value: name), UiLanguage.T("正在新建分组…"), LeavePolicy.FinishBeforeLeaving,
+            _ => Status.Text = UiLanguage.F("已新建分组：{0}", name), reload: true, target: name);
     }
 
     internal async Task DiscoverInitial()
@@ -374,7 +374,7 @@ public partial class ExternalStickerPage : UserControl
             Regex.IsMatch(id.Split('.')[0].TrimEnd(), @"\A(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)\z",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
         {
-            Status.Text = UiLanguage.T("资源包 ID 不能作为分类夹名称或 ZIP 文件名。");
+            Status.Text = UiLanguage.T("资源包 ID 不能作为分组名称或 ZIP 文件名。");
             return;
         }
         if (chooseFolder(UiLanguage.T("选择资源包保存目录")) is not { } folder) return;
@@ -469,7 +469,7 @@ public partial class ExternalStickerPage : UserControl
         catch (Exception)
         {
             if (!left) Status.Text = command.Action == "create_category"
-                ? UiLanguage.T("新建分类夹失败，请检查名称是否已存在或不合法。") : UiLanguage.T("操作失败，请重试");
+                ? UiLanguage.T("新建分组失败，请检查名称是否已存在或不合法。") : UiLanguage.T("操作失败，请重试");
             if (!left) RecordLog(activity);
         }
         finally

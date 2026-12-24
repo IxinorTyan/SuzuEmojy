@@ -322,7 +322,7 @@ public partial class MainWindow : Window
         string displayName = category.Name switch
         {
             "全部表情" => UiLanguage.T("全部表情"),
-            "新建分类" => UiLanguage.T("新建分类夹"),
+            "新建分类" => UiLanguage.T("新建分组"),
             _ => category.Name
         };
         int size = gridCategories ? CategoryGridSize(library) : library.Number("sidebar_icon_size", 20, 12, 40);

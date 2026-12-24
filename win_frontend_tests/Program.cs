@@ -1858,9 +1858,9 @@ internal static class Program
 
     private static void CheckFluentDialogs(MainWindow window, LibrarySnapshot library, string output)
     {
-        var prompt = FluentDialog.CreateTextInput(window, library, "新建分类夹", "请输入分类夹名称：", "", false,
+        var prompt = FluentDialog.CreateTextInput(window, library, "新建分组", "请输入分组名称：", "", false,
             out var name, out var confirm);
-        var rename = FluentDialog.CreateTextInput(window, library, "重命名", "请输入新的分类夹名称：", "动图", false,
+        var rename = FluentDialog.CreateTextInput(window, library, "重命名", "请输入新的分组名称：", "动图", false,
             out var original, out var renameConfirm);
         var keywords = FluentDialog.CreateTextInput(window, library, "编辑关键词", "关键词", "示例", true,
             out var tag, out var tagConfirm);
@@ -1934,8 +1934,8 @@ internal static class Program
             Require(context.Items.OfType<MenuItem>().Where(row => ((string)row.Header).Contains(categories[0].Name))
                 .Select(row => IconCore(row.Icon)).ToArray() is [Image { Source: not null }, Image { Source: not null }],
                 "Sticker actions naming a folder should carry that folder's image.");
-            var addTo = CategorySubmenu(context, "添加到分类夹");
-            var moveTo = CategorySubmenu(context, "移动到分类夹");
+            var addTo = CategorySubmenu(context, "添加到分组");
+            var moveTo = CategorySubmenu(context, "移动到分组");
             foreach (var branch in new[] { addTo, moveTo })
             {
                 Require(branch.Role == MenuItemRole.SubmenuHeader && branch.Items.OfType<MenuItem>()
@@ -2004,7 +2004,7 @@ internal static class Program
 
             foreach (bool multiple in new[] { false, true })
             {
-                var picker = FluentDialog.CreateCategoryPicker(window, library, multiple ? "导出指定分类夹" : "选择分类夹",
+                var picker = FluentDialog.CreateCategoryPicker(window, library, multiple ? "导出指定分组" : "选择分组",
                     categories, multiple, out var selected);
                 try
                 {
@@ -2081,7 +2081,7 @@ internal static class Program
                     Raise(dropSurface, DragDrop.DragOverEvent, drag) == DragDropEffects.Copy,
                     "A thumbnail drag must be accepted immediately over real list rows and icon tiles.");
                 Require(Raise(Find("全部表情"), DragDrop.DragOverEvent, drag) == DragDropEffects.None &&
-                    Raise(Find("新建分类夹"), DragDrop.DropEvent, drag) == DragDropEffects.None &&
+                    Raise(Find("新建分组"), DragDrop.DropEvent, drag) == DragDropEffects.None &&
                     Raise(window.GalleryPage, DragDrop.DropEvent, drag) == DragDropEffects.None &&
                     window.GalleryNotice.Visibility == Visibility.Collapsed,
                     "Internal drops elsewhere must not fall through to the file importer or show success.");
@@ -2211,10 +2211,10 @@ internal static class Program
                 await Drop(window.SidebarScroll, folderGap, folderDrag,
                     DragDropEffects.Move, window.SidebarInsertionLayer, vertical: grid,
                     () => Sidebar().Children.OfType<Button>().Select(button => button.ToolTip).SequenceEqual(
-                        new object[] { "全部表情", category, "动图", "收藏", "新建分类夹" }));
+                        new object[] { "全部表情", category, "动图", "收藏", "新建分组" }));
                 CheckMotion(movingFolder);
                 Require(Sidebar().Children.OfType<Button>().Select(button => button.ToolTip).SequenceEqual(
-                        new object[] { "全部表情", category, "动图", "收藏", "新建分类夹" }) &&
+                        new object[] { "全部表情", category, "动图", "收藏", "新建分组" }) &&
                     (await LibrarySnapshot.ReadAsync(data)).Categories.Select(item => item.Name).SequenceEqual([category, "动图", "收藏"]) &&
                     Selector.GetIsSelected(CategoryButton(category)) && ReferenceEquals(movingFolder, CategoryButton("收藏")),
                     "A quiet folder reorder must persist, retain the selected folder, and reuse its controls.");
@@ -2369,7 +2369,7 @@ internal static class Program
                     try
                     {
                         var menu = window.Gallery.ContextMenuFor!(window.Gallery.Items[0])!;
-                        CategorySubmenu(menu, "移动到分类夹").Items.OfType<MenuItem>().Single(item => Equals(item.Header, "动图"))
+                        CategorySubmenu(menu, "移动到分组").Items.OfType<MenuItem>().Single(item => Equals(item.Header, "动图"))
                             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                         Require(window.LibraryBusy && window.Gallery.Items.Count == before.Length - 1,
                             "A pending move must start optimistically even if the writer later rejects it.");
@@ -2401,7 +2401,7 @@ internal static class Program
                         using var writerLock = WindowsSqlite.OpenForWrite(Path.Combine(data, "categories.db"));
                         writerLock.Execute("BEGIN IMMEDIATE", CancellationToken.None);
                         var menu = window.Gallery.ContextMenuFor!(moved[0])!;
-                        CategorySubmenu(menu, "移动到分类夹").Items.OfType<MenuItem>().Single(item => Equals(item.Header, "动图"))
+                        CategorySubmenu(menu, "移动到分组").Items.OfType<MenuItem>().Single(item => Equals(item.Header, "动图"))
                             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                         var glow = (Border)Folder("动图").Template.FindName("CategoryArrival", Folder("动图"));
                         Require(window.PageArea.IsEnabled && window.BusyProgress.Visibility == Visibility.Collapsed &&
@@ -2496,7 +2496,7 @@ internal static class Program
             Require(window.Gallery.Selection.SetEquals(window.Gallery.Items.Skip(1).Take(3)),
                 "Starting selection from a context menu must establish a range anchor.");
             Click(window.LeaveSelection);
-            var picker = FluentDialog.CreateCategoryPicker(window, library, "导出指定分类夹", library.Categories, true, out var picked);
+            var picker = FluentDialog.CreateCategoryPicker(window, library, "导出指定分组", library.Categories, true, out var picked);
             var options = picker.Body.Children.OfType<CheckBox>().ToArray();
             ModifiedClick(options[0], ModifierKeys.Control);
             ModifiedClick(options[2], ModifierKeys.Shift);
@@ -2569,12 +2569,12 @@ internal static class Program
         {
             Layout(window);
             var all = window.Gallery.ContextMenuFor!(library.Images[0])!;
-            Require(CategorySubmenu(all, "添加到分类夹").Items.Count == 3 &&
-                !all.Items.OfType<MenuItem>().Any(row => Equals(row.Header, "移动到分类夹")),
+            Require(CategorySubmenu(all, "添加到分组").Items.Count == 3 &&
+                !all.Items.OfType<MenuItem>().Any(row => Equals(row.Header, "移动到分组")),
                 "All stickers has all add destinations and no move source.");
             var sourceButton = window.Categories.Children.OfType<Button>().Single(button => Equals(button.ToolTip, source));
             sourceButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var added = await Choose(window.Gallery.ContextMenuFor(library.Images[0])!, "添加到分类夹", keep);
+            var added = await Choose(window.Gallery.ContextMenuFor(library.Images[0])!, "添加到分组", keep);
             Require(added.Images[0].Categories.ToHashSet().SetEquals([source, keep]) &&
                 added.Images[1].Categories.SequenceEqual([source]),
                 "Clicking a one-image Add destination must write directly and keep its source membership.");
@@ -2582,7 +2582,7 @@ internal static class Program
             EnterStickerSelection(window);
             window.SelectAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Require(window.SelectionCount.Text == "已选择 2 项", "Batch submenu must receive both selected images.");
-            var moved = await Choose(window.Gallery.ContextMenuFor(added.Images[0])!, "移动到分类夹", target);
+            var moved = await Choose(window.Gallery.ContextMenuFor(added.Images[0])!, "移动到分组", target);
             Require(moved.Images[0].Categories.ToHashSet().SetEquals([keep, target]) &&
                 moved.Images[1].Categories.SequenceEqual([target]),
                 "Clicking the batch Move destination must move both files and not remove other memberships.");
@@ -2590,7 +2590,7 @@ internal static class Program
             window.AcceptSnapshot(moved with { Categories = [moved.Categories.Single(category => category.Name == source)] },
                 source, updateSettings: false);
             var none = window.Gallery.ContextMenuFor(moved.Images[0])!;
-            Require(!CategorySubmenu(none, "添加到分类夹").IsEnabled && !CategorySubmenu(none, "移动到分类夹").IsEnabled,
+            Require(!CategorySubmenu(none, "添加到分组").IsEnabled && !CategorySubmenu(none, "移动到分组").IsEnabled,
                 "Branches with no eligible destinations must be disabled.");
         }
         finally { window.Close(); }
@@ -3255,7 +3255,7 @@ internal static class Program
             .SelectMany(group => group.Children.OfType<SettingCard>()).ToArray();
         var actions = cards.Select(card => ((Grid)card.Child).Children.OfType<Button>().Single()).ToArray();
         Require(actions.All(action => action.IsEnabled) && actions.Select(System.Windows.Automation.AutomationProperties.GetName)
-            .SequenceEqual(new[] { "导入资源包", "导出全部资源包", "导出指定分类夹", "按分类夹分别导出", "资源包切割分卷", "局域网同步", "导入图片", "导入目录",
+            .SequenceEqual(new[] { "导入资源包", "导出全部资源包", "导出指定分组", "按分组分别导出", "资源包切割分卷", "局域网同步", "导入图片", "导入目录",
                 "扫描 QQ 聊天表情", "扫描微信聊天表情", "下载 TG 贴纸" }),
             "The exchange page lost a package, local file, or external source entry point.");
         SavePng(window.Root, 860, 640, Path.Combine(output, "wpf-exchange-page.png"));
@@ -3320,7 +3320,7 @@ internal static class Program
         Require(Directory.GetFiles(exported) is [var copy] && Path.GetFileName(copy) == "snap.dat.gif" &&
             File.ReadAllBytes(copy).SequenceEqual(File.ReadAllBytes(gifPath)) && imported is null && !Directory.Exists(data) &&
             qq.Summary.Text.Contains("已选 1 张"), "QQ export must keep its source, selection and library unchanged.");
-        qq.Actions.Children.OfType<Button>().Single(button => Equals(button.Content, "新建分类夹"))
+        qq.Actions.Children.OfType<Button>().Single(button => Equals(button.Content, "新建分组"))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Render(qq, () => imported?.Categories.Any(item => item.Name == "QQ 新分类") == true && !qq.IsWriting);
         var qqDestination = qq.Actions.Children.OfType<StackPanel>().SelectMany(panel => panel.Children.OfType<FluentChoice>()).Single();

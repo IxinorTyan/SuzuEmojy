@@ -36,7 +36,7 @@ internal static class HoverPreviewTests
                 "A quickly reopened preview must shrink and then restore its usual size before it is shown.");
 
             var many = library.Images.First() with {
-                Categories = Enumerable.Range(1, 20).Select(i => $"分类夹 {i}").ToArray(),
+                Categories = Enumerable.Range(1, 20).Select(i => $"分组 {i}").ToArray(),
                 Keywords = string.Join(" ", Enumerable.Range(1, 200).Select(i => $"关键词{i}"))
             };
             var view = (StickerPreview)preview.Surface.Child;

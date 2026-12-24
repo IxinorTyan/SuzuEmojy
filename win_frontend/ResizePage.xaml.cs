@@ -35,7 +35,7 @@ public partial class ResizePage : UserControl
                 .Concat(library.Categories.Select(FluentChoiceOption.ForCategory)).ToArray();
         category = new FluentChoice(palette, (Style)FindResource("FluentChoiceButton"), "", options)
             { Margin = new Thickness(0, 0, 12, 6) };
-        AutomationProperties.SetName(category, UiLanguage.T("分类夹"));
+        AutomationProperties.SetName(category, UiLanguage.T("分组"));
         Filters.Children.Insert(0, category);
         gallery = new VirtualGallery(ResultScroll, Results, 128,
             new GalleryLayout(8, 8, 8, 8, 10, 300, MinZoom: 100, DistributeColumns: true),

@@ -22,13 +22,13 @@ public partial class ExchangePage : UserControl
         Action lanSync, Action pictures, Action folder, Action qq, Action telegram, bool hasCategories, Action? wechat = null)
     {
         InitializeComponent();
-        Add(Packages, UiLanguage.T("导入资源包"), UiLanguage.T("导入外部表情包文件（.zip），自动识别分类夹并去重"), Import, UiLanguage.T("导入..."), package);
-        Add(Packages, UiLanguage.T("导出全部资源包"), UiLanguage.T("将本地表情库的所有分类夹及表情完整导出为一个资源包"), Export, UiLanguage.T("导出全部"), exportAll);
-        exportSelectedButton = Add(Packages, UiLanguage.T("导出指定分类夹"), UiLanguage.T("将所选分类夹合并为一个资源包"), Export, UiLanguage.T("挑选导出..."),
+        Add(Packages, UiLanguage.T("导入资源包"), UiLanguage.T("导入外部表情包文件（.zip），自动识别分组并去重"), Import, UiLanguage.T("导入..."), package);
+        Add(Packages, UiLanguage.T("导出全部资源包"), UiLanguage.T("将本地表情库的所有分组及表情完整导出为一个资源包"), Export, UiLanguage.T("导出全部"), exportAll);
+        exportSelectedButton = Add(Packages, UiLanguage.T("导出指定分组"), UiLanguage.T("将所选分组合并为一个资源包"), Export, UiLanguage.T("挑选导出..."),
             exportSelected, hasCategories);
-        exportSeparatelyButton = Add(Packages, UiLanguage.T("按分类夹分别导出"), UiLanguage.T("每个所选分类夹生成一个独立资源包"), Export,
+        exportSeparatelyButton = Add(Packages, UiLanguage.T("按分组分别导出"), UiLanguage.T("每个所选分组生成一个独立资源包"), Export,
             UiLanguage.T("挑选导出..."), exportSeparately, hasCategories);
-        Add(Packages, UiLanguage.T("资源包切割分卷"), UiLanguage.T("将已导出的资源包按完整图片分卷，每卷不超过 100 MB；逐卷导入后自动合并分类夹"),
+        Add(Packages, UiLanguage.T("资源包切割分卷"), UiLanguage.T("将已导出的资源包按完整图片分卷，每卷不超过 100 MB；逐卷导入后自动合并分组"),
             Split, UiLanguage.T("选择资源包..."), split);
         Add(Packages, UiLanguage.T("局域网同步"), "", "M2,5 H14 M10,1 L14,5 10,9 M14,11 H2 M6,7 L2,11 6,15", UiLanguage.T("连接手机..."), lanSync);
         Add(LocalFiles, UiLanguage.T("导入图片"), "", Picture, UiLanguage.T("导入..."), pictures);

@@ -124,7 +124,7 @@ internal static class LibraryEdits
         }
 
         CategoryRow? Find(string? name) => rows.Find(row => row.Name == name);
-        CategoryRow Require(string? name) => Find(name) ?? throw new ArgumentException("分类夹不存在");
+        CategoryRow Require(string? name) => Find(name) ?? throw new ArgumentException("分组不存在");
         var value = request.Value ?? "";
         int changed = 0;
         switch (request.Action)
@@ -135,7 +135,7 @@ internal static class LibraryEdits
                 bool creating = request.Action == "create_category";
                 if (name.Length == 0 || Reserved(name) || Find(name) is not null ||
                     creating && (name is "全部" or "最近" || name.Equals("all", StringComparison.OrdinalIgnoreCase)))
-                    throw new ArgumentException("分类夹已存在或名称不合法");
+                    throw new ArgumentException("分组已存在或名称不合法");
                 if (creating)
                 {
                     db.Execute("INSERT INTO categories(name, sort_order) VALUES (?, ?)", token, name, rows.Count);
@@ -152,8 +152,8 @@ internal static class LibraryEdits
             case "category_order":
                 var order = request.Categories ?? [];
                 if (order.Length != rows.Count || order.Distinct(StringComparer.Ordinal).Count() != rows.Count)
-                    throw new ArgumentException("分类夹已经变化");
-                rows = order.Select(name => Find(name) ?? throw new ArgumentException("分类夹已经变化")).ToList();
+                    throw new ArgumentException("分组已经变化");
+                rows = order.Select(name => Find(name) ?? throw new ArgumentException("分组已经变化")).ToList();
                 break;
             case "category_icon":
                 var target = Require(request.Category);

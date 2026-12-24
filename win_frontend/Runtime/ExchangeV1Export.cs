@@ -40,7 +40,7 @@ internal static class ExchangeV1Export
         CancellationToken token, IProgress<LibraryProgress>? progress)
     {
         var names = selection.Select(Normalize).Where(name => name.Length != 0).Distinct(StringComparer.Ordinal).ToArray();
-        if (names.Length == 0) throw new ArgumentException("请至少选择一个分类夹");
+        if (names.Length == 0) throw new ArgumentException("请至少选择一个分组");
         var warnings = new List<string>();
         int skipped = 0;
         for (int i = 0; i < names.Length; i++)
@@ -64,8 +64,8 @@ internal static class ExchangeV1Export
         SyncAssets? syncAssets = null, IReadOnlyDictionary<string, List<string>>? syncPaths = null, bool uniqueName = false,
         IReadOnlyList<(string Name, string Source)>? telegramOriginals = null)
     {
-        if (selection is { Length: 0 }) throw new ArgumentException("请至少选择一个分类夹");
-        progress?.Report(new("exchange", 0, PackageProgressUnits, UiLanguage.T("正在读取分类夹和表情列表…")));
+        if (selection is { Length: 0 }) throw new ArgumentException("请至少选择一个分组");
+        progress?.Report(new("exchange", 0, PackageProgressUnits, UiLanguage.T("正在读取分组和表情列表…")));
         var root = Path.GetFullPath(data);
         if (Directory.Exists(root)) root = RuntimePrimitives.ExistingPath(root);
         var parent = Path.GetDirectoryName(Path.GetFullPath(destination))!;
@@ -97,7 +97,7 @@ internal static class ExchangeV1Export
             token.ThrowIfCancellationRequested();
             string name = rows.Key;
             if (chosen is { Count: > 0 } && !chosen.Contains(name)) continue;
-            if (rows.Count() > 1) warnings.Add($"{name}：已合并同名分类夹");
+            if (rows.Count() > 1) warnings.Add($"{name}：已合并同名分组");
             Icon? icon = null;
             if ((wantedIcons is null || wantedIcons.Count > 0) &&
                 rows.Select(row => row.Icon).FirstOrDefault(value => !string.IsNullOrEmpty(value)) is { } value)

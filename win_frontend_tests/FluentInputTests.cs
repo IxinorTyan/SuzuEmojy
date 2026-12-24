@@ -240,7 +240,7 @@ internal static class FluentInputTests
             foreach (var (code, expected) in new[] { ("en", "OK"), ("ja", "OK"), ("zh_TW", "確定") })
             {
                 UiLanguage.Initialize(code);
-                Require(new[] { "新建分类夹", "删除分类夹", "导出指定分类夹", "按分类夹分别导出", "导入目录" }
+                Require(new[] { "新建分组", "删除分组", "导出指定分组", "按分组分别导出", "导入目录" }
                     .All(label => UiLanguage.T(label) != label),
                     "The renamed category and directory labels must use the selected language.");
                 var pasteHint = UiLanguage.T("可使用 Ctrl+V 粘贴。");
@@ -249,18 +249,18 @@ internal static class FluentInputTests
                     "The copy confirmation and its keyboard hint must use the selected language.");
                 const string userCategory = "新建分类";
                 var localized = FluentDialog.CreateTextInput(window, library,
-                    UiLanguage.T("重命名"), UiLanguage.T("请输入新的分类夹名称："), userCategory, false,
+                    UiLanguage.T("重命名"), UiLanguage.T("请输入新的分组名称："), userCategory, false,
                     out var field, out var ok);
                 try
                 {
                     Require(Equals(ok.Content, expected) &&
                         localized.Title == UiLanguage.T("重命名") &&
-                        localized.Body.Children.OfType<TextBlock>().First().Text == UiLanguage.T("请输入新的分类夹名称："),
+                        localized.Body.Children.OfType<TextBlock>().First().Text == UiLanguage.T("请输入新的分组名称："),
                         "The real category dialog must use the selected language.");
                     Require(field.Text == userCategory && FluentDialog.TextValue(field) == userCategory,
                         "User category names must not be translated.");
-                    var message = UiLanguage.F("即将删除分类夹：'{0}'\n此操作不可逆。", userCategory);
-                    Require(message.Contains(userCategory) && message != $"即将删除分类夹：'{userCategory}'\n此操作不可逆。",
+                    var message = UiLanguage.F("即将删除分组：'{0}'\n此操作不可逆。", userCategory);
+                    Require(message.Contains(userCategory) && message != $"即将删除分组：'{userCategory}'\n此操作不可逆。",
                         "Formatted confirmation must translate its template, not the category name.");
                     var summary = UiLanguage.F("成功导入 {0} 张，跳过 {1} 张，失败 {2} 张。", 12, 34, 56);
                     Require(summary.Contains("12") && summary.Contains("34") && summary.Contains("56"),

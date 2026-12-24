@@ -138,7 +138,7 @@ internal static class TelegramStickerOperations
         string? category = request.PackageId, name = TelegramStickerClient.ParseName(request.Value);
         if (category is null || LocalFolderImport.Category(category) != category ||
             batchFileName is null && (category.Length > 251 || UniqueStickerFile.PackageStem(category) != category))
-            return Empty with { Error = "资源包 ID 不能作为分类夹名称或 ZIP 文件名。" };
+            return Empty with { Error = "资源包 ID 不能作为分组名称或 ZIP 文件名。" };
         if (name is null || name != request.Value || request.SourceUrl != $"https://t.me/addstickers/{name}" &&
             request.SourceUrl != $"https://t.me/addemoji/{name}")
             return Empty with { Error = "贴纸包无效，请重新解析。" };
@@ -170,7 +170,7 @@ internal static class TelegramStickerOperations
                 new PackageProgress(progress), category, request.SourceUrl, telegramOriginals: attachments);
             if (exported is null) return imported with { Error = "无法导出资源包，请检查所选目录后重试。", LibraryChanged = changed };
             if (exported.Count == 0 && unconverted.Count == 0)
-                return imported with { Error = "分类夹中没有可导出的资源。", LibraryChanged = changed };
+                return imported with { Error = "分组中没有可导出的资源。", LibraryChanged = changed };
             if (ExistingOutput(output) != existing || !RuntimePrimitives.CommitFile(temp, output, overwrite: existing is not null, token))
                 return imported with { Error = "同名资源包已变化，未覆盖。", LibraryChanged = changed };
             string[] details = unconverted.Count == 0 ? warnings : [.. warnings,

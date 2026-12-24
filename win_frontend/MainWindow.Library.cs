@@ -317,11 +317,11 @@ public partial class MainWindow
                     return;
                 e.Effects = DragDropEffects.Copy;
                 if (!source.Categories.Contains(destination))
-                    Run(new("add", [source.Path], Value: destination), UiLanguage.T("添加到分类夹"), preserveGallery: true,
+                    Run(new("add", [source.Path], Value: destination), UiLanguage.T("添加到分组"), preserveGallery: true,
                         completed: result =>
                         {
                             if (result is { Error: null, Failed: 0 })
-                                GalleryNotice.Show(UiLanguage.T("添加成功"), UiLanguage.F("已快速添加到分类夹 '{0}'", destination), slideFromRight: true);
+                                GalleryNotice.Show(UiLanguage.T("添加成功"), UiLanguage.F("已快速添加到分组 '{0}'", destination), slideFromRight: true);
                         });
                 return;
             }
@@ -352,8 +352,8 @@ public partial class MainWindow
 
     private void CreateCategory()
     {
-        if (FluentDialog.AskText(this, library, UiLanguage.T("新建分类夹"), UiLanguage.T("请输入分类夹名称：")) is { } name)
-            Run(new("create_category", Value: name), UiLanguage.T("新建分类夹"));
+        if (FluentDialog.AskText(this, library, UiLanguage.T("新建分组"), UiLanguage.T("请输入分组名称：")) is { } name)
+            Run(new("create_category", Value: name), UiLanguage.T("新建分组"));
     }
 
     private void ConfigureCategoryButton(Button button, Category category)
@@ -368,7 +368,7 @@ public partial class MainWindow
         menu.AddSeparator();
         menu.AddItem(UiLanguage.T("重命名"), () =>
         {
-            if (FluentDialog.AskText(this, library, UiLanguage.T("重命名"), UiLanguage.T("请输入新的分类夹名称："), name) is { Length: > 0 } replacement &&
+            if (FluentDialog.AskText(this, library, UiLanguage.T("重命名"), UiLanguage.T("请输入新的分组名称："), name) is { Length: > 0 } replacement &&
                 replacement != name)
                 Run(new("rename_category", Category: name, Value: replacement), UiLanguage.T("重命名"),
                     nextCategory: current?.Name == name ? replacement : null);
@@ -380,17 +380,17 @@ public partial class MainWindow
         });
         menu.AddItem(UiLanguage.T("恢复默认图标"), () => Run(new("category_icon", Category: name), UiLanguage.T("恢复默认图标")));
         menu.AddSeparator();
-        menu.AddItem(UiLanguage.T("导出此分类夹..."), () => ExportFiles(library.Images.Where(item => item.Categories.Contains(name)).ToArray()));
+        menu.AddItem(UiLanguage.T("导出此分组..."), () => ExportFiles(library.Images.Where(item => item.Categories.Contains(name)).ToArray()));
         menu.AddSeparator();
-        menu.AddItem(UiLanguage.T("删除分类夹"), () =>
+        menu.AddItem(UiLanguage.T("删除分组"), () =>
         {
             var dialog = new FluentDialog(this, library, UiLanguage.T("删除确认"));
-            dialog.AddMessage(UiLanguage.F("即将删除分类夹：'{0}'\n此操作不可逆。", name));
-            var images = dialog.AddCheckBox(UiLanguage.T("是否同时彻底删除该分类夹内所含的表情？"), new Thickness(0, 12, 0, 0));
+            dialog.AddMessage(UiLanguage.F("即将删除分组：'{0}'\n此操作不可逆。", name));
+            var images = dialog.AddCheckBox(UiLanguage.T("是否同时彻底删除该分组内所含的表情？"), new Thickness(0, 12, 0, 0));
             dialog.Button(UiLanguage.T("确定"), () => dialog.DialogResult = true);
             dialog.Button(UiLanguage.T("取消"), dialog.Close, primary: true);
             if (dialog.ShowModal() == true)
-                Run(new("remove_category", Category: name, DeleteImages: images.IsChecked == true), UiLanguage.T("删除分类夹"));
+                Run(new("remove_category", Category: name, DeleteImages: images.IsChecked == true), UiLanguage.T("删除分组"));
         });
         button.ContextMenu = menu;
         button.ContextMenuOpening += (_, e) => { if (selectingCategories) e.Handled = true; };
@@ -421,7 +421,7 @@ public partial class MainWindow
             };
             return slot is { } gap ? new(panel, gap with { Index = gap.Index - 1 }) : null;
         }, (from, to) => Run(new("category_order", Categories: InsertionSlot.Move(library.Categories.Select(item => item.Name), from, to)),
-            UiLanguage.T("分类夹排序")));
+            UiLanguage.T("分组排序")));
     }
 
     private void ConfigureCategoryOrder(Button button, Category category) =>
@@ -436,8 +436,8 @@ public partial class MainWindow
     {
         if (LibraryBusy || !OnGalleryPage || SelectedCategoryDeletion() is not { Categories: { } names } command) return;
         if (FluentDialog.Confirm(this, library, UiLanguage.T("删除确认"),
-            UiLanguage.T("删除分类夹") + ":\n" + string.Join("\n", names)))
-            Run(command, UiLanguage.T("删除分类夹"));
+            UiLanguage.T("删除分组") + ":\n" + string.Join("\n", names)))
+            Run(command, UiLanguage.T("删除分组"));
     }
 
     private bool resizeFromSelection;
@@ -543,14 +543,14 @@ public partial class MainWindow
                     }, category: destination);
             });
         }
-        AddDestinations("add", UiLanguage.T("添加到分类夹"));
+        AddDestinations("add", UiLanguage.T("添加到分组"));
         if (source is { } category)
         {
-            AddDestinations("move", UiLanguage.T("移动到分类夹"));
+            AddDestinations("move", UiLanguage.T("移动到分组"));
             if (items.Length == 1)
-                menu.AddItem(UiLanguage.F("设为 '{0}' 的分类夹图标", category),
-                    () => Run(new("category_icon", paths, category), UiLanguage.T("设置分类夹图标")), category: current);
-            menu.AddItem(UiLanguage.F("从分类夹 '{0}' 移出", category), () => Run(new("remove", paths, category), UiLanguage.T("从分类夹移出")), category: current);
+                menu.AddItem(UiLanguage.F("设为 '{0}' 的分组图标", category),
+                    () => Run(new("category_icon", paths, category), UiLanguage.T("设置分组图标")), category: current);
+            menu.AddItem(UiLanguage.F("从分组 '{0}' 移出", category), () => Run(new("remove", paths, category), UiLanguage.T("从分组移出")), category: current);
         }
         menu.AddSeparator();
         void Tags(string action, string title, string label, string previous = "")

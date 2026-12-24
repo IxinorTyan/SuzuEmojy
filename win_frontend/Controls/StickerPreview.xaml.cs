@@ -31,7 +31,7 @@ public partial class StickerPreview : UserControl
             < 1024 * 1024 => $"{details.Bytes / 1024d:0.#} KB",
             _ => $"{details.Bytes / (1024d * 1024):0.##} MB"
         };
-        CategoryLabel.Text = UiLanguage.T("分类夹");
+        CategoryLabel.Text = UiLanguage.T("分组");
         KeywordLabel.Text = UiLanguage.T("关键词");
         Categories.Text = item.Categories.Length == 0 ? UiLanguage.T("无") : string.Join("、", item.Categories);
         Keywords.Text = string.IsNullOrWhiteSpace(item.Keywords) ? UiLanguage.T("无") : item.Keywords;
