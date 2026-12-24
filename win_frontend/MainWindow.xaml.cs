@@ -27,13 +27,13 @@ public partial class MainWindow : Window
     private readonly MotionReveal selectionMotion;
     internal TextBox Search => SearchBox.Input;
     private readonly List<(Button Button, Category Category)> categoryButtons = new();
-    private readonly HashSet<Sticker> selected = new();
+    private HashSet<Sticker> selected => gallery.Selection;
     private readonly HashSet<string> selectedCategories = new(StringComparer.Ordinal);
     private readonly MenuItem[] filters;
     internal FluentMenuPalette MenuPalette { get; }
     internal bool AppliedDark => appearance.Dark;
     private Category? current;
-    private string? anchor;
+    private readonly SelectionGesture<string> categorySelection = new();
     private enum SelectionMode { None, Stickers, Categories }
     private SelectionMode selectionMode;
     private bool selecting => selectionMode == SelectionMode.Stickers;
@@ -336,11 +336,14 @@ public partial class MainWindow : Window
             MaxWidth = size, MaxHeight = size, Margin = new Thickness(5), IsHitTestVisible = false,
         } : row;
         button.Click += (_, _) => {
-            if (selectingCategories)
+            var keys = Keyboard.Modifiers;
+            if (category.Name is not ("全部表情" or "新建分类") &&
+                (selectingCategories || (commands is not null && SelectionGesture<string>.Requested(keys))))
             {
-                if (category.Name is not ("全部表情" or "新建分类")) ToggleCategorySelection(category.Name);
+                ToggleCategorySelection(category.Name, keys);
                 return;
             }
+            if (selectingCategories) return;
             if (category.Name == "新建分类") { CreateCategory(); return; }
             ShowCategory(category.Name == "全部表情" ? null : category);
         };
@@ -479,9 +482,9 @@ public partial class MainWindow : Window
         bool value = mode != SelectionMode.None;
         if (value) preview.Hide();
         selectionMode = mode;
-        selected.Clear();
+        gallery.ClearSelection();
         selectedCategories.Clear();
-        anchor = null;
+        categorySelection.Reset();
         MarkCategory();
         SelectionBar.IsEnabled = value;
         SelectionBar.IsHitTestVisible = value;
@@ -498,7 +501,7 @@ public partial class MainWindow : Window
         SelectionActions.Content = UiLanguage.T(selectingCategories ? "批量删除" : "批量操作");
         SelectionActions.IsEnabled = count > 0;
         if (ResizeTools.Visibility == Visibility.Visible) RefreshResize();
-        gallery.ApplySelection(selected);
+        gallery.ApplySelection();
     }
 
     private void SelectAllInMode()
@@ -512,11 +515,11 @@ public partial class MainWindow : Window
         RefreshSelection();
     }
 
-    private void ToggleCategorySelection(string name)
+    private void ToggleCategorySelection(string name, ModifierKeys keys = ModifierKeys.None)
     {
         if (LibraryBusy || !OnGalleryPage || !library.Categories.Any(category => category.Name == name)) return;
         if (!selectingCategories) SetSelectionMode(SelectionMode.Categories);
-        if (!selectedCategories.Add(name)) selectedCategories.Remove(name);
+        categorySelection.Apply(selectedCategories, library.Categories.Select(category => category.Name), name, keys);
         MarkCategory();
         RefreshSelection();
     }
@@ -524,22 +527,11 @@ public partial class MainWindow : Window
     private void ActivateSticker(Sticker item)
     {
         if (GalleryActionBusy || !OnGalleryPage || selectingCategories) return;
-        bool range = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
-        if (selecting || range || Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        var keys = Keyboard.Modifiers;
+        if (selecting || SelectionGesture<Sticker>.Requested(keys))
         {
             if (!selecting) SetSelection(true);
-            var first = gallery.IndexOfPath(anchor);
-            int last = gallery.IndexOfPath(item.Path);
-            if (range && first >= 0 && last >= 0)
-            {
-                for (int i = Math.Min(first, last); i <= Math.Max(first, last); i++)
-                    selected.Add(gallery.Items[i]);
-            }
-            else
-            {
-                if (!selected.Add(item)) selected.Remove(item);
-                anchor = item.Path;
-            }
+            gallery.SelectItem(item, keys);
             RefreshSelection();
             return;
         }

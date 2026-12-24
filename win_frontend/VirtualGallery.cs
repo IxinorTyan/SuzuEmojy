@@ -42,7 +42,8 @@ internal sealed class VirtualGallery : IDisposable
     private readonly ThumbnailDecoder decoders = new(2);
     private readonly DispatcherTimer exitHold = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(100) };
     private DispatcherOperation? render;
-    private HashSet<Sticker> selection = new();
+    internal HashSet<Sticker> Selection { get; } = [];
+    private readonly SelectionGesture<Sticker> gesture = new((a, b) => LibraryImagePaths.Comparer.Equals(a.Path, b.Path));
     private GridGeometry? placedGrid;
     private (int First, int End)? realizedRange;
     private int realizedPixels;
@@ -223,9 +224,16 @@ internal sealed class VirtualGallery : IDisposable
             layout.Top + index / grid.Columns * grid.RowStride, grid.Size, grid.Size);
     }
 
-    internal void ApplySelection(HashSet<Sticker> selected)
+    internal void SelectItem(Sticker item, ModifierKeys keys) => gesture.Apply(Selection, items, item, keys);
+
+    internal void ClearSelection()
     {
-        selection = selected;
+        Selection.Clear();
+        gesture.Reset();
+    }
+
+    internal void ApplySelection()
+    {
         foreach (var card in live.Values)
             Paint(card, card.Item);
     }
@@ -480,7 +488,7 @@ internal sealed class VirtualGallery : IDisposable
 
     private void Paint(Card card, Sticker item)
     {
-        var picked = selection.Contains(item);
+        var picked = Selection.Contains(item);
         if (card.Picked == picked) return;
         bool changed = card.Picked.HasValue;
         card.Picked = picked;

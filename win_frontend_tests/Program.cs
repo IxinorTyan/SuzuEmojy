@@ -1593,10 +1593,17 @@ internal static class Program
             await Until(() => Thumbnails(page).All(image => image.Source is not null));
             SavePng(window.Root, 860, 640, Path.Combine(output, "wpf-similarity-results.png"));
 
+            ModifiedClick(Card(page, "still-00.png")!.Preview, ModifierKeys.Control);
+            Require(page.Inspector.Visibility != Visibility.Visible && Card(page, "still-00.png")!.Mark.IsChecked == true,
+                "Ctrl-click must mark a result without opening the inspector.");
             page.ResultScroll.ScrollToBottom();
             await Until(() => Card(page, "still-35.png") is not null && Card(page, "motion-0.gif") is not null);
             Require(Card(page, "still-00.png") is null && page.Results.Children.OfType<TextBlock>().Single().Text.Contains("相似组 2"),
                 "Scrolling must reach the next group without keeping distant cards realized.");
+            ModifiedClick(Card(page, "motion-0.gif")!.Mark, ModifierKeys.Shift);
+            Require(Equals(page.DeleteSelection.Content, "删除所选（37）") && Card(page, "still-35.png")!.Mark.IsChecked == true,
+                "Shift selection must include unrealized cards across groups, excluding headings.");
+            Click(page.ClearSelection);
             page.ResultScroll.ScrollToTop();
             await Until(() => Card(page, "still-00.png") is not null && Card(page, "motion-0.gif") is null);
             Click(Card(page, "still-00.png")!.Preview);
@@ -2366,6 +2373,29 @@ internal static class Program
         }
     }
 
+    // Set only this test thread's keyboard state while WPF routes the click.
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetKeyboardState(byte[] keys);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetKeyboardState(byte[] keys);
+
+    private static void ModifiedClick(ButtonBase button, ModifierKeys modifiers)
+    {
+        var previous = new byte[256];
+        Require(GetKeyboardState(previous), "Cannot read the test thread's keyboard state.");
+        var keys = new byte[256];
+        if (modifiers.HasFlag(ModifierKeys.Control)) keys[0x11] = keys[0xa2] = 0x80;
+        if (modifiers.HasFlag(ModifierKeys.Shift)) keys[0x10] = keys[0xa0] = 0x80;
+        Require(SetKeyboardState(keys), "Cannot set the test thread's keyboard state.");
+        try
+        {
+            if (button is ToggleButton toggle) toggle.IsChecked = toggle.IsChecked != true;
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        }
+        finally { SetKeyboardState(previous); }
+    }
+
     private static void EnterStickerSelection(MainWindow window) => window.Toolbar.Children.OfType<Button>()
         .Single(button => Equals(button.ToolTip, UiLanguage.T("批量选择"))).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
@@ -2388,6 +2418,35 @@ internal static class Program
                 window.Categories.Children.OfType<Button>().Where(Selector.GetIsSelected).Select(button => (string)button.ToolTip).ToHashSet().SetEquals(names),
                 "Only the chosen category folders should be checked and included in the deletion command.");
 
+            ModifiedClick(Folder(library.Categories.Last().Name), ModifierKeys.Control);
+            ModifiedClick(Folder(library.Categories.First().Name), ModifierKeys.Shift);
+            RequireFolders("收藏", "静态", "动图");
+            Click(window.LeaveSelection);
+            var cards = window.Cards.Children.OfType<Button>().ToArray();
+            Button Card(int index) => cards.Single(button => AutomationProperties.GetName(button) == window.Gallery.Items[index].Name);
+            ModifiedClick(Card(0), ModifierKeys.Control);
+            ModifiedClick(Card(4), ModifierKeys.Control);
+            ModifiedClick(Card(2), ModifierKeys.Control | ModifierKeys.Shift);
+            Require(window.Gallery.Selection.SetEquals(new[] { 0, 2, 3, 4 }.Select(i => window.Gallery.Items[i])),
+                "Ctrl+Shift must add a reversed range to the existing selection.");
+            ModifiedClick(Card(3), ModifierKeys.Shift);
+            Require(window.Gallery.Selection.SetEquals(window.Gallery.Items.Skip(3).Take(2)),
+                "Shift alone should replace the range while retaining the original anchor.");
+            Click(window.LeaveSelection);
+            window.Gallery.ContextMenuFor!(window.Gallery.Items[1])!.Items.OfType<MenuItem>()
+                .Single(row => Equals(row.Header, "批量选择...")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            ModifiedClick(Card(3), ModifierKeys.Shift);
+            Require(window.Gallery.Selection.SetEquals(window.Gallery.Items.Skip(1).Take(3)),
+                "Starting selection from a context menu must establish a range anchor.");
+            Click(window.LeaveSelection);
+            var picker = FluentDialog.CreateCategoryPicker(window, library, "导出指定分类夹", library.Categories, true, out var picked);
+            var options = picker.Body.Children.OfType<CheckBox>().ToArray();
+            ModifiedClick(options[0], ModifierKeys.Control);
+            ModifiedClick(options[2], ModifierKeys.Shift);
+            ModifiedClick(options[1], ModifierKeys.Control);
+            Require(picked().SequenceEqual(new[] { library.Categories.First().Name, library.Categories.Last().Name }),
+                "The folder picker must support Shift ranges and individual Ctrl deselection.");
+            picker.Close();
             Start("静态");
             RequireFolders("静态");
             Require(window.SelectionBar.Visibility == Visibility.Visible && Equals(window.SelectionActions.Content, UiLanguage.T("批量删除")) &&
@@ -2882,6 +2941,15 @@ internal static class Program
                 throw new InvalidOperationException("Resize results did not settle: " + page.Status.Text);
             }
             await WaitForCount(4);
+            var cards = page.Results.Children.OfType<Button>().ToArray();
+            ModifiedClick(cards[0], ModifierKeys.Control);
+            ModifiedClick(cards[3], ModifierKeys.Shift);
+            Require(page.Status.Text.Contains("已选 4 张"), "Resize should support range selection.");
+            ModifiedClick(cards[1], ModifierKeys.Control);
+            Require(page.Status.Text.Contains("已选 3 张"), "Ctrl should deselect only one resize result.");
+            page.ClearSelection.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ModifiedClick(cards[0], ModifierKeys.Shift);
+            Require(page.Status.Text.Contains("已选 1 张"), "Clearing should discard the previous anchor.");
             page.SelectAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var scope = page.Filters.Children.OfType<FluentChoice>().Single();
             scope.ContextMenu.Items.OfType<MenuItem>().Single(row => Equals(row.Header, "测试"))
@@ -3403,6 +3471,9 @@ internal static class Program
         await Render(tg, () => tg.DetailImage.Source is not null && !tg.PreviewInfo.Text.Contains("加载"));
         Require(tg.PreviewInfo.Text.Contains("图 0") && tg.PreviewInfo.Text.Contains("128 × 64") &&
             tg.Summary.Text.Contains("已选 1 张"), "A stale response must not replace the active detail or selection.");
+        ModifiedClick(initial.Single(tile => tile.Item.Index == 3).Toggle, ModifierKeys.Shift);
+        Require(tg.Summary.Text.Contains("已选 4 张"), "Import thumbnails and checkboxes should share a range anchor.");
+        initial.Single(tile => tile.Item.Index == 0).Open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         tg.InvertSelection();
         Require(tg.Summary.Text.Contains("已选 1199 张"), "Invert must include all unselected rows, also outside the viewport.");
         tg.InvertSelection();

@@ -10,7 +10,7 @@ public partial class StickerResultTile : UserControl
     private bool syncing;
     internal ExternalSticker Item { get; }
     internal event Action<ModifierKeys>? Opened;
-    internal event Action<bool>? Toggled;
+    internal event Action<ModifierKeys>? Toggled;
 
     internal StickerResultTile(ExternalSticker item, bool selected)
     {
@@ -38,7 +38,7 @@ public partial class StickerResultTile : UserControl
     private void Changed()
     {
         Paint();
-        if (!syncing) Toggled?.Invoke(Toggle.IsChecked == true);
+        if (!syncing) Toggled?.Invoke(Keyboard.Modifiers);
     }
 
     private void Paint()

@@ -27,7 +27,7 @@ public partial class ExternalStickerPage
     private FrameworkElement? hoverTile;
     private readonly LatestRequestScope thumbnailReads = new(), detailReads = new();
     private int sourceVersion, detailVersion;
-    private int? selectionAnchor;
+    private readonly SelectionGesture<int> selectionGesture = new();
     private bool loadingThumbs, loadingDetail, compact, mediaSuspended;
     private bool inspectorInitialized;
 
@@ -47,7 +47,7 @@ public partial class ExternalStickerPage
     {
         var tile = new StickerResultTile(item, selected.Contains(item.Index));
         if (cached.TryGetValue(item.Id, out var still)) tile.Picture.Source = still;
-        tile.Opened += modifiers => Activate(item, modifiers);
+        tile.Opened += modifiers => Activate(item, modifiers, single: true);
         tile.MouseEnter += (_, _) =>
         {
             if (!tile.IsLoaded || busy || left || mediaSuspended) return;
@@ -58,31 +58,13 @@ public partial class ExternalStickerPage
         };
         tile.MouseLeave += (_, _) => EndHover(tile);
         tile.Unloaded += (_, _) => EndHover(tile);
-        tile.Toggled += chosen =>
-        {
-            if (chosen) selected.Add(item.Index);
-            else selected.Remove(item.Index);
-            selectionAnchor = item.Index;
-            UpdateSelection();
-            Pin(item);
-        };
+        tile.Toggled += modifiers => Activate(item, modifiers, single: false);
         return tile;
     }
 
-    private void Activate(ExternalSticker item, ModifierKeys modifiers)
+    private void Activate(ExternalSticker item, ModifierKeys modifiers, bool single)
     {
-        if ((modifiers & ModifierKeys.Shift) != 0 && selectionAnchor is { } anchor)
-        {
-            if ((modifiers & ModifierKeys.Control) == 0) selected.Clear();
-            int lower = Math.Min(anchor, item.Index), upper = Math.Max(anchor, item.Index);
-            selected.UnionWith(stickers.Where(sticker => sticker.Index >= lower && sticker.Index <= upper).Select(sticker => sticker.Index));
-        }
-        else
-        {
-            if ((modifiers & ModifierKeys.Control) == 0) selected.Clear();
-            if (!selected.Add(item.Index)) selected.Remove(item.Index);
-            selectionAnchor = item.Index;
-        }
+        selectionGesture.Apply(selected, stickers.Select(sticker => sticker.Index), item.Index, modifiers, single);
         UpdateSelection();
         Pin(item);
     }
@@ -295,7 +277,7 @@ public partial class ExternalStickerPage
         sourceVersion++;
         detailVersion++;
         CancelMediaReads();
-        selectionAnchor = null;
+        selectionGesture.Reset();
         inspected = queuedDetail = pinned = hovering = null;
         hoverTile = null;
         hoverIntent.Stop();

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using SuzuEmojy.Windows.Controls;
 
 namespace SuzuEmojy.Windows;
@@ -16,7 +17,7 @@ public partial class ResizePage : UserControl
     private readonly FluentChoice category;
     private readonly VirtualGallery gallery;
     private readonly PreviewPopup preview;
-    private readonly HashSet<Sticker> selected = [];
+    private HashSet<Sticker> selected => gallery.Selection;
     private readonly CancellationTokenSource lifetime = new();
     private readonly Func<string[], int, bool, Task<LibrarySnapshot?>> resize;
     private Dictionary<string, ImageDetails> sizes = new(LibraryImagePaths.Comparer);
@@ -57,14 +58,14 @@ public partial class ResizePage : UserControl
         Target.Text = (ImportImageSize.Configured(library.Settings) ?? ImportImageSize.MaxSide).ToString();
         Target.TextChanged += (_, _) => UpdateActions();
         SelectAll.Click += (_, _) => { selected.UnionWith(gallery.Items); UpdateActions(); };
-        ClearSelection.Click += (_, _) => { selected.Clear(); UpdateActions(); };
+        ClearSelection.Click += (_, _) => { gallery.ClearSelection(); UpdateActions(); };
         Apply.Click += async (_, _) =>
         {
             var paths = selected.Select(item => item.Path).ToArray();
             var updated = await resize(paths, int.Parse(Target.Text), SaveDefault.IsChecked == true);
             if (updated is null || lifetime.IsCancellationRequested) return;
             foreach (var path in paths) sizes.Remove(path);
-            selected.Clear();
+            gallery.ClearSelection();
             preview.Hide();
             gallery.SetItems([]);
             gallery.InvalidateThumbnails();
@@ -134,13 +135,13 @@ public partial class ResizePage : UserControl
 
     private void Toggle(Sticker item)
     {
-        if (!selected.Add(item)) selected.Remove(item);
+        gallery.SelectItem(item, Keyboard.Modifiers);
         UpdateActions();
     }
 
     private void UpdateActions()
     {
-        gallery.ApplySelection(selected);
+        gallery.ApplySelection();
         int count = gallery.Items.Count;
         Status.Text = reading ? UiLanguage.T("正在扫描…") : UiLanguage.F("共 {0} 张，已选 {1} 张", count, selected.Count);
         if (!reading && sizes.Count < images.Length)

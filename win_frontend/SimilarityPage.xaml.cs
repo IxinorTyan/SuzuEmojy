@@ -25,6 +25,7 @@ public partial class SimilarityPage : UserControl
     private readonly ThumbnailDecoder thumbnailDecoder = new(1);
     private readonly VirtualMasonry<ResultRow> masonry;
     private readonly HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SelectionGesture<string> selectionGesture = new();
     private readonly OperationScope work = new();
     internal OperationScope PageWork => work;
     private CancellationTokenSource? thumbnailCancellation;
@@ -82,14 +83,14 @@ public partial class SimilarityPage : UserControl
             if (hasScanned && Mouse.LeftButton != MouseButtonState.Pressed) rematch.Start();
         };
         Threshold.PreviewMouseLeftButtonUp += (_, _) => { if (hasScanned) rematch.Start(); };
-        ClearSelection.Click += (_, _) => { selected.Clear(); RefreshSelection(); };
+        ClearSelection.Click += (_, _) => { selected.Clear(); selectionGesture.Reset(); RefreshSelection(); };
         DeleteSelection.Click += (_, _) => ShowConfirmation();
         CancelDelete.Click += (_, _) => SetConfirmation(false);
         ConfirmDelete.Click += async (_, _) => await RemoveSelected();
         PreviousPicture.Click += (_, _) => MovePicture(-1);
         NextPicture.Click += (_, _) => MovePicture(1);
-        MarkPicture.Checked += (_, _) => SelectPicture(true);
-        MarkPicture.Unchecked += (_, _) => SelectPicture(false);
+        MarkPicture.Checked += (_, _) => TogglePicture();
+        MarkPicture.Unchecked += (_, _) => TogglePicture();
         PreviewKeyDown += InspectorKeys;
         IsVisibleChanged += (_, _) =>
         {
@@ -197,6 +198,7 @@ public partial class SimilarityPage : UserControl
         CancelThumbnails();
         viewport = [];
         groups = results;
+        selectionGesture.Reset();
         entries = groups.SelectMany((items, group) => items.Select((image, index) => new Entry(group, index, image))).ToArray();
         var rows = new List<ResultRow>(entries.Length + groups.Length);
         int picture = 0;
@@ -315,7 +317,11 @@ public partial class SimilarityPage : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch,
             Style = (Style)FindResource("FluentPushButton"), Padding = new Thickness(0), BorderThickness = new Thickness(0) };
         System.Windows.Automation.AutomationProperties.SetName(button, Path.GetFileName(item.Path));
-        button.Click += (_, _) => OpenPicture(index);
+        button.Click += (_, _) =>
+        {
+            if (SelectionGesture<string>.Requested(Keyboard.Modifiers)) ToggleResult(item.Path);
+            else OpenPicture(index);
+        };
         button.MouseEnter += (_, _) => PlayHover(image, item.Path);
         button.MouseLeave += (_, _) => { if (hovered == image) StopHover(); };
         button.Unloaded += (_, _) => { if (hovered == image) StopHover(); };
@@ -324,8 +330,8 @@ public partial class SimilarityPage : UserControl
         text.ToolTip = text.Text;
         text.SetResourceReference(TextBlock.ForegroundProperty, "Hint");
         var mark = new CheckBox { Content = UiLanguage.T("选择删除"), Style = (Style)FindResource("FluentCheckBox"), IsChecked = selected.Contains(item.Path) };
-        mark.Checked += (_, _) => Select(item.Path, true);
-        mark.Unchecked += (_, _) => Select(item.Path, false);
+        mark.Checked += (_, _) => ToggleResult(item.Path);
+        mark.Unchecked += (_, _) => ToggleResult(item.Path);
         var body = new DockPanel();
         DockPanel.SetDock(mark, Dock.Bottom);
         DockPanel.SetDock(text, Dock.Bottom);
@@ -381,7 +387,9 @@ public partial class SimilarityPage : UserControl
 
     private void RefreshSelection()
     {
+        settingMark = true;
         foreach (var card in masonry.Realized.Values.OfType<ResultCard>()) card.Mark.IsChecked = selected.Contains(card.Path);
+        settingMark = false;
         UpdateControls();
     }
 
@@ -392,16 +400,18 @@ public partial class SimilarityPage : UserControl
             (item.Animated ? $"  ·  {item.Duration / 1000.0:F2} s" : "") + "\n" + (cats.Length == 0 ? UiLanguage.T("无分类夹") : string.Join(", ", cats));
     }
 
-    private void Select(string path, bool checkedForDelete)
+    private void ToggleResult(string path)
     {
-        if (checkedForDelete) selected.Add(path);
-        else selected.Remove(path);
-        UpdateControls();
+        if (settingMark) return;
+        selectionGesture.Apply(selected, entries.Select(entry => entry.Image.Path), path, Keyboard.Modifiers);
+        RefreshSelection();
     }
 
-    private void SelectPicture(bool checkedForDelete)
+    private void TogglePicture()
     {
-        if (Reviewing && !settingMark) Select(entries[pictureIndex].Image.Path, checkedForDelete);
+        if (!Reviewing || settingMark) return;
+        selectionGesture.Apply(selected, entries.Select(entry => entry.Image.Path), entries[pictureIndex].Image.Path, ModifierKeys.None);
+        UpdateControls();
     }
 
     private void OpenPicture(int index)

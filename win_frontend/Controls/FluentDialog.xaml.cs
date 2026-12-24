@@ -118,7 +118,21 @@ internal sealed partial class FluentDialog : Window
             options.Add((category, option));
         }
         var confirm = dialog.Button(UiLanguage.T("确定"), () => dialog.DialogResult = true, primary: true);
-        void Validate(object? sender, RoutedEventArgs e) => confirm.IsEnabled = options.Any(option => option.Toggle.IsChecked == true);
+        var gesture = new SelectionGesture<ToggleButton>();
+        var chosen = new HashSet<ToggleButton>();
+        bool syncing = false;
+        void Validate(object? sender, RoutedEventArgs e)
+        {
+            if (syncing) return;
+            if (multiple)
+            {
+                gesture.Apply(chosen, options.Select(pair => pair.Toggle), (ToggleButton)sender!, Keyboard.Modifiers);
+                syncing = true;
+                foreach (var (_, option) in options) option.IsChecked = chosen.Contains(option);
+                syncing = false;
+            }
+            confirm.IsEnabled = options.Any(option => option.Toggle.IsChecked == true);
+        }
         confirm.IsEnabled = false;
         foreach (var (_, option) in options) { option.Checked += Validate; option.Unchecked += Validate; }
         var cancel = dialog.Button(UiLanguage.T("取消"), dialog.Close);

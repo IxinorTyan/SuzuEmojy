@@ -447,7 +447,7 @@ public partial class MainWindow
         if (LibraryBusy) return;
         resizeFromSelection = selecting;
         if (!selecting) SetSelection(true);
-        selected.UnionWith(items);
+        if (selected.Count == 0) gallery.SelectItem(items[0], ModifierKeys.None);
         SelectionTools.Visibility = Visibility.Collapsed;
         ResizeTools.Visibility = Visibility.Visible;
         ResizeDefault.IsChecked = false;
@@ -560,7 +560,7 @@ public partial class MainWindow
         if (items.Length == 1 && !selecting)
         {
             menu.AddItem(UiLanguage.T("设置/修改关键词..."), () => Tags("tags", UiLanguage.T("设置关键词"), UiLanguage.T("输入关键词 (多个词用空格隔开):"), items[0].Keywords));
-            menu.AddItem(UiLanguage.T("批量选择..."), () => { SetSelection(true); selected.Add(items[0]); RefreshSelection(); });
+            menu.AddItem(UiLanguage.T("批量选择..."), () => { SetSelection(true); gallery.SelectItem(items[0], ModifierKeys.None); RefreshSelection(); });
         }
         else
         {

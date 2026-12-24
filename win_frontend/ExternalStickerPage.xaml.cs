@@ -347,6 +347,7 @@ public partial class ExternalStickerPage : UserControl
 
     private void Select(IEnumerable<int> indices)
     {
+        selectionGesture.Reset();
         selected.Clear();
         selected.UnionWith(indices);
         UpdateSelection();
