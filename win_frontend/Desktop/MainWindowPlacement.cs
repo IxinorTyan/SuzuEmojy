@@ -52,6 +52,23 @@ internal sealed class MainWindowPlacement : IDisposable
 
     private void OnWindowChanged(object? sender, EventArgs e)
     {
+        if (window is MainWindow main)
+        {
+            if (window.WindowState == WindowState.Maximized && WindowPlacementNative.Bounds(Handle) is { } frame)
+            {
+                // Windows extends the maximized resize frame past the monitor work area.
+                // Our custom chrome draws in that frame, so inset only the overhang.
+                var work = System.Windows.Forms.Screen.FromHandle(Handle).WorkingArea;
+                var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(window);
+                main.Root.Margin = new Thickness(
+                    Math.Max(0, work.Left - frame.Left) / dpi.DpiScaleX,
+                    Math.Max(0, work.Top - frame.Top) / dpi.DpiScaleY,
+                    Math.Max(0, frame.Right - work.Right) / dpi.DpiScaleX,
+                    Math.Max(0, frame.Bottom - work.Bottom) / dpi.DpiScaleY);
+            }
+            else if (window.WindowState == WindowState.Normal && main.Root.Margin != default)
+                main.Root.Margin = default;
+        }
         if (applying) return;
         // Cache the last normal rectangle even if the user immediately
         // maximizes/minimizes before the debounce expires.

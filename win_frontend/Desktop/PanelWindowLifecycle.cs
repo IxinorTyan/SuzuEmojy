@@ -15,6 +15,7 @@ namespace SuzuEmojy.Windows.Desktop;
 internal sealed class PanelWindowLifecycle
 {
     private enum Phase { Hidden, Preparing, Revealing, Open, Dismissing, Parking, Parked }
+    private const int Style = -16, Caption = 0x00C00000; // GWL_STYLE, WS_CAPTION
     private const int ExtendedStyle = -20;
     private const int Layered = 0x00080000;
     private const int Transparent = 0x00000020;
@@ -46,8 +47,12 @@ internal sealed class PanelWindowLifecycle
         watchdog.Tick += (_, _) => FinishExit(revision);
         window.SourceInitialized += (_, _) =>
         {
+            var handle = new WindowInteropHelper(window).Handle;
+            // DWM needs WS_CAPTION to animate maximize/restore. WindowChrome still draws the title bar.
+            if (window is MainWindow)
+                SetWindowLongW(handle, Style, GetWindowLongW(handle, Style) | Caption);
             // WPF owns the fade; don't let the desktop animate the same HWND on show or hide.
-            DisableDesktopTransitions(new WindowInteropHelper(window).Handle);
+            SetDesktopTransitions(handle, false);
         };
         window.Closed += (_, _) =>
         {
@@ -109,6 +114,7 @@ internal sealed class PanelWindowLifecycle
             FluentMotion.Fade(surface, 1, FluentMotion.SurfaceDuration(surface), FluentMotion.Enabled(surface), () =>
             {
                 phase = Phase.Open;
+                if (window is MainWindow) UpdateDesktopTransitions();
                 trace?.Invoke("FadeInCompleted");
             });
             return;
@@ -204,6 +210,7 @@ internal sealed class PanelWindowLifecycle
 
     private void OnMotionChanged()
     {
+        if (phase == Phase.Open && window is MainWindow) UpdateDesktopTransitions();
         if (FluentMotion.Enabled(surface)) return;
         if (phase is (Phase.Dismissing or Phase.Parking) && cancelFrame is null) FinishExit(revision);
         else if (phase == Phase.Revealing && contentReady().IsCompleted)
@@ -230,6 +237,8 @@ internal sealed class PanelWindowLifecycle
 
     private int ChangePhase(Phase next)
     {
+        if (phase == Phase.Open && window is MainWindow && window.IsVisible)
+            SetDesktopTransitions(new WindowInteropHelper(window).Handle, false);
         cancelFrame?.Invoke();
         cancelFrame = null;
         watchdog.Stop();
@@ -285,10 +294,13 @@ internal sealed class PanelWindowLifecycle
         return true;
     }
 
-    private static void DisableDesktopTransitions(nint handle)
+    private void UpdateDesktopTransitions() =>
+        SetDesktopTransitions(new WindowInteropHelper(window).Handle, FluentMotion.Enabled(surface));
+
+    private static void SetDesktopTransitions(nint handle, bool enabled)
     {
-        int enabled = 1;
-        DwmSetWindowAttribute(handle, DisableTransitions, ref enabled, sizeof(int));
+        int disabled = enabled ? 0 : 1;
+        DwmSetWindowAttribute(handle, DisableTransitions, ref disabled, sizeof(int));
     }
 
     [DllImport("user32.dll", ExactSpelling = true)]
