@@ -6,7 +6,27 @@ using System.Windows.Media.Imaging;
 
 namespace SuzuEmojy.Windows;
 
-internal readonly record struct ImageDetails(int Width, int Height, long Bytes);
+internal readonly record struct ImageDetails(int Width, int Height, long Bytes)
+{
+    internal static ImageDetails Read(string path, CancellationToken token)
+    {
+        using var stream = File.OpenRead(path);
+        if (NativeWebp.Available && NativeWebp.IsWebp(stream) && NativeWebp.Dimensions(stream, token) is { } webp)
+            return new(webp.Width, webp.Height, stream.Length);
+        var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+        return Read(stream, decoder);
+    }
+
+    internal static ImageDetails Read(Stream stream, BitmapDecoder decoder)
+    {
+        if (decoder is not GifBitmapDecoder)
+            return new(decoder.Frames[0].PixelWidth, decoder.Frames[0].PixelHeight, stream.Length);
+        // A GIF's first frame may occupy only part of the logical canvas.
+        stream.Position = 6;
+        using var header = new BinaryReader(stream, System.Text.Encoding.ASCII, leaveOpen: true);
+        return new(header.ReadUInt16(), header.ReadUInt16(), stream.Length);
+    }
+}
 
 // Viewport prefetch and pointer previews can each have their own concurrency budget.
 internal sealed class ThumbnailDecoder(int concurrency)
@@ -43,17 +63,7 @@ internal static class MediaThumbnail
             var frame = decoder.Frames[0];
             var width = frame.PixelWidth;
             var height = frame.PixelHeight;
-            if (details is not null)
-            {
-                // A GIF's first frame may occupy only part of the logical canvas.
-                if (decoder is GifBitmapDecoder)
-                {
-                    stream.Position = 6;
-                    using var header = new BinaryReader(stream, System.Text.Encoding.ASCII, leaveOpen: true);
-                    details(new(header.ReadUInt16(), header.ReadUInt16(), stream.Length));
-                }
-                else details(new(width, height, stream.Length));
-            }
+            details?.Invoke(ImageDetails.Read(stream, decoder));
             stream.Position = 0;
             var bitmap = new BitmapImage();
             bitmap.BeginInit();

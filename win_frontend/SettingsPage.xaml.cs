@@ -111,6 +111,8 @@ public partial class SettingsPage : UserControl
             level => WallpaperTonePreview?.Invoke(WallpaperSurface.OverlayOpacityKey, level), WallpaperOptions);
 
         Heading("高级设置");
+        Range(library, ImportImageSize.Setting, "导入最大边长", "关闭时仅静态图限 720 px，开启后包括 GIF",
+            Fit, ImportImageSize.MaxSide, 1, ImportImageSize.MaxSide, 10, optional: true);
         Flag(library, "show_sidebar_tooltip", "图标模式悬浮提示", "在侧边栏折叠为仅图标模式时，鼠标悬停显示分类夹名称", Folder, true);
         Flag(library, "convert_static_to_gif", "发送时将静态图转为GIF",
             "复制或发送 PNG/JPG/WEBP 等静态图时自动转为 1 帧 GIF 格式，避免在 QQ 等聊天软件中显示为超大原图", Send, true);
@@ -234,9 +236,11 @@ public partial class SettingsPage : UserControl
     }
 
     private void Range(LibrarySnapshot library, string key, string label, string? details, string icon,
-        int fallback, int low, int high, int step, Action<int>? preview = null, Panel? container = null, bool keepSlider = false)
+        int fallback, int low, int high, int step, Action<int>? preview = null, Panel? container = null, bool keepSlider = false,
+        bool optional = false)
     {
-        var value = library.Number(key, fallback, low, high);
+        bool enabled = !optional || library.Number(key, 0, 0, high) > 0;
+        var value = enabled ? library.Number(key, fallback, low, high) : fallback;
         var number = Field(value.ToString(CultureInfo.InvariantCulture), 200);
         number.Padding = new Thickness(11, 0, 67, 0);
         var rail = new Slider { Style = (Style)FindResource("FluentSlider"), Width = 246, Margin = new Thickness(11, 0, 10, 0),
@@ -251,7 +255,7 @@ public partial class SettingsPage : UserControl
             if (next == value) return;
             value = next;
             rail.Value = next;
-            Queue(key, next);
+            if (enabled) Queue(key, next);
         }
         void CommitText() => Set(int.TryParse(number.Text, out int next) ? next : value);
         commitInputs.Add(CommitText);
@@ -290,6 +294,22 @@ public partial class SettingsPage : UserControl
         inputs.Children.Add(spin);
         inputs.Children.Add(rail);
         ranges.Add((number, rail, keepSlider));
+        if (optional)
+        {
+            var toggle = new CheckBox { Style = (Style)FindResource("FluentSwitch"), IsChecked = enabled,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+            System.Windows.Automation.AutomationProperties.SetName(toggle, UiLanguage.T(label));
+            inputs.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+            toggle.Click += (_, _) =>
+            {
+                enabled = toggle.IsChecked == true;
+                inputs.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+                Queue(key, enabled ? value : 0);
+            };
+            Card(label, details, icon, new StackPanel { Orientation = Orientation.Horizontal, Children = { inputs, toggle } },
+                wide: true, container: container);
+            return;
+        }
         Card(label, details, icon, inputs, wide: keepSlider, container: container);
     }
 

@@ -128,7 +128,43 @@ internal sealed class GifPreview : IDisposable
         return true;
     }
 
-    private void UpdatePixels()
+    internal static byte[]? Resize(Stream source, GifBitmapDecoder decoder, int limit, CancellationToken token)
+    {
+        var (width, height, _) = ImageDetails.Read(source, decoder);
+        var (w, h) = ImportImageSize.Target(width, height, limit);
+        if ((w, h) == (width, height)) return null;
+        if (!LegacyAnimatedGif.Available) throw new NotSupportedException("suzu-legacy-palette.dll");
+        // GDI+ invents a repeat count of 1 when no loop extension exists.
+        var metadata = decoder.Metadata as BitmapMetadata;
+        int? repeats = metadata?.GetQuery("/appext/application") is byte[] app &&
+            (app.AsSpan().SequenceEqual("NETSCAPE2.0"u8) || app.AsSpan().SequenceEqual("ANIMEXTS1.0"u8)) &&
+            metadata.GetQuery("/appext/data") is byte[] { Length: >= 4 } data && data[1] == 1
+            ? BitConverter.ToUInt16(data, 2) : null;
+        source.Position = 0;
+        using var image = Drawing.Image.FromStream(source);
+        using var scaled = new Drawing.Bitmap(w, h, DrawingImaging.PixelFormat.Format32bppArgb);
+        var timing = Property(image, 0x5100);
+        int count = image.GetFrameCount(DrawingImaging.FrameDimension.Time);
+        var bgra = new byte[w * h * 4];
+        return LegacyAnimatedGif.Build((add, loop) =>
+        {
+            loop(repeats);
+            for (int i = 0; i < count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (i > 0) image.SelectActiveFrame(DrawingImaging.FrameDimension.Time, i);
+                DrawFrame(image, scaled);
+                var data = scaled.LockBits(new Drawing.Rectangle(0, 0, w, h),
+                    DrawingImaging.ImageLockMode.ReadOnly, scaled.PixelFormat);
+                try { System.Runtime.InteropServices.Marshal.Copy(data.Scan0, bgra, 0, bgra.Length); }
+                finally { scaled.UnlockBits(data); }
+                var delay = timing is not null && i < timing.Length / 4 ? BitConverter.ToUInt32(timing, i * 4) : 0;
+                add(bgra, w, h, delay * 10d);
+            }
+        }, removeHiddenRgb: true, token, fullFrames: true, preserveTiming: true);
+    }
+
+    private static void DrawFrame(Drawing.Image gif, Drawing.Bitmap pixels)
     {
         using (var graphics = Drawing.Graphics.FromImage(pixels))
         {
@@ -137,6 +173,11 @@ internal sealed class GifPreview : IDisposable
             graphics.Clear(Drawing.Color.Transparent);
             graphics.DrawImage(gif, 0, 0, pixels.Width, pixels.Height);
         }
+    }
+
+    private void UpdatePixels()
+    {
+        DrawFrame(gif, pixels);
         var data = pixels.LockBits(new Drawing.Rectangle(0, 0, pixels.Width, pixels.Height),
             DrawingImaging.ImageLockMode.ReadOnly, PixelFormat);
         try

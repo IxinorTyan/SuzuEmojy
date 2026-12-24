@@ -29,6 +29,7 @@ public partial class MainWindow
     internal bool HasPendingWrite => LibraryBusy || inboxWork.IsBusy || imports.IsRunning;
     private bool CanQueueImport => commands is not null && (imports.IsRunning || !LibraryBusy);
     internal event Action<LibrarySnapshot>? LibraryChanged;
+    internal event Action? ImagesResized;
 
     internal async Task RecordRecent(Sticker sticker, int limit)
     {
@@ -45,6 +46,18 @@ public partial class MainWindow
 
     private void EnableLibraryActions()
     {
+        ResizeLabel.Text = UiLanguage.F("最大边长（1–{0} px）", ImportImageSize.MaxSide);
+        System.Windows.Automation.AutomationProperties.SetName(ResizeSide, ResizeLabel.Text);
+        ResizeDefault.Content = UiLanguage.T("设为默认导入尺寸");
+        ResizeApply.Content = UiLanguage.T("确定");
+        ResizeCancel.Content = UiLanguage.T("取消");
+        ResizeSide.TextChanged += (_, _) => UpdateResize();
+        ResizeSide.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && ResizeApply.IsEnabled) { e.Handled = true; ApplyResize(); }
+        };
+        ResizeApply.Click += (_, _) => ApplyResize();
+        ResizeCancel.Click += (_, _) => CloseResize();
         SelectionActions.Visibility = Visibility.Visible;
         SelectionActions.Click += (_, _) =>
         {
@@ -74,7 +87,7 @@ public partial class MainWindow
         ConfigureDrop(GalleryPage, () => current?.Name);
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Handled || !OnGalleryPage || Search.IsKeyboardFocusWithin) return;
+            if (e.Handled || !OnGalleryPage || Search.IsKeyboardFocusWithin || ResizeSide.IsKeyboardFocusWithin) return;
             if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && CanQueueImport)
             {
                 e.Handled = true;
@@ -133,6 +146,11 @@ public partial class MainWindow
             if (optimistic is not null) pendingEdit = null;
             if (response.Snapshot is { } snapshot)
             {
+                if (command.Action == "resize" && response.Result.LibraryChanged)
+                {
+                    gallery.InvalidateThumbnails();
+                    ImagesResized?.Invoke();
+                }
                 string? arrival = optimistic is null && command.Action is ("add" or "move") && response.Result.Count > 0 ? command.Value : null;
                 AcceptSnapshot(snapshot, nextCategory, command.Action is "settings" or "set_wallpaper" or "clear_wallpaper",
                     preserveSelection: background || preserveGallery || reordering, orderAction: orderAction,
@@ -421,6 +439,77 @@ public partial class MainWindow
             Run(command, UiLanguage.T("删除分类夹"));
     }
 
+    private bool resizeFromSelection;
+    private ImageDetails? resizeOriginal;
+
+    private void ResizeImages(Sticker[] items)
+    {
+        if (LibraryBusy) return;
+        resizeFromSelection = selecting;
+        if (!selecting) SetSelection(true);
+        selected.UnionWith(items);
+        SelectionTools.Visibility = Visibility.Collapsed;
+        ResizeTools.Visibility = Visibility.Visible;
+        ResizeDefault.IsChecked = false;
+        ResizeSide.Text = (ImportImageSize.Configured(library.Settings) ?? ImportImageSize.MaxSide).ToString();
+        RefreshSelection();
+        ResizeSide.Focus();
+        ResizeSide.SelectAll();
+    }
+
+    private void CloseResize()
+    {
+        ResizeTools.Visibility = Visibility.Collapsed;
+        SelectionTools.Visibility = Visibility.Visible;
+        if (!resizeFromSelection) SetSelection(false);
+    }
+
+    private async void RefreshResize()
+    {
+        resizeOriginal = null;
+        UpdateResize();
+        if (selected.Count != 1) return;
+        var item = selected.Single();
+        try
+        {
+            var size = await Task.Run(() => ImageDetails.Read(item.Path, default));
+            if (selected.Count != 1 || !selected.Contains(item)) return;
+            resizeOriginal = size;
+            UpdateResize();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException or NotSupportedException)
+        { ReportIssue(UiLanguage.T("调整图片尺寸"), e.Message, MessageBoxImage.Warning, inline: true); }
+    }
+
+    private void UpdateResize()
+    {
+        bool valid = int.TryParse(ResizeSide.Text, out int limit) && limit is >= 1 and <= ImportImageSize.MaxSide;
+        ResizeSide.Tag = valid ? null : "True";
+        ResizeApply.IsEnabled = valid && selected.Count > 0;
+        ResizeDimensions.Text = SelectionCount.Text;
+        if (!valid || resizeOriginal is not { } size) return;
+        var (w, h) = ImportImageSize.Target(size.Width, size.Height, limit);
+        ResizeDimensions.Text = $"{size.Width} × {size.Height}  →  {w} × {h}";
+    }
+
+    private async void ApplyResize()
+    {
+        int limit = int.Parse(ResizeSide.Text);
+        var paths = selected.Select(item => item.Path).ToArray();
+        var title = UiLanguage.T("调整图片尺寸");
+        var result = await RunAction(new("resize", paths, Limit: limit), title, preserveGallery: true, inlineErrors: true,
+            activity: paths.Length > 1 ? (title, SelectionCount.Text) : null);
+        if (result is null) return;
+        if (result.Failed > 0)
+            ReportIssue(title, string.Join(Environment.NewLine, result.Warnings!), MessageBoxImage.Warning, inline: true);
+        if (ResizeDefault.IsChecked == true && result.Failed == 0)
+        {
+            settingsPage = null;
+            SaveSettings(new() { [ImportImageSize.Setting] = limit });
+        }
+        CloseResize();
+    }
+
     private FluentMenu CardMenu(Sticker[] items)
     {
         preview.Hide();
@@ -466,6 +555,7 @@ public partial class MainWindow
             menu.AddItem(UiLanguage.T("批量添加关键词..."), () => Tags("add_tags", UiLanguage.T("批量添加关键词"), UiLanguage.T("请输入关键词：")));
             menu.AddItem(UiLanguage.T("批量移除关键词..."), () => Tags("remove_tags", UiLanguage.T("批量移除关键词"), UiLanguage.T("请输入关键词：")));
         }
+        menu.AddItem(UiLanguage.T("调整图片尺寸"), () => ResizeImages(items));
         menu.AddItem(UiLanguage.T("移到最前"), () => Run(new("order_edge", paths, Kind: "front"), UiLanguage.T("表情排序")));
         menu.AddItem(UiLanguage.T("移到最后"), () => Run(new("order_edge", paths, Kind: "back"), UiLanguage.T("表情排序")));
         menu.AddSeparator();

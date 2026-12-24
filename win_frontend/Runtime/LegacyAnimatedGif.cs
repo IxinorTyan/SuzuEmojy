@@ -51,7 +51,7 @@ internal static class LegacyAnimatedGif
     }, removeHiddenRgb: true, token, fullFrames: true);
 
     internal static byte[] Build(Action<AddFrame, Action<int?>> render, bool removeHiddenRgb, CancellationToken token,
-        bool webp = false, uint webpBackground = 0, bool fullFrames = false)
+        bool webp = false, uint webpBackground = 0, bool fullFrames = false, bool preserveTiming = false)
     {
         var frames = new List<Frame>();
         int? loop = null;
@@ -170,7 +170,7 @@ internal static class LegacyAnimatedGif
             if (frames.Count > 0)
             {
                 var previous = frames[frames.Count - 1];
-                if (Difference(previous, frame, width, height, blank: false, webp, token) is null)
+                if (!preserveTiming && Difference(previous, frame, width, height, blank: false, webp, token) is null)
                 {
                     frames[frames.Count - 1] = previous with { Delay = previous.Delay + frame.Delay };
                     return;

@@ -111,8 +111,67 @@ internal static class LibraryRefurbishTests
         Require(savedReport.RootElement.GetProperty("Resized").GetInt32() == report.Resized,
             "The verified report must be present in the published output.");
         Require(File.Exists(Path.Combine(destination, StartupLibraryRefurbish.Receipt)), "A standalone output must not be refurbished again at startup.");
+        await CheckResize(work, wide);
         await CheckStartup(source, wide, work, original);
         CheckSyncedStartup(work);
+    }
+
+    private static async Task CheckResize(string work, string wide)
+    {
+        var data = Path.Combine(work, "resize");
+        var commands = new LibraryCommands(work, data);
+        var token = CancellationToken.None;
+        var fixture = Path.Combine(work, "resize-source");
+        NativeGalleryFixture.Create(fixture, 2, dark: false);
+        var gif = Path.Combine(fixture, "data", "images", "0000.gif");
+        var small = Path.Combine(work, "small.png");
+        SavePicture(small, 32, 16);
+        var originals = new[] { wide, gif, small };
+        var first = (await commands.Run(new("import", originals, Category: "测试"), true)).Snapshot!;
+        var paths = first.Images.Select(item => item.Path).ToArray();
+        await commands.Run(new("tags", paths, Value: "标签"), false);
+        var unchanged = File.ReadAllBytes(paths[2]);
+        Require(PixelSize(paths[0]) == (720, 360) && File.ReadAllBytes(paths[1]).SequenceEqual(File.ReadAllBytes(gif)),
+            "Without a custom size, preserve animated GIF bytes and cap stills at 720.");
+        try
+        {
+            await commands.Run(new("resize", paths, Limit: 721), false);
+            throw new InvalidOperationException("A manual resize above 720 must be rejected.");
+        }
+        catch (ArgumentOutOfRangeException) { }
+        try
+        {
+            await commands.SaveSettings(new Dictionary<string, object> { [ImportImageSize.Setting] = 721 });
+            throw new InvalidOperationException("An import limit above 720 must be rejected.");
+        }
+        catch (ArgumentException) { }
+        if (!LegacyAnimatedGif.Available)
+        {
+            await commands.Run(new("resize", [paths[0]], Limit: 64), true);
+            Require(PixelSize(paths[0]) == (64, 32), "A single static image should resize without a GIF encoder.");
+            return;
+        }
+        var result = await commands.Run(new("resize", paths, Limit: 64), true);
+        var saved = LibrarySnapshotReader.Read(data, token);
+        Require(result.Result is { Count: 2, Skipped: 1, Failed: 0 } && PixelSize(paths[0]) == (64, 32) &&
+            PixelSize(paths[1]) == (64, 64) && File.ReadAllBytes(paths[2]).SequenceEqual(unchanged) &&
+            saved.Images.Select(item => item.Path).SequenceEqual(paths) &&
+            saved.Images.All(item => item.Categories.Single() == "测试" && item.Keywords == "标签"),
+            "A mixed resize must retain order, membership, keywords and the original bytes of small images.");
+        using (var movie = GifPreview.Open(paths[1], 128))
+            Require(movie is { FrameCount: 2 } && movie.Delay.TotalMilliseconds == 180 && movie.Advance() &&
+                movie.Delay.TotalMilliseconds == 180 && movie.Advance(), "GIF timing and looping changed.");
+        Require((await commands.Run(new("import", paths), false)).Result is { Count: 0, Skipped: 3 },
+            "Resized files must be indexed under their new identities.");
+        var fresh = new LibraryCommands(work, Path.Combine(work, "custom-size"));
+        await fresh.SaveSettings(new Dictionary<string, object> { [ImportImageSize.Setting] = 64 });
+        var custom = (await fresh.Run(new("import", originals), true)).Snapshot!;
+        Require(PixelSize(custom.Images[0].Path) == (64, 32) &&
+            File.ReadAllBytes(custom.Images[1].Path).SequenceEqual(File.ReadAllBytes(paths[1])) &&
+            PixelSize(wide) == (1200, 600) && PixelSize(gif) == (128, 128), "Custom import must fit both formats without editing sources.");
+        await fresh.SaveSettings(new Dictionary<string, object> { [ImportImageSize.Setting] = 0 });
+        Require(ImportImageSize.Configured((await LibrarySnapshot.ReadAsync(Path.Combine(work, "custom-size"))).Settings) is null,
+            "Reset must restore the original import policy.");
     }
 
     private static async Task CheckStartup(string source, string wide, string work, Dictionary<string, byte[]> original)

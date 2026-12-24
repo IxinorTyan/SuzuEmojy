@@ -47,6 +47,8 @@ internal static class WindowsLibraryRuntime
                 return new(ExchangeV1Import.TryRun(data, command.Value!, token, progress), CanReload: true);
             case "import":
                 return new(LocalImageImport.TryRun(data, command.Paths ?? [], command.Category, token, progress, ffmpeg), CanReload: true);
+            case "resize":
+                return new(LibraryResize.Run(data, command, token, progress), CanReload: true);
             case "delete":
             case "remove_category":
                 return new(LibraryDeletion.TryRun(data, command, token, progress), CanReload: true);

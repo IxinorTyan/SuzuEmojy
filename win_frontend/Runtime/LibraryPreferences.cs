@@ -68,6 +68,7 @@ internal static class LibraryPreferences
             "sidebar_width_grid" or "sidebar_width_list" => n is >= 60 and <= 400,
             "preview_delay" => n is >= 0 and <= 5000,
             "preview_size" => n is >= 80 and <= 800,
+            ImportImageSize.Setting => n is >= 0 and <= ImportImageSize.MaxSide,
             "quick_panel_width" => n is >= 250 and <= 800,
             "quick_panel_height" => n is >= 150 and <= 1000,
             "quick_panel_thumbnail_size" => n is >= 40 and <= 200,

@@ -101,6 +101,7 @@ internal sealed class DesktopSession : IDisposable
             BindHotkeys();
         }
         window.LibraryChanged += RefreshLibrary;
+        window.ImagesResized += () => quickPanel?.Gallery.InvalidateThumbnails();
         window.HotkeyRecordingChanged += SetHotkeyRecording;
         window.StickerActivated += CopyMainSticker;
         window.Gallery.DragFilePath = DragFilePath;

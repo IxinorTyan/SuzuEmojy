@@ -65,10 +65,11 @@
         </controls:FluentScrollViewer>
         <Canvas x:Name="GalleryMotion" Grid.Row="1" IsHitTestVisible="False" ClipToBounds="True"/>
         <Canvas x:Name="GalleryInsertionLayer" Grid.Row="1" IsHitTestVisible="False" ClipToBounds="True"/>
-        <Border x:Name="SelectionBar" Grid.Row="2" Height="56" Visibility="Collapsed"
+        <Border x:Name="SelectionBar" Grid.Row="2" MinHeight="56" Visibility="Collapsed"
                 Background="{DynamicResource CategorySurface}" BorderBrush="{DynamicResource Divider}"
                 BorderThickness="0,1,0,0">
-          <DockPanel Margin="24,0" VerticalAlignment="Center">
+          <Grid>
+          <DockPanel x:Name="SelectionTools" Margin="24,0" VerticalAlignment="Center">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
               <Button x:Name="SelectAll" Content="全选" Style="{StaticResource ToolButton}" Width="58"/>
               <Button x:Name="SelectionActions" Content="批量操作" Style="{StaticResource ToolButton}" Width="72" Visibility="Collapsed"/>
@@ -76,6 +77,18 @@
             </StackPanel>
             <TextBlock x:Name="SelectionCount" VerticalAlignment="Center"/>
           </DockPanel>
+          <WrapPanel x:Name="ResizeTools" Visibility="Collapsed" VerticalAlignment="Center" Margin="12,6">
+            <WrapPanel.Resources>
+              <ResourceDictionary Source="Controls/FluentFields.xaml"/>
+            </WrapPanel.Resources>
+            <TextBlock x:Name="ResizeLabel" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBox x:Name="ResizeSide" Style="{StaticResource FluentField}" Width="62" Margin="0,4,8,4"/>
+            <TextBlock x:Name="ResizeDimensions" VerticalAlignment="Center" Margin="0,0,12,0"/>
+            <CheckBox x:Name="ResizeDefault" Style="{StaticResource FluentCheckBox}" Margin="0,4,8,4" VerticalAlignment="Center"/>
+            <Button x:Name="ResizeApply" Style="{StaticResource ToolButton}" MinWidth="52"/>
+            <Button x:Name="ResizeCancel" Style="{StaticResource ToolButton}" MinWidth="52"/>
+          </WrapPanel>
+          </Grid>
         </Border>
       </Grid>
     </Grid>

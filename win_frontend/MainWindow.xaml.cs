@@ -136,6 +136,8 @@ public partial class MainWindow : Window
         LeaveSelection.Click += (_, _) => SetSelection(false);
         PreviewKeyDown += (_, e) => {
             if (!OnGalleryPage) return;
+            if (ResizeTools.IsVisible && e.Key == Key.Escape) { CloseResize(); e.Handled = true; return; }
+            if (ResizeSide.IsKeyboardFocusWithin) return;
             if (selectionMode != SelectionMode.None && e.Key == Key.Escape) { SetSelection(false); e.Handled = true; }
             if (selectionMode != SelectionMode.None && e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control && !Search.IsKeyboardFocusWithin)
             {
@@ -467,6 +469,8 @@ public partial class MainWindow : Window
 
     private void SetSelectionMode(SelectionMode mode)
     {
+        ResizeTools.Visibility = Visibility.Collapsed;
+        SelectionTools.Visibility = Visibility.Visible;
         bool value = mode != SelectionMode.None;
         if (value) preview.Hide();
         selectionMode = mode;
@@ -488,6 +492,7 @@ public partial class MainWindow : Window
         SelectionCount.Text = string.Format(UiLanguage.T("已选择 {0} 项"), count);
         SelectionActions.Content = UiLanguage.T(selectingCategories ? "批量删除" : "批量操作");
         SelectionActions.IsEnabled = count > 0;
+        if (ResizeTools.Visibility == Visibility.Visible) RefreshResize();
         gallery.ApplySelection(selected);
     }
 

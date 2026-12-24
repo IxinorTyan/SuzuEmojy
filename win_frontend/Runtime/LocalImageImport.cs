@@ -32,6 +32,7 @@ internal static class LocalImageImport
         var empty = new LibraryResult(0, 0, 0, null, [], null, scan.Stats);
         if (token.IsCancellationRequested) return empty with { Cancelled = 1 };
         if (scan.Items.Length == 0) return empty;
+        var limit = ImportImageSize.Configured(LibrarySnapshotReader.ReadObject(data, "config.json"));
         var categoryIds = new Dictionary<string, int>(StringComparer.Ordinal);
         var groups = new List<IngestCategory>();
         var working = Path.Combine(Path.GetTempPath(), $"suzu-native-import-{Guid.NewGuid():N}");
@@ -52,7 +53,7 @@ internal static class LocalImageImport
                 try
                 {
                     if ((preserveOriginal || preserveOriginalPaths?.Contains(entry.Path) == true
-                        ? PrepareOriginal(entry.Path, temp, token) : Prepare(entry.Path, temp, [], token, ffmpeg)) is not { } item)
+                        ? PrepareOriginal(entry.Path, temp, token) : Prepare(entry.Path, temp, [], token, ffmpeg, limit: limit)) is not { } item)
                     {
                         failed++;
                         rejected?.Invoke(entry.Path);
@@ -170,15 +171,15 @@ internal static class LocalImageImport
     internal static IngestResource? PrepareForRefurbish(string original, string staged, CancellationToken token) =>
         Prepare(original, staged, [], token, failOnIo: true, oversizedOnly: true);
 
-    private static IngestResource? Prepare(string original, string staged, int[] categories, CancellationToken token,
-        string? ffmpeg = null, bool keepGif = false, bool failOnIo = false, bool oversizedOnly = false)
+    internal static IngestResource? Prepare(string original, string staged, int[] categories, CancellationToken token,
+        string? ffmpeg = null, bool keepGif = false, bool failOnIo = false, bool oversizedOnly = false, int? limit = null)
     {
         try
         {
             using var input = File.Open(original, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (ffmpeg is not null && StickerVideoConverter.IsWebm(input))
                 return StickerVideoConverter.Clean(ffmpeg, original, (output, animated) =>
-                    Prepare(output, staged, categories, token, keepGif: animated), token);
+                    Prepare(output, staged, categories, token, keepGif: animated, limit: limit), token);
             if (LegacyAnimatedGif.Available && NativeLottie.Available && NativeLottie.LooksCompressed(input))
                 return PrepareGif(NativeLottie.Gif(NativeWebp.Read(input, token), token), keep: false);
             if (ApngDecoder.HasAnimationControl(input))
@@ -193,6 +194,7 @@ internal static class LocalImageImport
                 image = NativeWebp.Still(bytes, token);
             }
             bool animated = image is null && QqCacheScanner.SignatureAtStart(input) == "gif";
+            byte[]? resizedGif = null;
             bool needsOriginal = false;
             string? key = null;
             input.Position = 0;
@@ -207,24 +209,33 @@ internal static class LocalImageImport
                     needsOriginal = true;
                 }
                 else if (gif.Frames.Count == 0) return null;
+                else if (limit is int side) resizedGif = GifPreview.Resize(input, gif, side, token);
             }
             using var output = new FileStream(staged, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
             if (animated)
             {
-                input.Position = 0;
-                var bytes = new byte[128 * 1024];
-                int count;
-                while ((count = input.Read(bytes, 0, bytes.Length)) != 0)
+                if (resizedGif is not null)
                 {
-                    token.ThrowIfCancellationRequested();
-                    output.Write(bytes, 0, count);
+                    output.Write(resizedGif, 0, resizedGif.Length);
+                    needsOriginal = true;
+                }
+                else
+                {
+                    input.Position = 0;
+                    var bytes = new byte[128 * 1024];
+                    int count;
+                    while ((count = input.Read(bytes, 0, bytes.Length)) != 0)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        output.Write(bytes, 0, count);
+                    }
                 }
             }
             else
             {
                 image ??= ResourceIdentityV1.DecodePng(input, token) ?? ResourceIdentityV1.DecodeOtherStill(input, token);
                 if (image is null) return null;
-                var fitted = ImportImageSize.Fit(image);
+                var fitted = ImportImageSize.Fit(image, limit ?? ImportImageSize.MaxSide);
                 if (!ReferenceEquals(fitted, image)) needsOriginal = true;
                 else if (oversizedOnly) return null;
                 image = fitted;
@@ -257,7 +268,7 @@ internal static class LocalImageImport
             }
             md5.TransformFinalBlock([], 0, 0);
             string fileHash = BitConverter.ToString(md5.Hash!).Replace("-", "").ToLowerInvariant();
-            key ??= "f:" + fileHash; // Animated GIF bytes were copied as-is from the open stream.
+            key ??= "f:" + fileHash;
             string name = DateTime.Now.ToString("yyyyMMddHHmmssffffff", CultureInfo.InvariantCulture) + (animated ? ".gif" : ".png");
             return new(new(output.Length, Crc32.Finish(crc), () => File.OpenRead(staged)), name, key, fileHash, 0, [], categories,
                 needsOriginal && !failOnIo ? (original, RuntimePrimitives.Revision(input.SafeFileHandle)) : null);
@@ -269,7 +280,7 @@ internal static class LocalImageImport
                 {
                     using (var converted = File.Open(temporary, FileMode.CreateNew, FileAccess.Write))
                         converted.Write(bytes, 0, bytes.Length);
-                    return Prepare(temporary, staged, categories, token, keepGif: keep);
+                    return Prepare(temporary, staged, categories, token, keepGif: keep, limit: limit);
                 }
                 finally { RuntimePrimitives.DiscardTemporaryFile(temporary); }
             }

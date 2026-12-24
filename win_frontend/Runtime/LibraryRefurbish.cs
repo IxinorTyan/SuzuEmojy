@@ -8,7 +8,7 @@ using static SuzuEmojy.Windows.LibrarySnapshotReader;
 
 namespace SuzuEmojy.Windows;
 
-// Never publishes a half-processed gallery and never writes into the input gallery.
+// A refurbishment builds a separate gallery. Manual resizes share the index update only.
 internal static class LibraryRefurbish
 {
     private static readonly StringComparer Names = LibraryImagePaths.Comparer;
@@ -16,7 +16,7 @@ internal static class LibraryRefurbish
     internal static readonly string[] Mirrors = ["hashes.json", "metadata.json", "categories.json",
         "category_icons.json", "order.json", "recent.json"];
     internal const string ReportFile = "refurbish-report.json";
-    private sealed record Cleaned(string Before, string After, string PixelKey, string FileMd5, long Size, long Modified);
+    internal sealed record Cleaned(string Before, string After, string PixelKey, string FileMd5, long Size, long Modified);
     internal sealed record Report(int LongEdge, int Images, int Recleaned, int Resized, int PreservedAnimations,
         string[] UnchangedBecauseUnreadable, string[] PreservedSyncIdentity, Dictionary<string, string> Renames, string[][] ExactDuplicateGroups);
 
@@ -157,7 +157,7 @@ internal static class LibraryRefurbish
             finally { RuntimePrimitives.DiscardTemporaryFile(temporary); }
         }
         progress?.Invoke(files.Count, files.Count);
-        UpdateIndexes();
+        CommitCleaned(source, stage, files, cleaned, renames, token);
         LibraryIndexWarmup.Run(stage, token);
 
         var duplicates = new List<string[]>();
@@ -190,7 +190,12 @@ internal static class LibraryRefurbish
             JsonSerializer.Serialize(report, result, new JsonSerializerOptions { WriteIndented = true });
         StartupLibraryRefurbish.WriteReceipt(stage, token);
         return result;
+    }
 
+    internal static void CommitCleaned(string source, string stage, List<(string Path, string Name)> files,
+        List<Cleaned> cleaned, Dictionary<string, string> renames, CancellationToken token)
+    {
+        UpdateIndexes();
         string NewName(string value) => renames.TryGetValue(Name(value), out var newName) ? newName : Name(value);
 
         string? Icon(string? value)
@@ -207,40 +212,55 @@ internal static class LibraryRefurbish
         void UpdateIndexes()
         {
             using var db = LibraryDatabases.TryOpen(stage, recent: true, token, out var recent)
-                ?? throw new InvalidDataException("无法更新翻新副本的索引：" + stage);
-            foreach (var table in new[] { "image_features", "sync_key_checks", LibraryImportIndex.FilesTable,
-                LibraryImportIndex.SendsTable, LibraryImportIndex.AndroidTable, "meta.image_metadata", "category.category_images" })
-                RenameRows(table);
-            if (recent) RenameRows("history.recent_history");
-            foreach (var row in db.Read("SELECT name, icon_path FROM category.categories WHERE icon_path IS NOT NULL", 2, token))
-                if (Icon(row[1]) != row[1])
-                    db.Execute("UPDATE category.categories SET icon_path = ? WHERE name = ?", token, Icon(row[1]), row[0]);
-            db.Execute("DELETE FROM gallery_order.item_orders", token);
-            for (int i = 0; i < files.Count; i++)
-                db.Execute("INSERT INTO gallery_order.item_orders VALUES (?, ?)", token, NewName(files[i].Name), i);
+                ?? throw new InvalidDataException("无法更新图库索引：" + stage);
+            bool inPlace = source == stage;
+            if (!inPlace || renames.Count > 0)
+            {
+                foreach (var table in new[] { "image_features", "sync_key_checks", LibraryImportIndex.FilesTable,
+                    LibraryImportIndex.SendsTable, LibraryImportIndex.AndroidTable, "meta.image_metadata", "category.category_images" })
+                    RenameRows(table);
+                if (recent) RenameRows("history.recent_history");
+                foreach (var row in db.Read("SELECT name, icon_path FROM category.categories WHERE icon_path IS NOT NULL", 2, token))
+                    if (Icon(row[1]) != row[1])
+                        db.Execute("UPDATE category.categories SET icon_path = ? WHERE name = ?", token, Icon(row[1]), row[0]);
+                db.Execute("DELETE FROM gallery_order.item_orders", token);
+                for (int i = 0; i < files.Count; i++)
+                    db.Execute("INSERT INTO gallery_order.item_orders VALUES (?, ?)", token, NewName(files[i].Name), i);
+            }
             foreach (var item in cleaned)
             {
                 db.Execute("INSERT OR IGNORE INTO image_features(image_path) VALUES (?)", token, item.After);
                 db.Execute("UPDATE image_features SET md5 = ?, dhash = NULL, phash = NULL, sync_key = ?, file_size = ?, mtime_ns = ? WHERE image_path = ?",
                     token, item.FileMd5, item.PixelKey, item.Size, item.Modified, item.After);
                 db.Execute("DELETE FROM sync_key_checks WHERE image_path = ?", token, item.After);
+                if (!inPlace) continue;
+                using var saved = File.OpenRead(Path.Combine(stage, "images", item.After));
+                LibraryImportIndex.Record(db, item.After, LibraryImportIndex.Inspect(saved, token, item.FileMd5), token);
+                db.Execute($"DELETE FROM {LibraryImportIndex.SendsTable} WHERE image_path = ?", token, item.After);
+                db.Execute($"DELETE FROM {LibraryImportIndex.AndroidTable} WHERE image_path = ?", token, item.After);
+            }
+            var refreshed = cleaned.Select(item => item.Before).ToHashSet(Names);
+            var hashes = ReadObject(stage, "hashes.json").Where(pair =>
+                !refreshed.Contains(Name(pair.Key.Length == 32 && pair.Key.All(Uri.IsHexDigit) ? Text(pair.Value) : pair.Key)))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+            foreach (var item in cleaned) hashes[item.FileMd5] = JsonSerializer.SerializeToElement(item.After);
+            if (inPlace && renames.Count == 0)
+            {
+                LibraryEdits.Commit(db, stage, token, ("hashes.json", hashes));
+                return;
             }
             var metadata = ReadObject(stage, "metadata.json").ToDictionary(pair => RenameReference(pair.Key), pair => pair.Value, StringComparer.Ordinal);
             var categories = ReadObject(stage, "categories.json").ToDictionary(pair => pair.Key,
                 pair => pair.Value.ValueKind == JsonValueKind.Array ? pair.Value.EnumerateArray().Select(value =>
                     Text(value) is { } entry ? JsonSerializer.SerializeToElement(RenameReference(entry)) : value).ToArray() : [], StringComparer.Ordinal);
             var icons = ReadObject(stage, "category_icons.json").ToDictionary(pair => pair.Key, pair => Icon(Text(pair.Value)), StringComparer.Ordinal);
-            var refreshed = cleaned.Select(item => item.Before).ToHashSet(Names);
-            var hashes = ReadObject(stage, "hashes.json").Where(pair =>
-                !refreshed.Contains(Name(pair.Key.Length == 32 && pair.Key.All(Uri.IsHexDigit) ? Text(pair.Value) : pair.Key)))
-                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-            foreach (var item in cleaned) hashes[item.FileMd5] = JsonSerializer.SerializeToElement(item.After);
             LibraryEdits.Commit(db, stage, token, ("metadata.json", metadata), ("categories.json", categories), ("category_icons.json", icons),
                 ("hashes.json", hashes), ("order.json", files.Select(file => NewName(file.Name)).ToArray()),
                 ("recent.json", ReadNames(stage, "recent.json").Select(path => path is null ? null : RenameReference(path)).ToArray()));
 
             void RenameRows(string table)
             {
+                if (renames.Count == 0) return;
                 foreach (var row in db.Read($"SELECT DISTINCT image_path FROM {table}", 1, token))
                     if (row[0] is { } old && renames.ContainsKey(Name(old)))
                         db.Execute($"UPDATE {table} SET image_path = ? WHERE image_path = ?", token, RenameReference(old), old);
