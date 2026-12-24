@@ -186,12 +186,13 @@ internal sealed class LibraryImportIndex
         db.Execute("COMMIT", token);
     }
 
-    internal static int Warm(string root, CancellationToken token)
+    internal static int Warm(string root, CancellationToken token, string? startupTemp = null)
     {
         if (!Directory.Exists(Path.Combine(root, "images"))) return 0;
         var cached = Read(root, token);
         using var db = OpenWriter(root, token);
         var updated = new HashSet<string>(LibraryImagePaths.Comparer);
+        var live = startupTemp is null ? null : new HashSet<string>(LibraryImagePaths.Comparer);
         var pending = new List<(string Name, Entry Entry, Sent? Sent)>(30);
         // No transaction is held while reading or decoding image bytes. The
         // background lane publishes short, independent derived-index updates.
@@ -209,6 +210,13 @@ internal sealed class LibraryImportIndex
             else entry = previous!;
             cached.Files[file.Name] = entry;
             string gif = StaticGifCache.CachePath(file.FullName, entry.Revision, Path.Combine(root, "cache", "gif_output"));
+            if (live is not null)
+            {
+                live.Add(file.FullName);
+                live.Add(Path.GetFullPath(gif));
+                if (cached.Sends.TryGetValue(file.Name, out var saved) && saved.SourceRevision == entry.Revision)
+                    live.Add(Path.GetFullPath(saved.GifPath));
+            }
             Sent? sent = null;
             if (File.Exists(gif) && (!cached.Sends.TryGetValue(file.Name, out var oldSend) ||
                 oldSend.SourceRevision != entry.Revision || !Current(oldSend))) sent = InspectSend(entry.Revision, gif, token);
@@ -217,6 +225,7 @@ internal sealed class LibraryImportIndex
             if (pending.Count == 30) Flush();
         }
         Flush();
+        if (live is not null) LibraryCacheMaintenance.Run(root, startupTemp!, live, token);
         foreach (var file in cached.Files)
         {
             token.ThrowIfCancellationRequested();

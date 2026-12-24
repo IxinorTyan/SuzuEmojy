@@ -24,6 +24,7 @@ internal static class ImportIndexTests
         Require(File.Exists(sent) && LibraryImportIndex.Read(data, token).Sends.Count == 1,
             "A send did not persist its exact-file and pixel relationships.");
         Require(LibraryImportIndex.Warm(data, token) == 0, "Sending left the durable index incomplete.");
+        CheckCacheMaintenance(data, png, sent, token);
         for (int trial = 0; trial < 3; trial++)
         {
             using var process = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "SuzuEmojy.Windows.Tests.exe"),
@@ -75,6 +76,51 @@ internal static class ImportIndexTests
         }
         finally { release.SetResult(true); await background; }
         Console.WriteLine("Import SQLite index passed: cold processes, incremental updates/sends, exact candidates, deletion, and independent background lane.");
+    }
+
+    private static void CheckCacheMaintenance(string data, string png, string sent, CancellationToken token)
+    {
+        var cache = Path.Combine(data, "cache");
+        var old = DateTime.UtcNow.AddDays(-10);
+        string Copy(string name)
+        {
+            var path = Path.Combine(cache, "gif_output", name);
+            File.Copy(sent, path);
+            File.SetLastWriteTimeUtc(path, old);
+            return path;
+        }
+        var orphan = Copy(new string('a', 64) + ".gif");
+        var pending = Copy($".gif-{Guid.NewGuid():N}.tmp");
+        var unknown = Copy("other.gif");
+        var recent = Copy(new string('b', 64) + ".gif");
+        File.SetLastWriteTimeUtc(recent, DateTime.UtcNow);
+        File.SetLastWriteTimeUtc(sent, old);
+        var temp = Directory.CreateDirectory(Path.Combine(data, "test-temp"));
+        var empty = temp.CreateSubdirectory($"suzu-native-import-{Guid.NewGuid():N}");
+        var occupied = temp.CreateSubdirectory($"suzu-wechat-{Guid.NewGuid():N}");
+        var fresh = temp.CreateSubdirectory($"suzu-wechat-{Guid.NewGuid():N}");
+        File.WriteAllText(Path.Combine(occupied.FullName, "keep"), "keep");
+        empty.LastWriteTimeUtc = occupied.LastWriteTimeUtc = old;
+        var path = Path.Combine(cache, "similarity-v1.db");
+        using (var db = WindowsSqlite.OpenForWrite(path))
+        {
+            db.Execute("CREATE TABLE similarity_v1 (path TEXT PRIMARY KEY, payload TEXT)", token);
+            db.Execute("INSERT INTO similarity_v1 VALUES (?, 'live')", token, Path.GetFullPath(png));
+            db.Execute("BEGIN", token);
+            for (int i = 0; i < 1507; i++)
+                db.Execute("INSERT INTO similarity_v1 VALUES (?, zeroblob(512))", token, $"previous/{i}.png");
+            db.Execute("COMMIT", token);
+        }
+        long before = new FileInfo(path).Length;
+        LibraryImportIndex.Warm(data, token, temp.FullName);
+        Require(File.Exists(sent) && File.Exists(unknown) && File.Exists(recent) &&
+            !File.Exists(orphan) && !File.Exists(pending), "Wrong GIF cache entries removed.");
+        Require(!Directory.Exists(empty.FullName) && Directory.Exists(occupied.FullName) &&
+            Directory.Exists(fresh.FullName), "Wrong temp directories removed.");
+        using var check = WindowsSqlite.OpenIfPresent(path)!;
+        Require(check.Read("SELECT path FROM similarity_v1", 1, token).Single()[0] == Path.GetFullPath(png) &&
+            new FileInfo(path).Length < before, "Stale similarity entries or pages left behind.");
+        Console.WriteLine($"Cache cleanup: similarity {before} -> {new FileInfo(path).Length} bytes; live send preserved.");
     }
 
     internal static void ColdProcess(string data)

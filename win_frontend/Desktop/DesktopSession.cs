@@ -252,14 +252,14 @@ internal sealed class DesktopSession : IDisposable
         try
         {
             importIndexStarted = true;
-            _ = WarmImportIndex();
+            _ = WarmImportIndex(startup: true);
             await commands.Run(new("warm_indexes"), reload: false, cancellation);
         }
         catch (OperationCanceledException) { }
         catch (Exception error) { Trace.TraceWarning("Could not warm library indexes: {0}", error.Message); }
     }
 
-    private Task WarmImportIndex()
+    private Task WarmImportIndex(bool startup = false)
     {
         importIndexAgain = true;
         if (!importIndexWarmup.IsCompleted) return importIndexWarmup;
@@ -272,7 +272,8 @@ internal sealed class DesktopSession : IDisposable
                 do
                 {
                     importIndexAgain = false;
-                    await commands.Run(new("warm_import_indexes"), reload: false, maintenance.Token);
+                    await commands.Run(new("warm_import_indexes", Value: startup ? "startup" : null), reload: false, maintenance.Token);
+                    startup = false;
                 }
                 while (importIndexAgain && !maintenance.IsCancellationRequested);
             }
