@@ -83,7 +83,7 @@ internal sealed class PanelWindowLifecycle
         SetOpacity(newFrame ? 0 : surface.Opacity);
         if (restoring) window.WindowState = WindowState.Normal;
         place?.Invoke();
-        if (!window.IsVisible) window.Show();
+        if (!window.IsVisible) ShowWithoutActivation();
         if (current != revision) return;
         requestActivation?.Invoke();
         if (activation is not null && !await activation)
@@ -118,6 +118,35 @@ internal sealed class PanelWindowLifecycle
                 trace?.Invoke("FadeInCompleted");
             });
             return;
+        }
+    }
+
+    private void ShowWithoutActivation()
+    {
+        if (window.WindowState != WindowState.Maximized)
+        {
+            window.Show();
+            return;
+        }
+
+        // WPF requires ShowActivated for maximized windows. Suppress native
+        // activation only during Show, so paste can resume without stealing focus.
+        var source = HwndSource.FromHwnd(new WindowInteropHelper(window).EnsureHandle());
+        window.ShowActivated = true;
+        source.AddHook(NoFocus);
+        try { window.Show(); }
+        finally
+        {
+            source.RemoveHook(NoFocus);
+            window.ShowActivated = false;
+        }
+
+        static nint NoFocus(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+        {
+            if (msg != 0x0046) return 0; // WM_WINDOWPOSCHANGING
+            int offset = 2 * IntPtr.Size + 4 * sizeof(int); // WINDOWPOS.flags
+            Marshal.WriteInt32(lParam, offset, Marshal.ReadInt32(lParam, offset) | 0x10); // SWP_NOACTIVATE
+            return 0;
         }
     }
 

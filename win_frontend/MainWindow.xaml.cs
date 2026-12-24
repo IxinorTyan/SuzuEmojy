@@ -121,7 +121,10 @@ public partial class MainWindow : Window
         var close = AddCaption("close", UiLanguage.T("关闭"), Close);
         close.MouseEnter += (_, _) => { close.Foreground = Brushes.White; close.Background = FluentTheme.Brush("#C42B1C"); };
         close.MouseLeave += (_, _) => { close.SetResourceReference(ForegroundProperty, "Ink"); close.Background = Brushes.Transparent; };
+        var previousState = WindowState;
         StateChanged += (_, _) => {
+            Wallpaper.OnWindowStateChanged(previousState, WindowState);
+            previousState = WindowState;
             max.Content = FluentGlyph.Create(WindowState == WindowState.Maximized ? "restore" : "maximize", 14, max);
         };
 
