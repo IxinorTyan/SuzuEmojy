@@ -151,7 +151,7 @@ internal static class LibraryRefurbishTests
             Require(PixelSize(paths[0]) == (64, 32), "A single static image should resize without a GIF encoder.");
             return;
         }
-        CheckDefaultGifLimit(work, gif);
+        await CheckDefaultGifLimit(work, gif);
         var result = await commands.Run(new("resize", paths, Limit: 64), true);
         var saved = LibrarySnapshotReader.Read(data, token);
         Require(result.Result is { Count: 2, Skipped: 1, Failed: 0 } && PixelSize(paths[0]) == (64, 32) &&
@@ -175,7 +175,7 @@ internal static class LibraryRefurbishTests
             "Reset must restore the original import policy.");
     }
 
-    private static void CheckDefaultGifLimit(string work, string gif)
+    private static async Task CheckDefaultGifLimit(string work, string gif)
     {
         var token = CancellationToken.None;
         var old = Path.Combine(work, "gif-upgrade");
@@ -198,6 +198,17 @@ internal static class LibraryRefurbishTests
         using (var movie = GifPreview.Open(imported, 128))
             Require(movie is { FrameCount: 2 } && movie.Delay.TotalMilliseconds == 180 && movie.Advance() &&
                 movie.Delay.TotalMilliseconds == 180 && movie.Advance(), "Default import changed GIF timing or looping.");
+
+        var batch = Path.Combine(work, "gif-dedup");
+        var first = await new LibraryCommands(work, batch).Run(new("import", [original, imported], Category: "A"), true);
+        Require(first.Result is { Count: 1, Skipped: 1, Failed: 0 } &&
+            File.ReadAllBytes(first.Snapshot!.Images.Single().Path).SequenceEqual(File.ReadAllBytes(imported)),
+            "A large GIF and its 720px output must deduplicate in the same import batch.");
+        var again = await new LibraryCommands(work, batch).Run(new("import", [original], Category: "B"), true);
+        Require(again.Result is { Count: 0, Skipped: 1, Failed: 0 } &&
+            again.Snapshot!.Images.Single().Categories.OrderBy(name => name).SequenceEqual(new[] { "A", "B" }),
+            "Reimporting the original must reuse the resized GIF and add the new category.");
+
         Require(!StartupLibraryRefurbish.RunOnce(old, token, afterInstall: name =>
             {
                 if (name == "images") throw new IOException("Interrupt GIF upgrade");
