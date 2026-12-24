@@ -8,7 +8,7 @@
   "导入最大边长": "Maximum edge on import",
   "最大边长（1–{0} px）": "Longest edge (1–{0} px)",
   "设为默认导入尺寸": "Use as the default import size",
-  "关闭时仅静态图限 720 px，开启后包括 GIF": "Off: 720 px for stills only. On: include GIFs.",
+  "设置尺寸": "Set size",
   "无法处理图片": "Cannot process image",
   "服务器找不到更新资源（HTTP 404），发布包可能已被删除或镜像尚未同步。": "The update resource was not found (HTTP 404). The package may have been removed or the mirror may not be synchronized yet.",
   "服务器拒绝访问（HTTP {status}），可能受到访问限制。": "Access was denied (HTTP {status}). The server may restrict access.",

@@ -91,16 +91,11 @@ public partial class SettingsPage : UserControl
         Range(library, "sidebar_icon_size", "列表模式下侧边栏图标大小", "设置左侧分类夹列表图标的尺寸", Folder, 20, 12, 40, 1);
         Flag(library, "show_setting_button", "显示设置入口", "在主面板右上角显示快速进入设置的按钮", Paint, true);
         Flag(library, "show_multi_select_button", "显示多选入口", "在主面板右上角显示多选（批量选择）按钮", Tile, true);
-        var chooseWallpaper = new Button { Content = UiLanguage.T("选择图片…"), Style = (Style)FindResource("FluentPushButton") };
-        removeWallpaper = new Button { Content = UiLanguage.T("移除"), Style = chooseWallpaper.Style, Margin = new Thickness(7, 0, 0, 0) };
-        chooseWallpaper.Click += (_, _) => WallpaperRequested?.Invoke(true);
-        removeWallpaper.Click += (_, _) => WallpaperRequested?.Invoke(false);
+        var wallpaper = ImageSetting("背景图片", "选择图片…", WallpaperOptions);
+        removeWallpaper = wallpaper.Remove;
         removeWallpaper.IsEnabled = library.Wallpaper is not null;
-        Card("背景图片", null, Picture, new StackPanel
-        {
-            Orientation = Orientation.Horizontal, Children = { chooseWallpaper, removeWallpaper }
-        }, wide: true);
-        group.Children.Add(WallpaperOptions);
+        wallpaper.Choose.Click += (_, _) => WallpaperRequested?.Invoke(true);
+        removeWallpaper.Click += (_, _) => WallpaperRequested?.Invoke(false);
         Range(library, WallpaperSurface.BlurKey, "背景模糊度", null, Picture, 0, 0, WallpaperSurface.MaxBlur, 1,
             level => WallpaperTonePreview?.Invoke(WallpaperSurface.BlurKey, level), WallpaperOptions);
         Range(library, WallpaperSurface.BrightnessKey, "背景亮度", "负值调暗，正值调亮", Picture,
@@ -111,8 +106,7 @@ public partial class SettingsPage : UserControl
             level => WallpaperTonePreview?.Invoke(WallpaperSurface.OverlayOpacityKey, level), WallpaperOptions);
 
         Heading("高级设置");
-        Range(library, ImportImageSize.Setting, "导入最大边长", "关闭时仅静态图限 720 px，开启后包括 GIF",
-            Fit, ImportImageSize.MaxSide, 1, ImportImageSize.MaxSide, 10, toggleLabel: "调整图片尺寸");
+        ImportSize(library);
         Flag(library, "show_sidebar_tooltip", "图标模式悬浮提示", "在侧边栏折叠为仅图标模式时，鼠标悬停显示分类夹名称", Folder, true);
         Flag(library, "convert_static_to_gif", "发送时将静态图转为GIF",
             "复制或发送 PNG/JPG/WEBP 等静态图时自动转为 1 帧 GIF 格式，避免在 QQ 等聊天软件中显示为超大原图", Send, true);
@@ -212,12 +206,49 @@ public partial class SettingsPage : UserControl
         Groups.Children.Add(group);
     }
 
-    private SettingCard Card(string title, string? details, string icon, FrameworkElement input, bool wide = false, Panel? container = null)
+    private void Card(string title, string? details, string icon, FrameworkElement input, bool wide = false, Panel? container = null)
     {
         var card = new SettingCard(UiLanguage.T(title), UiLanguage.T(details ?? ""), icon, input);
         (container ?? group).Children.Add(card);
         if (wide) wideCards.Add(card);
-        return card;
+    }
+
+    private (Button Choose, Button Remove) ImageSetting(string title, string action, StackPanel options)
+    {
+        var choose = new Button { Content = UiLanguage.T(action), Style = (Style)FindResource("FluentPushButton") };
+        var remove = new Button { Content = UiLanguage.T("移除"), Style = choose.Style,
+            Margin = new Thickness(7, 0, 0, 0) };
+        Card(title, null, Picture, new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Children = { choose, remove }
+        }, wide: true);
+        group.Children.Add(options);
+        return (choose, remove);
+    }
+
+    private void ImportSize(LibrarySnapshot library)
+    {
+        var limit = ImportImageSize.Configured(library.Settings);
+        var options = new StackPanel { Visibility = limit.HasValue ? Visibility.Visible : Visibility.Collapsed };
+        var (choose, remove) = ImageSetting("调整图片尺寸", "设置尺寸", options);
+        remove.IsEnabled = limit.HasValue;
+        var (number, rail) = Range(library, ImportImageSize.Setting, "导入最大边长", null, Picture,
+            ImportImageSize.MaxSide, 1, ImportImageSize.MaxSide, 10, container: options, initial: limit ?? ImportImageSize.MaxSide);
+
+        choose.Click += (_, _) =>
+        {
+            remove.IsEnabled = true;
+            options.Visibility = Visibility.Visible;
+            Queue(ImportImageSize.Setting, (int)rail.Value);
+            number.Focus();
+            number.SelectAll();
+        };
+        remove.Click += (_, _) =>
+        {
+            remove.IsEnabled = false;
+            options.Visibility = Visibility.Collapsed;
+            Queue(ImportImageSize.Setting, 0);
+        };
     }
 
     private void Flag(LibrarySnapshot library, string key, string label, string? details, string icon, bool fallback)
@@ -236,12 +267,11 @@ public partial class SettingsPage : UserControl
         return input;
     }
 
-    private void Range(LibrarySnapshot library, string key, string label, string? details, string icon,
+    private (TextBox Number, Slider Rail) Range(LibrarySnapshot library, string key, string label, string? details, string icon,
         int fallback, int low, int high, int step, Action<int>? preview = null, Panel? container = null, bool keepSlider = false,
-        string? toggleLabel = null)
+        int? initial = null)
     {
-        bool enabled = toggleLabel is null || library.Number(key, 0, 0, high) > 0;
-        var value = enabled ? library.Number(key, fallback, low, high) : fallback;
+        var value = initial ?? library.Number(key, fallback, low, high);
         var number = Field(value.ToString(CultureInfo.InvariantCulture), 200);
         number.Padding = new Thickness(11, 0, 67, 0);
         var rail = new Slider { Style = (Style)FindResource("FluentSlider"), Width = 246, Margin = new Thickness(11, 0, 10, 0),
@@ -256,7 +286,7 @@ public partial class SettingsPage : UserControl
             if (next == value) return;
             value = next;
             rail.Value = next;
-            if (enabled) Queue(key, next);
+            if (container?.Visibility != Visibility.Collapsed) Queue(key, next);
         }
         void CommitText() => Set(int.TryParse(number.Text, out int next) ? next : value);
         commitInputs.Add(CommitText);
@@ -295,21 +325,8 @@ public partial class SettingsPage : UserControl
         inputs.Children.Add(spin);
         inputs.Children.Add(rail);
         ranges.Add((number, rail, keepSlider));
-        if (toggleLabel is not null)
-        {
-            var toggle = new CheckBox { Style = (Style)FindResource("FluentSwitch"), IsChecked = enabled };
-            Card(toggleLabel, details, icon, toggle, container: container);
-            var options = Card(label, null, icon, inputs, wide: keepSlider, container: container);
-            options.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-            toggle.Click += (_, _) =>
-            {
-                enabled = toggle.IsChecked == true;
-                options.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-                Queue(key, enabled ? value : 0);
-            };
-            return;
-        }
         Card(label, details, icon, inputs, wide: keepSlider, container: container);
+        return (number, rail);
     }
 
     private void AdjustLayout()
