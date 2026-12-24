@@ -10,7 +10,7 @@ internal sealed record WindowsInstall(string Root, string Data, string? Launcher
     internal const string PackageMarker = PortableLayout.Marker;
     internal string DiagnosticsDirectory => Launcher is null ? Root : Path.GetDirectoryName(Launcher)!;
     internal static readonly string[] ProgramFiles = [PortableLayout.Application, PackageMarker,
-        "suzu-webp.dll", "suzu-legacy-palette.dll", "rlottie.dll", "ffmpeg/ffmpeg.exe"];
+        "suzu-webp.dll", "suzu-legacy-palette.dll", "suzu_resize.dll", "rlottie.dll", "ffmpeg/ffmpeg.exe"];
 
     internal static WindowsInstall Locate(string applicationDirectory)
     {

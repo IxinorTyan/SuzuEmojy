@@ -112,8 +112,32 @@ internal static class LibraryRefurbishTests
             "The verified report must be present in the published output.");
         Require(File.Exists(Path.Combine(destination, StartupLibraryRefurbish.Receipt)), "A standalone output must not be refurbished again at startup.");
         await CheckResize(work, wide);
+        CheckAndroidParity(work);
         await CheckStartup(source, wide, work, original);
         CheckSyncedStartup(work);
+    }
+
+    private static void CheckAndroidParity(string work)
+    {
+        var assembly = typeof(LibraryRefurbishTests).Assembly;
+        using var keys = new StreamReader(assembly.GetManifestResourceStream("resize.keys.tsv")!);
+        while (keys.ReadLine() is { } line)
+        {
+            var fields = line.Split('\t');
+            var source = Path.Combine(work, fields[0]);
+            if (!File.Exists(source))
+            {
+                using var fixture = assembly.GetManifestResourceStream("resize." + fields[0])!;
+                using var file = File.Create(source);
+                fixture.CopyTo(file);
+            }
+            var target = source + "." + fields[1];
+            var saved = LocalImageImport.Prepare(source, target, [], CancellationToken.None,
+                limit: int.Parse(fields[1]));
+            Require(saved?.SyncKey == fields[2] && saved.Md5 == fields[3] &&
+                ResourceIdentityV1.TryRead(target, CancellationToken.None) == fields[2],
+                $"Android resize parity failed for {fields[0]} at {fields[1]}.");
+        }
     }
 
     private static async Task CheckResize(string work, string wide)
@@ -145,12 +169,6 @@ internal static class LibraryRefurbishTests
             throw new InvalidOperationException("An import limit above 720 must be rejected.");
         }
         catch (ArgumentException) { }
-        if (!LegacyAnimatedGif.Available)
-        {
-            await commands.Run(new("resize", [paths[0]], Limit: 64), true);
-            Require(PixelSize(paths[0]) == (64, 32), "A single static image should resize without a GIF encoder.");
-            return;
-        }
         await CheckDefaultGifLimit(work, gif);
         var result = await commands.Run(new("resize", paths, Limit: 64), true);
         var saved = LibrarySnapshotReader.Read(data, token);

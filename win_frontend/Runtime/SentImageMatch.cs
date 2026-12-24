@@ -69,12 +69,12 @@ internal sealed class SentImageMatch(string root)
         return matched;
     }
 
-    internal static BitmapSource? Decode(Stream gif, CancellationToken token)
+    internal static BitmapSource? Decode(FileStream gif, CancellationToken token)
     {
         if (!GifSyncValidation.Check(gif, token, maximumFrames: 1)) return null;
         gif.Position = 0;
         var decoder = new GifBitmapDecoder(gif, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnDemand);
         return decoder.Frames.Count == 1 && SingleFrameGif.Decode(gif, decoder.Frames[0], token) is { } image
-            ? ImportImageSize.Fit(image) : null;
+            ? ImportImageSize.Fit(gif, image, token) : null;
     }
 }

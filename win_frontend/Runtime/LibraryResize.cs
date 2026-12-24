@@ -34,7 +34,7 @@ internal static class LibraryResize
                 {
                     var details = ImageDetails.Read(path, token);
                     if (Math.Max(details.Width, details.Height) <= command.Limit) continue;
-                    var image = LocalImageImport.Prepare(path, temp, [], token, keepGif: true, limit: command.Limit)
+                    var image = LocalImageImport.Prepare(path, temp, [], token, limit: command.Limit)
                         ?? throw new InvalidDataException(UiLanguage.T("无法处理图片"));
                     var suffix = Path.GetExtension(image.Name);
                     string next = name;

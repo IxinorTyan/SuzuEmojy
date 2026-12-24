@@ -15,6 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../win_frontend/SuzuEmojy.Windows.csproj" />
+    <EmbeddedResource Include="resize-fixtures/*" LogicalName="resize.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseSystemWindowsRuntime)' == 'true'">
     <Reference Include="System.Net.Http" />

@@ -13,6 +13,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="../ico.ico" Link="ico.ico" />
+    <Content Include="../native/resize/suzu_resize.dll" Link="suzu_resize.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../native/resize/LICENSE.TXT" Link="licenses/suzu-resize/LICENSE.TXT" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Localization/*.json" LogicalName="SuzuEmojy.Windows.Localization.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="SuzuEmojy.Windows.Tests" />
     <InternalsVisibleTo Include="SuzuEmojy.LibraryRefurbisher" />

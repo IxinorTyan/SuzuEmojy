@@ -1,0 +1,21 @@
+[package]
+name = "suzu_resize"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+image = { version = "0.25.8", default-features = false, features = ["png", "webp", "bmp", "tiff"] }
+zune-jpeg = { version = "0.5.19", default-features = false, features = ["std"] }
+gif = "0.14"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21", default-features = false }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

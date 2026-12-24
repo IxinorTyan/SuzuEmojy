@@ -19,6 +19,7 @@ internal static class PackageLayout
         "suzu-webp.dll", "suzu-legacy-palette.dll", "rlottie.dll", "ffmpeg/ffmpeg.exe"
     }.Select(name => Bin + name)];
     private static readonly HashSet<string> Files = new(Required.Concat(new[] {
+        "suzu_resize.dll",
         "LICENSE", "Windows-README.md", "rlottie-LICENSE.txt", "libwebp-COPYING.txt", "libwebp-PATENTS.txt",
         "Pillow-LICENSE.txt", "ffmpeg/THIRD_PARTY.txt", "QRCoder-LICENSE.txt", "QRCoder.dll",
         "Microsoft.Bcl.AsyncInterfaces.dll", "Microsoft.Bcl.TimeProvider.dll", "System.Buffers.dll",

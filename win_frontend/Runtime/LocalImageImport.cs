@@ -192,64 +192,66 @@ internal static class LocalImageImport
             if (ApngDecoder.HasAnimationControl(input))
                 return LegacyAnimatedGif.Available ? PrepareGif(LegacyAnimatedGif.FromApng(input, token), keep: true) : null;
             input.Position = 0;
-            BitmapSource? image = null;
-            if (NativeWebp.Available && NativeWebp.IsWebp(input))
-            {
-                var bytes = NativeWebp.Read(input, token);
-                if (NativeWebp.Dimensions(input, token) is { Animated: true })
-                    return PrepareGif(NativeWebp.Gif(bytes, token), keep: true);
-                image = NativeWebp.Still(bytes, token);
-            }
-            bool animated = image is null && QqCacheScanner.SignatureAtStart(input) == "gif";
-            byte[]? resizedGif = null;
+            var kind = QqCacheScanner.SignatureAtStart(input);
+            bool gif = kind == "gif";
+            bool animated = false;
             bool needsOriginal = false;
             string? key = null;
-            input.Position = 0;
-            if (animated)
+            int longest;
+            BitmapSource? image = null;
+            if (gif)
             {
-                var gif = new GifBitmapDecoder(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnDemand);
-                if (gif.Frames.Count == 1 && !keepGif && GifSyncValidation.Check(input, token, maximumFrames: 1))
+                var decoder = new GifBitmapDecoder(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnDemand);
+                if (decoder.Frames.Count == 0) return null;
+                var size = ImageDetails.Read(input, decoder);
+                longest = Math.Max(size.Width, size.Height);
+                animated = keepGif || decoder.Frames.Count > 1 || !GifSyncValidation.Check(input, token, maximumFrames: 1);
+                if (!animated)
                 {
-                    image = SingleFrameGif.Decode(input, gif.Frames[0], token);
-                    if (image is null) return null;
-                    animated = false;
+                    if (longest <= limit) image = SingleFrameGif.Decode(input, decoder.Frames[0], token);
                     needsOriginal = true;
-                }
-                else if (gif.Frames.Count == 0) return null;
-                else
-                {
-                    resizedGif = GifPreview.Resize(input, gif, limit, token);
-                    if (oversizedOnly && resizedGif is null) return null;
                 }
             }
-            using var output = new FileStream(staged, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-            if (animated)
+            else if (kind == "webp" && NativeWebp.Available && NativeWebp.Dimensions(input, token) is { } webp)
             {
-                if (resizedGif is not null)
+                if (webp.Animated) return PrepareGif(NativeWebp.Gif(NativeWebp.Read(input, token), token), keep: true);
+                longest = Math.Max(webp.Width, webp.Height);
+            }
+            else
+            {
+                var details = ImageDetails.Read(input, token);
+                longest = Math.Max(details.Width, details.Height);
+            }
+            if (oversizedOnly && longest <= limit) return null;
+            using var output = new FileStream(staged, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+            if (longest > limit)
+            {
+                var resized = ImportImageSize.Resize(original, limit, animated, token);
+                output.Write(resized, 0, resized.Length);
+                needsOriginal = true;
+                if (!animated)
                 {
-                    output.Write(resizedGif, 0, resizedGif.Length);
-                    needsOriginal = true;
+                    key = ResourceIdentityV1.TryRead(output, token);
+                    if (key is null) return null;
                 }
-                else
+            }
+            else if (animated)
+            {
+                input.Position = 0;
+                var bytes = new byte[128 * 1024];
+                int count;
+                while ((count = input.Read(bytes, 0, bytes.Length)) != 0)
                 {
-                    input.Position = 0;
-                    var bytes = new byte[128 * 1024];
-                    int count;
-                    while ((count = input.Read(bytes, 0, bytes.Length)) != 0)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        output.Write(bytes, 0, count);
-                    }
+                    token.ThrowIfCancellationRequested();
+                    output.Write(bytes, 0, count);
                 }
             }
             else
             {
-                image ??= ResourceIdentityV1.DecodePng(input, token) ?? ResourceIdentityV1.DecodeOtherStill(input, token);
+                input.Position = 0;
+                if (kind == "webp" && NativeWebp.Available) image = NativeWebp.Still(NativeWebp.Read(input, token), token);
+                else if (!gif) image = ResourceIdentityV1.DecodePng(input, token) ?? ResourceIdentityV1.DecodeOtherStill(input, token);
                 if (image is null) return null;
-                var fitted = ImportImageSize.Fit(image, limit);
-                if (!ReferenceEquals(fitted, image)) needsOriginal = true;
-                else if (oversizedOnly) return null;
-                image = fitted;
                 int stride = image.PixelWidth * 4;
                 var pixels = new byte[stride * image.PixelHeight];
                 image.CopyPixels(pixels, stride, 0);

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
-using System.Windows.Media;
+using System.Threading;
 using System.Windows.Media.Imaging;
 
 namespace SuzuEmojy.Windows;
@@ -21,18 +23,44 @@ internal static class ImportImageSize
         if (limit is < 1 or > MaxSide) throw new ArgumentOutOfRangeException(nameof(limit));
         int longest = Math.Max(width, height);
         if (longest <= limit) return (width, height);
-        double scale = (double)limit / longest;
-        return (Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)));
+        return (Fit(width), Fit(height));
+
+        int Fit(int edge) => Math.Max(1, (int)Math.Round((double)edge * limit / longest));
     }
 
-    internal static BitmapSource Fit(BitmapSource source, int limit = MaxSide)
+    internal static BitmapSource? Fit(FileStream file, BitmapSource image, CancellationToken token)
     {
-        int width = source.PixelWidth, height = source.PixelHeight;
-        var (w, h) = Target(width, height, limit);
-        if (w == width && h == height) return source;
-        // Scale premultiplied pixels so invisible RGB does not bleed at the edges.
-        var premultiplied = new FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
-        var scaled = new TransformedBitmap(premultiplied, new ScaleTransform((double)w / width, (double)h / height));
-        return new FormatConvertedBitmap(scaled, PixelFormats.Bgra32, null, 0);
+        if (Math.Max(image.PixelWidth, image.PixelHeight) <= MaxSide) return image;
+        return ResourceIdentityV1.DecodePng(new MemoryStream(Resize(file.Name, MaxSide, false, token)), token);
     }
+
+    // Both the Android JNI entry point and this one decode the original file in native/resize.
+    internal static byte[] Resize(string path, int limit, bool animated, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        int size = suzu_resize_v1(path, path.Length, limit, animated ? 1 : 0,
+            () => token.IsCancellationRequested ? 1 : 0, out var data);
+        if (size < 0) throw new IOException(path);
+        if (size == 0)
+        {
+            token.ThrowIfCancellationRequested();
+            throw new FormatException();
+        }
+        try
+        {
+            var bytes = new byte[size];
+            Marshal.Copy(data, bytes, 0, size);
+            return bytes;
+        }
+        finally { suzu_resize_free(data, size); }
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int Cancelled();
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [DllImport("suzu_resize.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int suzu_resize_v1(string path, int chars, int limit, int animated, Cancelled cancelled, out IntPtr data);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [DllImport("suzu_resize.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void suzu_resize_free(IntPtr data, int size);
 }

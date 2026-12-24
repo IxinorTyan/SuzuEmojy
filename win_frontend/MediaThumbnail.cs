@@ -12,6 +12,12 @@ internal readonly record struct ImageDetails(int Width, int Height, long Bytes)
     internal static ImageDetails Read(string path, CancellationToken token)
     {
         using var stream = File.OpenRead(path);
+        return Read(stream, token);
+    }
+
+    internal static ImageDetails Read(Stream stream, CancellationToken token)
+    {
+        stream.Position = 0;
         // Library-wide filtering only needs the PNG IHDR or GIF logical canvas.
         var header = new byte[24];
         var bytes = header.AsSpan(0, stream.Read(header, 0, header.Length));

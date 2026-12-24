@@ -57,7 +57,7 @@ internal static class SendRoundtripTests
             string changed = Path.Combine(root, mode + "-different.png");
             using (var input = File.OpenRead(Path.Combine(root, mode + "-return.png")))
             {
-                var image = ImportImageSize.Fit(ResourceIdentityV1.DecodePng(input, CancellationToken.None)!);
+                var image = ImportImageSize.Fit(input, ResourceIdentityV1.DecodePng(input, CancellationToken.None)!, CancellationToken.None)!;
                 var pixels = new byte[image.PixelWidth * image.PixelHeight * 4]; image.CopyPixels(pixels, image.PixelWidth * 4, 0);
                 pixels[0] ^= 1;
                 Write(changed, image.PixelWidth, image.PixelHeight, pixels);
