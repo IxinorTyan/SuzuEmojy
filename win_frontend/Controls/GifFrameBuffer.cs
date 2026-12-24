@@ -21,9 +21,8 @@ internal sealed class GifFrameBuffer : FrameSequence
     private GifFrameBuffer(GifPreview gif)
     {
         total = gif.FrameCount * gif.Plays; // zero means infinite
-        bool stream = (long)gif.FrameBytes * gif.FrameCount > GifPreview.PixelBudget;
-        frames = new (BitmapSource, int)[stream ? Window : gif.FrameCount];
-        if (stream) slots = new(frames.Length);
+        frames = new (BitmapSource, int)[gif.Streaming ? Window : gif.FrameCount];
+        if (gif.Streaming) slots = new(frames.Length);
     }
 
     internal override bool HasMotion => true;

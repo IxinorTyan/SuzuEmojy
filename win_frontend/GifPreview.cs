@@ -21,8 +21,9 @@ internal sealed class GifPreview : IDisposable
     private int remaining, frame;
     internal int Plays { get; }
     internal int FrameCount { get; }
-    internal int FrameBytes => pixels.Width * pixels.Height * 4;
-    internal const int PixelBudget = 16_000_000;
+    private const int PixelBudget = 16_000_000;
+    internal bool Streaming { get; }
+    private readonly bool nearNative;
     private WriteableBitmap? bitmap;
     internal WriteableBitmap Bitmap
     {
@@ -37,7 +38,7 @@ internal sealed class GifPreview : IDisposable
         }
     }
 
-    private GifPreview(Stream source, Drawing.Image gif, int frameCount, int maxSide)
+    private GifPreview(Stream source, Drawing.Image gif, int frameCount, int maxSide, bool bounded)
     {
         this.source = source;
         this.gif = gif;
@@ -51,7 +52,12 @@ internal sealed class GifPreview : IDisposable
         double scale = Math.Min(1.0, (double)maxSide / Math.Max(gif.Width, gif.Height));
         int width = Math.Max(1, (int)(gif.Width * scale));
         int height = Math.Max(1, (int)(gif.Height * scale));
-        pixels = new Drawing.Bitmap(width, height, PixelFormat);
+        Streaming = bounded && (long)width * height * 4 * frameCount > PixelBudget;
+        // Only streaming previews pay the sampling cost on every loop. At 1:1
+        // GDI+ can return the active frame directly in premultiplied format.
+        pixels = Streaming && width == gif.Width && height == gif.Height && gif is Drawing.Bitmap original
+            ? original : new Drawing.Bitmap(width, height, PixelFormat);
+        nearNative = Streaming && width >= gif.Width * 0.85 && height >= gif.Height * 0.85;
     }
 
     internal static GifPreview? Open(string path, int maxSide) =>
@@ -76,7 +82,7 @@ internal sealed class GifPreview : IDisposable
                 double scale = Math.Sqrt(PixelBudget / (4d * retained * gif.Width * gif.Height));
                 if (scale < 1) maxSide = Math.Min(maxSide, (int)(Math.Max(gif.Width, gif.Height) * scale));
             }
-            var preview = new GifPreview(source, gif, frames, maxSide);
+            var preview = new GifPreview(source, gif, frames, maxSide, bufferedFrames > 0);
             keep = true;
             return preview;
         }
@@ -178,12 +184,18 @@ internal sealed class GifPreview : IDisposable
         }, removeHiddenRgb: true, token, fullFrames: true, preserveTiming: true);
     }
 
-    private static void DrawFrame(Drawing.Image gif, Drawing.Bitmap pixels)
+    private static void DrawFrame(Drawing.Image gif, Drawing.Bitmap pixels, bool nearNative = false)
     {
         using (var graphics = Drawing.Graphics.FromImage(pixels))
         {
             graphics.CompositingMode = Drawing.Drawing2D.CompositingMode.SourceCopy;
-            graphics.InterpolationMode = Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            if (nearNative)
+            {
+                // Align pixel centers for slight reductions; retain the wider bicubic filter below 85%.
+                graphics.InterpolationMode = Drawing.Drawing2D.InterpolationMode.Bilinear;
+                graphics.PixelOffsetMode = Drawing.Drawing2D.PixelOffsetMode.Half;
+            }
+            else graphics.InterpolationMode = Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
             graphics.Clear(Drawing.Color.Transparent);
             graphics.DrawImage(gif, 0, 0, pixels.Width, pixels.Height);
         }
@@ -191,7 +203,7 @@ internal sealed class GifPreview : IDisposable
 
     private DrawingImaging.BitmapData LockFrame()
     {
-        DrawFrame(gif, pixels);
+        if (pixels != gif) DrawFrame(gif, pixels, nearNative);
         return pixels.LockBits(new Drawing.Rectangle(0, 0, pixels.Width, pixels.Height),
             DrawingImaging.ImageLockMode.ReadOnly, PixelFormat);
     }
@@ -223,7 +235,7 @@ internal sealed class GifPreview : IDisposable
 
     public void Dispose()
     {
-        pixels.Dispose();
+        if (pixels != gif) pixels.Dispose();
         gif.Dispose();
         source.Dispose();
     }
