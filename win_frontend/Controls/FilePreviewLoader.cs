@@ -15,6 +15,7 @@ internal sealed class FilePreviewLoader(Image target, LibraryCommands? commands)
     private CancellationTokenSource? pending;
     private Request? current;
     private bool playbackEnabled = true;
+    internal ImageDetails Details { get; private set; }
 
     internal async Task Load(string path, int pixels, Action<ImageSource?> present)
     {
@@ -24,8 +25,10 @@ internal sealed class FilePreviewLoader(Image target, LibraryCommands? commands)
         pending = cancellation;
         try
         {
-            var still = await decoder.LoadAsync(path, pixels, cancellation.Token);
+            ImageDetails details = default;
+            var still = await decoder.LoadAsync(path, pixels, cancellation.Token, value => details = value);
             if (current != request) return;
+            Details = details;
             present(still);
             if (current != request) return; // The host can dismiss while handling the first frame.
             request.StillReady = true;

@@ -49,6 +49,7 @@ internal sealed class PreviewPopup : IDisposable
         owner.StateChanged += OwnerMoved;
         owner.IsVisibleChanged += OwnerAvailabilityChanged;
         owner.IsEnabledChanged += OwnerAvailabilityChanged;
+        owner.PreviewMouseWheel += ScrollPreview;
         FluentMotion.Observe(owner, () =>
         {
             if (!FluentMotion.Enabled(owner))
@@ -108,8 +109,9 @@ internal sealed class PreviewPopup : IDisposable
 
     internal void ShowAt(Sticker item, ImageSource source, Point cursor, Rect work)
     {
-        content.ShowSticker(item, source);
         var dpi = VisualTreeHelper.GetDpi(owner);
+        content.MaxHeight = Math.Floor(work.Height / dpi.DpiScaleY);
+        content.ShowSticker(item, source, media.Details);
         var placement = new HoverPreviewPlacement(cursor, work, Math.Ceiling(15 * dpi.DpiScaleX));
         content.LayoutTransform = Transform.Identity;
         content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -129,6 +131,15 @@ internal sealed class PreviewPopup : IDisposable
         if (!popup.IsOpen) SetOpacity(animate ? 0 : 1);
         popup.IsOpen = true;
         FluentMotion.Fade(content, 1, duration, animate);
+    }
+
+    // The popup passes pointer events through, so scroll from the hovered card.
+    private void ScrollPreview(object sender, MouseWheelEventArgs e)
+    {
+        if (!popup.IsOpen || target?.IsMouseOver != true || Keyboard.Modifiers != ModifierKeys.None ||
+            content.Scroller.ScrollableHeight <= 0) return;
+        content.Scroller.ScrollToVerticalOffset(content.Scroller.VerticalOffset - e.Delta * 0.4);
+        e.Handled = true;
     }
 
     private bool CanShow(Button card) => CanOpen(owner.IsVisible && owner.IsEnabled, owner.WindowState,
@@ -185,6 +196,7 @@ internal sealed class PreviewPopup : IDisposable
         owner.StateChanged -= OwnerMoved;
         owner.IsVisibleChanged -= OwnerAvailabilityChanged;
         owner.IsEnabledChanged -= OwnerAvailabilityChanged;
+        owner.PreviewMouseWheel -= ScrollPreview;
         Hide();
     }
 

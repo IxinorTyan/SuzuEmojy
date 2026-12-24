@@ -4,11 +4,32 @@
              Focusable="False" IsHitTestVisible="False" UseLayoutRounding="True">
   <Border Background="{DynamicResource PreviewSurface}" BorderBrush="{DynamicResource PreviewEdge}"
           BorderThickness="1" CornerRadius="8" Padding="7">
-    <StackPanel>
-      <Image x:Name="Picture" Stretch="Uniform" Margin="0,0,0,4"/>
-      <TextBlock x:Name="Categories" FontSize="12" Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"/>
-      <TextBlock x:Name="Keywords" FontSize="12" Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"
-                 Margin="0,2,0,0"/>
-    </StackPanel>
+    <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                  Focusable="False" FontSize="12" Foreground="{DynamicResource Ink}">
+      <StackPanel>
+        <Image x:Name="Picture" Stretch="Uniform" Margin="0,0,0,6"/>
+        <Border BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1"
+                Padding="0,0,0,6" Margin="6,0,6,6">
+          <DockPanel TextElement.Foreground="{DynamicResource Hint}" TextElement.FontWeight="SemiBold">
+            <TextBlock x:Name="FileSize" DockPanel.Dock="Right" Margin="8,0,0,0"/>
+            <TextBlock x:Name="FormatAndSize" TextWrapping="Wrap"/>
+          </DockPanel>
+        </Border>
+        <Grid Margin="6,0,6,2">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <TextBlock x:Name="CategoryLabel" Foreground="{DynamicResource Hint}" Margin="0,0,12,0"/>
+          <TextBlock x:Name="Categories" Grid.Column="1" TextWrapping="Wrap"/>
+          <TextBlock x:Name="KeywordLabel" Grid.Row="1" Foreground="{DynamicResource Hint}" Margin="0,4,12,0"/>
+          <TextBlock x:Name="Keywords" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" Margin="0,4,0,0"/>
+        </Grid>
+      </StackPanel>
+    </ScrollViewer>
   </Border>
 </UserControl>

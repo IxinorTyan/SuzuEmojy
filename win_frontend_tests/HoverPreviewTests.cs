@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -33,6 +34,23 @@ internal static class HoverPreviewTests
             var restored = Open(work, new Point(work.Left + 3, work.Top + 3));
             Require(reduced.Width < full.Width && restored.Size == full.Size,
                 "A quickly reopened preview must shrink and then restore its usual size before it is shown.");
+
+            var many = library.Images.First() with {
+                Categories = Enumerable.Range(1, 20).Select(i => $"分类夹 {i}").ToArray(),
+                Keywords = string.Join(" ", Enumerable.Range(1, 200).Select(i => $"关键词{i}"))
+            };
+            var view = (StickerPreview)preview.Surface.Child;
+            preview.ShowAt(many, sample, new Point(compact.Left + 2, compact.Top + 2), compact);
+            view.UpdateLayout();
+            Require(view.Categories.Text == string.Join("、", many.Categories) && view.Keywords.Text == many.Keywords &&
+                view.Categories.ActualHeight > view.CategoryLabel.DesiredSize.Height &&
+                view.Keywords.ActualHeight > view.KeywordLabel.DesiredSize.Height && view.Scroller.ScrollableHeight > 0,
+                $"Long metadata must wrap and scroll: {view.Categories.ActualHeight}, {view.Keywords.ActualHeight}, {view.Scroller.ScrollableHeight}.");
+            view.Scroller.ScrollToEnd();
+            view.UpdateLayout();
+            Require(view.Scroller.VerticalOffset > 0, "The last keywords must be reachable.");
+            Open(work, new Point(work.Right - 3, work.Bottom - 3));
+            Require(view.Scroller.VerticalOffset == 0, "The next preview must start at the picture.");
 
             if (FluentMotion.VisibleMotion(owner))
             {
@@ -128,6 +146,9 @@ internal static class HoverPreviewTests
         await Task.WhenAll(old, latest);
         Require(discarded == 0 && presented == 1 && image.Source is not null,
             "Replacing a preview must publish only the newest file request.");
+        var original = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri(still));
+        Require(slot.Details == new ImageDetails(original.PixelWidth, original.PixelHeight, new FileInfo(still).Length),
+            "Preview metadata must describe the original file, not the resized bitmap.");
         var closing = slot.Load(still, 32, _ => discarded++);
         slot.Stop();
         await closing;

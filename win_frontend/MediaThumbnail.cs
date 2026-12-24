@@ -6,35 +6,54 @@ using System.Windows.Media.Imaging;
 
 namespace SuzuEmojy.Windows;
 
+internal readonly record struct ImageDetails(int Width, int Height, long Bytes);
+
 // Viewport prefetch and pointer previews can each have their own concurrency budget.
 internal sealed class ThumbnailDecoder(int concurrency)
 {
     private readonly SemaphoreSlim slots = new(concurrency);
 
-    internal async Task<BitmapSource?> LoadAsync(string path, int size, CancellationToken token)
+    internal async Task<BitmapSource?> LoadAsync(string path, int size, CancellationToken token,
+        Action<ImageDetails>? details = null)
     {
         // Return the slot on the caller's context so a busy UI cannot accumulate
         // a queue of decoded bitmaps faster than it can present them.
         await slots.WaitAsync(token);
-        try { return await Task.Run(() => MediaThumbnail.Load(path, size, token), token); }
+        try { return await Task.Run(() => MediaThumbnail.Load(path, size, token, details), token); }
         finally { slots.Release(); }
     }
 }
 
 internal static class MediaThumbnail
 {
-    internal static BitmapSource? Load(string path, int size, CancellationToken token = default)
+    internal static BitmapSource? Load(string path, int size, CancellationToken token = default,
+        Action<ImageDetails>? details = null)
     {
         token.ThrowIfCancellationRequested();
         try
         {
             using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             if (NativeWebp.Available && NativeWebp.IsWebp(stream))
-                return NativeWebp.ResizeStill(NativeWebp.Still(NativeWebp.Read(stream, token), token), size);
+            {
+                var full = NativeWebp.Still(NativeWebp.Read(stream, token), token);
+                details?.Invoke(new(full.PixelWidth, full.PixelHeight, stream.Length));
+                return NativeWebp.ResizeStill(full, size);
+            }
             var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
             var frame = decoder.Frames[0];
             var width = frame.PixelWidth;
             var height = frame.PixelHeight;
+            if (details is not null)
+            {
+                // A GIF's first frame may occupy only part of the logical canvas.
+                if (decoder is GifBitmapDecoder)
+                {
+                    stream.Position = 6;
+                    using var header = new BinaryReader(stream, System.Text.Encoding.ASCII, leaveOpen: true);
+                    details(new(header.ReadUInt16(), header.ReadUInt16(), stream.Length));
+                }
+                else details(new(width, height, stream.Length));
+            }
             stream.Position = 0;
             var bitmap = new BitmapImage();
             bitmap.BeginInit();

@@ -23,6 +23,7 @@ internal readonly record struct GalleryLayout(double Gap, double Side, double To
 
 internal sealed class VirtualGallery : IDisposable
 {
+    private static readonly Brush GifBackground = FluentTheme.Brush("#8A000000");
     private readonly GalleryLayout layout;
     private readonly FluentScrollViewer scroll;
     private readonly Canvas surface;
@@ -418,6 +419,18 @@ internal sealed class VirtualGallery : IDisposable
         badge.SetResourceReference(Border.BackgroundProperty, "Accent");
         var content = new Grid { IsHitTestVisible = false };
         content.Children.Add(image);
+        if (item.Path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
+        {
+            content.Children.Add(new Border {
+                Background = GifBackground, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 3, 3),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+                Width = 23, Height = 13,
+                Child = new TextBlock {
+                    Text = "GIF", FontSize = 9, FontWeight = FontWeights.Bold, Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+                }
+            });
+        }
         content.Children.Add(badge);
         var frame = new Border { CornerRadius = new CornerRadius(8), Child = content };
         var button = new Button {
