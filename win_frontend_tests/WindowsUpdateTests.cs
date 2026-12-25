@@ -28,14 +28,16 @@ internal static class WindowsUpdateTests
 
         foreach (var files in new[] { new[] { "data/config.json" }, new[] { "bin/../data/config.json" },
             new[] { "BIN/" + PortableLayout.Application.ToUpperInvariant() }, new[] { "bin/user.txt" },
-            new[] { "bin/System.Reflection.Unknown.dll" }, new[] { "data/System.Reflection.Metadata.dll" } })
+            new[] { "bin/System.Reflection.Unknown.dll" }, new[] { "data/System.Reflection.Metadata.dll" },
+            new[] { "bin/suzu-jbig-other.dll" }, new[] { "data/suzu-jbig.dll" }, new[] { "bin/jbigkit-unknown.tar.gz" } })
         {
             File.WriteAllBytes(zip, NativeServicesTests.CreatePackage(extra: files));
             Throws<InvalidDataException>(() => transaction.Apply(zip, Hash(zip), "2.0.0", UnexpectedProbe));
             AssertOriginal();
         }
         File.WriteAllBytes(zip, NativeServicesTests.CreatePackage("2.0.1",
-            extra: ["bin/QRCoder.dll", "bin/QRCoder-LICENSE.txt", "bin/System.Reflection.Metadata.dll", "bin/System.Collections.Immutable.dll"]));
+            extra: ["bin/QRCoder.dll", "bin/QRCoder-LICENSE.txt", "bin/System.Reflection.Metadata.dll", "bin/System.Collections.Immutable.dll",
+                "bin/suzu-jbig.dll", "bin/JBIG-KIT-COPYING.txt", "bin/jbigkit-2.1.tar.gz"]));
         Throws<InvalidDataException>(() => transaction.Apply(zip, Hash(zip), "2.0.2", UnexpectedProbe));
         Throws<InvalidDataException>(() => transaction.Apply(zip, new string('0', 64), "2.0.1", UnexpectedProbe));
         AssertOriginal();
@@ -47,6 +49,8 @@ internal static class WindowsUpdateTests
         }));
         AssertOriginal();
         Check(!File.Exists(Path.Combine(bin, PortableLayout.Updater)), "Rollback must remove newly added managed files.");
+        foreach (var name in new[] { "suzu-jbig.dll", "JBIG-KIT-COPYING.txt", "jbigkit-2.1.tar.gz" })
+            Check(!File.Exists(Path.Combine(bin, name)), "Rollback left a newly added JBIG package file behind.");
 
         // Simulate power loss after two replacements, before the probe or commit.
         var backup = Directory.CreateDirectory(Path.Combine(work, "old", "bin")).FullName;
@@ -66,7 +70,9 @@ internal static class WindowsUpdateTests
             File.ReadAllText(config) == "user config" && File.ReadAllText(extra) == "unmanaged" &&
             File.Exists(Path.Combine(bin, PortableLayout.Updater)) && File.Exists(Path.Combine(bin, "QRCoder.dll")) &&
             File.Exists(Path.Combine(bin, "QRCoder-LICENSE.txt")) && File.Exists(Path.Combine(bin, "System.Reflection.Metadata.dll")) &&
-            File.Exists(Path.Combine(bin, "System.Collections.Immutable.dll")), "Only managed bin files may change.");
+            File.Exists(Path.Combine(bin, "System.Collections.Immutable.dll")) &&
+            File.Exists(Path.Combine(bin, "suzu-jbig.dll")) && File.Exists(Path.Combine(bin, "JBIG-KIT-COPYING.txt")) &&
+            File.Exists(Path.Combine(bin, "jbigkit-2.1.tar.gz")), "Only managed bin files may change.");
 
         void AssertOriginal() => Check(!Directory.Exists(work) && File.ReadAllText(original) == "old program" &&
             File.ReadAllText(launcher) == "stable launcher" && File.ReadAllText(config) == "user config" &&

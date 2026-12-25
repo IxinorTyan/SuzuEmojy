@@ -22,6 +22,7 @@ internal static class PackageLayout
         "suzu_resize.dll",
         "LICENSE", "Windows-README.md", "rlottie-LICENSE.txt", "libwebp-COPYING.txt", "libwebp-PATENTS.txt",
         "Pillow-LICENSE.txt", "ffmpeg/THIRD_PARTY.txt", "QRCoder-LICENSE.txt", "QRCoder.dll",
+        "suzu-jbig.dll", "JBIG-KIT-COPYING.txt", "jbigkit-2.1.tar.gz",
         "Microsoft.Bcl.AsyncInterfaces.dll", "Microsoft.Bcl.TimeProvider.dll", "System.Buffers.dll",
         "System.Memory.dll", "System.Numerics.Vectors.dll", "System.Runtime.CompilerServices.Unsafe.dll",
         "System.Collections.Immutable.dll", "System.Reflection.Metadata.dll",

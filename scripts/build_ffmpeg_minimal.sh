@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Windows x64, offline sticker converter used by the Nuitka release.
+# Build the Windows x64, offline sticker converter used by the native release.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -7,10 +7,32 @@ downloads="$repo/dist/ffmpeg-minimal-downloads"
 out="$repo/dist/ffmpeg-minimal"
 jobs=${1:-4}
 [[ $jobs =~ ^[1-9][0-9]*$ && $# -le 1 ]] || { echo "Usage: $0 [jobs]" >&2; exit 2; }
-for tool in cygpath curl tar sha256sum make gcc nasm objdump; do
+for tool in cygpath curl tar sha256sum gcc nasm objdump; do
     command -v "$tool" >/dev/null || { echo "Missing build tool: $tool (see docs/ffmpeg-minimal.md)" >&2; exit 1; }
 done
 [[ $(gcc -dumpmachine) == x86_64-w64-mingw32 ]] || { echo "Use an x64 MinGW-w64 GCC." >&2; exit 1; }
+
+# Git Bash includes the MSYS runtime, but not GNU Make. Keep the official MSYS
+# package local to this checkout; do not install into Git or change the user PATH.
+if ! command -v make >/dev/null; then
+    tools="$repo/dist/build-tools"
+    make_package=make-4.4.1-2-x86_64.pkg.tar.zst
+    make_hash=2408af61717dae87b00c855b132769a125c708907fc94a46bb16dae076113e5c
+    mkdir -p "$tools"
+    if [[ ! -f $tools/$make_package ]]; then
+        echo "Preparing project-local GNU Make..."
+        curl -fL --silent --show-error --retry 2 --connect-timeout 15 --max-time 180 \
+            "https://repo.msys2.org/msys/x86_64/$make_package" -o "$tools/$make_package.partial"
+        printf '%s  %s\n' "$make_hash" "$tools/$make_package.partial" | sha256sum -c -
+        mv "$tools/$make_package.partial" "$tools/$make_package"
+    fi
+    printf '%s  %s\n' "$make_hash" "$tools/$make_package" | sha256sum -c -
+    # Windows tar reads zstd without requiring a separately installed zstd tool.
+    "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$tools/$make_package")" \
+        -C "$(cygpath -w "$tools")" usr/bin/make.exe
+    export PATH="$tools/usr/bin:$PATH"
+fi
+make --version | head -n 2
 
 ffmpeg=ffmpeg-8.1.3
 vpx=libvpx-1.17.0
