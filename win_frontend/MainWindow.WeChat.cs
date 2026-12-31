@@ -38,5 +38,5 @@ public partial class MainWindow
     }
 
     internal System.Threading.Tasks.Task ImportWeChatFiles(WeChatDropFile[] files, string? category) =>
-        imports.Enqueue(new(new("wx_drag", Category: category, WeChatFiles: files)));
+        imports.Enqueue(new WeChatDropImport(files, category));
 }

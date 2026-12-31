@@ -116,8 +116,8 @@ public partial class MainWindow
     {
         if (LibraryBusy || commands is null || (background && inboxWork.IsBusy)) return null;
         bool reordering = command is ImageOrderEdit or CategoryOrderEdit;
-        bool animateEdit = command is MembershipEdit || command.Action is "create_category" or "remove_category" or "remove_categories" or
-            "delete" or "import_zip" or "import_inbox";
+        bool animateEdit = command is MembershipEdit or PackageImport or InboxImport ||
+            command.Action is "create_category" or "remove_category" or "remove_categories" or "delete";
         var orderAction = reordering ? command.Action : null;
         var optimistic = reload && !background ? LibraryEditPreview.For(command) : null;
         bool showBusy = !background && !reordering && !animateEdit;
@@ -604,19 +604,20 @@ public partial class MainWindow
     private void ExportFiles(Sticker[] items)
     {
         if (items.Length > 0 && ChooseFolder(UiLanguage.T("选择导出目录")) is { } folder)
-            Run(new("export_files", items.Select(item => item.Path).ToArray(), Value: folder), UiLanguage.T("导出..."), reload: false,
+            Run(new FileExport(items.Select(item => item.Path).ToArray(), folder), UiLanguage.T("导出..."), reload: false,
                 completed: result => FluentDialog.ShowMessage(this, library, UiLanguage.T("导出完成"), UiLanguage.F("成功导出 {0} 张表情", result.Count)));
     }
 
     internal Task ImportFiles(string[] paths, string? category)
     {
         if (paths.Length == 0 || !CanQueueImport) return Task.CompletedTask;
-        return imports.Enqueue(new(new("import", paths.ToArray(), category, WeChatResourceId:
-            paths.Length == 1 && !Directory.Exists(paths[0]) ? StandardWeChatIdentity : null), paths.Any(Directory.Exists)));
+        bool hasFolder = paths.Any(Directory.Exists);
+        var identity = paths.Length == 1 && !hasFolder ? StandardWeChatIdentity : null;
+        return imports.Enqueue(new ImageImport(paths.ToArray(), category, identity, hasFolder));
     }
 
     internal Task ImportLink(Uri link, string? category) => CanQueueImport
-        ? imports.Enqueue(new(new("import_link", Category: category, Value: link.AbsoluteUri))) : Task.CompletedTask;
+        ? imports.Enqueue(new LinkImport(link.AbsoluteUri, category)) : Task.CompletedTask;
 
     private void UpdateImportQueueCount(int waiting)
     {
@@ -628,10 +629,10 @@ public partial class MainWindow
     private async Task RunImport(ImportRequest request)
     {
         var writer = commands!;
-        var title = request.IsLink ? UiLanguage.T("下载失败") : UiLanguage.T("导入失败");
+        var title = request is LinkImport ? UiLanguage.T("下载失败") : UiLanguage.T("导入失败");
         using var operation = galleryWork.Begin(LeavePolicy.CancelAndWait, ActivityProgress.ShowCancelling);
         GalleryNotice.Dismiss();
-        if (request.IsLink)
+        if (request is LinkImport)
             ActivityProgress.Begin(UiLanguage.T("正在下载"), UiLanguage.T("正在从网络获取图片，请稍候…"), Cancel, imports.WaitingCount);
         else
             ActivityProgress.Begin(UiLanguage.T("正在导入"), request.ContainsFolder ? UiLanguage.T("正在扫描目录…") :
@@ -640,7 +641,7 @@ public partial class MainWindow
         string? error = null;
         try
         {
-            var response = await writer.Run(request.Command, reload: true, cancellation: operation.Token,
+            var response = await writer.Run(request, reload: true, cancellation: operation.Token,
                 progress: operation.Progress(update =>
                 {
                     if (!operation.Token.IsCancellationRequested) ActivityProgress.Report(update);
@@ -661,7 +662,7 @@ public partial class MainWindow
             error = failure.Message.Split(['\n'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim() ?? failure.Message;
         }
         finally { ActivityProgress.Dismiss(); }
-        if (request.Command.Action == "wx_drag" || request.Command.WeChatResourceId is not null)
+        if (request is WeChatDropImport or ImageImport { WeChatResourceId: not null })
         {
             WeChatOleDiagnostics?.Invoke($"微信导入结果：成功 {result?.Count ?? 0}，跳过 {result?.Skipped ?? 0}，失败 {result?.Failed ?? 0}。");
             if (error is not null) WeChatOleDiagnostics?.Invoke("微信导入失败：" + error);
@@ -679,7 +680,7 @@ public partial class MainWindow
         if (LibraryBusy || inboxWork.IsBusy || commands is null || GalleryScroll.IsMiddleScrolling || ready.Length == 0 ||
             (IsVisible && !OnGalleryPage))
             return false;
-        var result = await RunAction(new("import_inbox", InboxFiles: ready), UiLanguage.T("收件箱自动导入"), background: true);
+        var result = await RunAction(new InboxImport(ready), UiLanguage.T("收件箱自动导入"), background: true);
         if (result is { Count: > 0 } && OnGalleryPage)
             GalleryNotice.Show(UiLanguage.T("收件箱自动导入完成"), UiLanguage.F("成功添加 {0} 个表情包", result.Count), slideFromRight: true);
         if (result?.Warnings is { Length: > 0 } warnings) Trace.TraceWarning("Inbox: {0}", string.Join(Environment.NewLine, warnings));

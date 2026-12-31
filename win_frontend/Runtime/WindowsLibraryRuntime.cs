@@ -9,10 +9,20 @@ internal static class WindowsLibraryRuntime
 {
     internal readonly record struct Outcome(LibraryResult? Result, bool CanReload = false);
 
-    internal static Outcome TryRun(string data, LibraryCommand command, CancellationToken token, IProgress<LibraryProgress>? progress,
-        string? ffmpeg = null)
+    internal static Outcome TryRun(string data, LibraryCommand command, CancellationToken token, IProgress<LibraryProgress>? progress)
     {
         if (LibraryEdits.Handles(command)) return new(LibraryEdits.Run(data, command, token), CanReload: true);
+        switch (command)
+        {
+            case PackageExport export:
+                return new(ExchangeV1Export.TryRun(data, export.Archive, export.Selection, token, progress));
+            case CategoryPackageExport separate:
+                return new(ExchangeV1Export.ExportSeparately(data, separate.Folder, separate.Selection, token, progress));
+            case PackageSplit split:
+                return new(ExchangeV1Split.TryRun(data, split.Archive, split.Folder, token, progress));
+            case PackageImport import:
+                return new(ExchangeV1Import.TryRun(data, import.Archive, token, progress), CanReload: true);
+        }
         switch (command.Action)
         {
             case "preview_animation":
@@ -38,16 +48,6 @@ internal static class WindowsLibraryRuntime
             case "warm_import_indexes":
                 var temp = command.Value == "startup" ? Path.GetTempPath() : null;
                 return new(new(LibraryImportIndex.Warm(data, token, temp), 0, 0, null, null, null, null));
-            case "export_zip":
-                return new(ExchangeV1Export.TryRun(data, command.Value!, command.Categories, token, progress));
-            case "export_category_zips":
-                return new(ExchangeV1Export.ExportSeparately(data, command.Destination!, command.Categories!, token, progress));
-            case "split_zip":
-                return new(ExchangeV1Split.TryRun(data, command.Value!, command.Destination!, token, progress));
-            case "import_zip":
-                return new(ExchangeV1Import.TryRun(data, command.Value!, token, progress), CanReload: true);
-            case "import":
-                return new(LocalImageImport.TryRun(data, command.Paths ?? [], command.Category, token, progress, ffmpeg), CanReload: true);
             case "resize":
                 return new(LibraryResize.Run(data, command, token, progress), CanReload: true);
             case "delete":

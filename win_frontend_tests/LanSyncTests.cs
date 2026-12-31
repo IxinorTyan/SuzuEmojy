@@ -529,14 +529,14 @@ internal static class LanSyncTests
 
         internal async Task Export(string path, CancellationToken token)
         {
-            var (result, _) = await source.Run(new("export_zip", Value: path), false, token);
+            var (result, _) = await source.Run(new PackageExport(path), false, token);
             Require(result.Error is null && result.Count == 1, result.Error ?? "Fixture export failed.");
         }
 
         internal async Task<int> Import(string path, CancellationToken token)
         {
             ImportCalls++;
-            var (result, snapshot) = await receiver.Run(new("import_zip", Value: path), true, token);
+            var (result, snapshot) = await receiver.Run(new PackageImport(path), true, token);
             Require(result.Error is null && result.Failed == 0 && snapshot is not null, result.Error ?? "Fixture import failed.");
             Added += result.Count;
             Duplicates += result.Skipped;

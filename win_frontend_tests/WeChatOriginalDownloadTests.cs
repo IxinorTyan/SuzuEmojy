@@ -47,7 +47,7 @@ internal static class WeChatOriginalDownloadTests
         string root = Directory.CreateDirectory(Path.Combine(output,"original-cdn")).FullName;
         using (var service = new WeChatStickerOperations(downloadOriginal: (_,_,_) => image))
         {
-            var command = new LibraryCommand("wx_drag", WeChatFiles: [new(id, Bytes: "wxgf"u8.ToArray(), ResourceId:id, OriginalUrl:Url)]);
+            var command = new WeChatDropImport(Files: [new(id, Bytes: "wxgf"u8.ToArray(), ResourceId:id, OriginalUrl:Url)]);
             var first = service.Run(root,command,null,default,null);
             var again = service.Run(root,command,null,default,null);
             Require(first is { Count:1, Failed:0, Error:null } && again is { Count:0, Skipped:1, Failed:0, Error:null }, "WXGF import did not use exact original CDN bytes.");
@@ -55,7 +55,7 @@ internal static class WeChatOriginalDownloadTests
         using (var service = new WeChatStickerOperations(downloadOriginal: (_,_,_) => image))
         {
             string wrong = Directory.CreateDirectory(Path.Combine(output,"original-cdn-wrong")).FullName;
-            var result = service.Run(wrong,new("wx_drag", WeChatFiles:[new("wrong",Bytes:"wxgf"u8.ToArray(),ResourceId:new string('0',32),OriginalUrl:Url)]),null,default,null);
+            var result = service.Run(wrong,new WeChatDropImport(Files:[new("wrong",Bytes:"wxgf"u8.ToArray(),ResourceId:new string('0',32),OriginalUrl:Url)]),null,default,null);
             Require(result is { Count:0, Failed:1 } && !Directory.Exists(Path.Combine(wrong,"images")), "Wrong CDN original was ingested.");
         }
         Console.WriteLine("Exact original CDN passed: MD5 and format verification, original before WXGF conversion, repeated static dedup, host/redirect restriction, cancellation, wrong-source rejection.");
@@ -74,7 +74,7 @@ internal static class WeChatOriginalDownloadTests
         {
             for(int repeat=0;repeat<2;repeat++)
             {
-                var result=await commands.Run(new("wx_drag",WeChatFiles:[new("actual",Bytes:File.ReadAllBytes(wxgf),ResourceId:Md5(bytes),OriginalUrl:Url)]),true);
+                var result=await commands.Run(new WeChatDropImport(Files:[new("actual",Bytes:File.ReadAllBytes(wxgf),ResourceId:Md5(bytes),OriginalUrl:Url)]),true);
                 Require(result.Result is { Count:0,Skipped:1,Failed:0,Error:null } && result.Snapshot!.Images.Length==1 && File.ReadAllBytes(path).AsSpan().SequenceEqual(before), "Actual CDN/WXGF return was not an exact duplicate.");
             }
             Require(downloads==2 && service.KeyReads==0,"Replay used cache keys or skipped original download.");

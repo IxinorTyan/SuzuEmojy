@@ -28,14 +28,14 @@ internal static class NativeExchangeTests
         var commands = new LibraryCommands(Path.Combine(folder, "missing-backend"), root);
         var all = Path.Combine(folder, "全部资源包.zip");
         var selected = Path.Combine(folder, "仅收藏夹.zip");
-        var allResult = await commands.Run(new("export_zip", Value: all), reload: false);
+        var allResult = await commands.Run(new PackageExport(all), reload: false);
         Require(allResult.Result.Destination == all, "Native v1 export did not publish a ZIP.");
-        await commands.Run(new("export_zip", Value: selected, Categories: ["自定义 甲", "空分类"]), reload: false);
+        await commands.Run(new PackageExport(selected, ["自定义 甲", "空分类"]), reload: false);
         Inspect(all, allScope: true);
         Inspect(selected, allScope: false);
         await CheckSeparateExport(commands, folder);
         await CheckOrderRoundTrip(folder, png, gif);
-        var split = (await commands.Run(new("split_zip", Value: all, Destination: folder), reload: false)).Result;
+        var split = (await commands.Run(new PackageSplit(all, folder), reload: false)).Result;
         var full = Directory.GetFiles(split.Destination!);
         Require(split.Count == 1 && full.Length == 1 && Path.GetFileName(full[0]) == "全部资源包-part1.zip", "Invalid default volume name.");
         Inspect(full[0], allScope: true);
@@ -64,7 +64,7 @@ internal static class NativeExchangeTests
         int saves = 0, dedup = 0;
         foreach (string part in parts)
         {
-            var imported = await importer.Run(new("import_zip", Value: part), reload: false);
+            var imported = await importer.Run(new PackageImport(part), reload: false);
             saves += imported.Result.Count;
             dedup += imported.Result.Skipped;
         }
@@ -75,14 +75,14 @@ internal static class NativeExchangeTests
             nativeLibrary.Categories.Single(category => category.Name == "空分类").Icon == "⭐" &&
             nativeLibrary.Categories.Single(category => category.Name == "自定义 甲").IconPath is { } nativeIcon && File.Exists(nativeIcon),
             "Native ZIP restore changed an original, a legacy category, a valid local icon, or incoming tags.");
-        var repeated = await importer.Run(new("import_zip", Value: all), reload: true);
+        var repeated = await importer.Run(new PackageImport(all), reload: true);
         Require(repeated.Result.Count == 0 && repeated.Result.Skipped == 2 && repeated.Snapshot!.Images.Length == 2,
             "Repeating a complete import did not preserve deduplication.");
         var rolledBack = Path.Combine(folder, "拒绝中的还原库");
         Directory.CreateDirectory(rolledBack);
         // Failure late in publishing the mirrors must not leave duplicate or half-indexed files.
         Directory.CreateDirectory(Path.Combine(rolledBack, "categories.json"));
-        try { await new LibraryCommands(Path.Combine(folder, "missing-backend"), rolledBack).Run(new("import_zip", Value: all), false); }
+        try { await new LibraryCommands(Path.Combine(folder, "missing-backend"), rolledBack).Run(new PackageImport(all), false); }
         catch (IOException) { }
         Require(!Directory.EnumerateFiles(Path.Combine(rolledBack, "images")).Any() &&
             !Directory.EnumerateFiles(rolledBack, ".index-*").Any() &&
@@ -90,7 +90,7 @@ internal static class NativeExchangeTests
         Require(!File.Exists(Path.Combine(root, "features.db")) && !File.Exists(Path.Combine(root, "categories.db")),
             "Export must not mutate the library's indexes.");
         bool rejected = false;
-        try { await commands.Run(new("export_zip", Value: Path.Combine(root, "invalid.zip")), false); }
+        try { await commands.Run(new PackageExport(Path.Combine(root, "invalid.zip")), false); }
         catch (ArgumentException) { rejected = true; }
         Require(rejected, "Export accepted a destination inside its library.");
         if (legacyBackend is null) return;
@@ -130,20 +130,20 @@ internal static class NativeExchangeTests
         await RoundTrip("全部排序", null, ["Z 分类", "空分类", "A 分类"]);
         await RoundTrip("所选排序", ["A 分类", "Z 分类"], ["Z 分类", "A 分类"]);
         var separate = Directory.CreateDirectory(Path.Combine(folder, "分别导出排序")).FullName;
-        await writer.Run(new("export_category_zips", Destination: separate, Categories: ["Z 分类"]), reload: false);
+        await writer.Run(new CategoryPackageExport(separate, ["Z 分类"]), reload: false);
         await Restore(Path.Combine(separate, "Z 分类.zip"), "分别还原排序", ["Z 分类"]);
 
         async Task RoundTrip(string name, string[]? selection, string[] expectedCategories)
         {
             var file = Path.Combine(folder, name + ".zip");
-            await writer.Run(new("export_zip", Value: file, Categories: selection), reload: false);
+            await writer.Run(new PackageExport(file, selection), reload: false);
             await Restore(file, name, expectedCategories);
         }
 
         async Task Restore(string file, string name, string[] expectedCategories)
         {
             var restored = Path.Combine(folder, name + "-还原");
-            await new LibraryCommands(folder, restored).Run(new("import_zip", Value: file), reload: false);
+            await new LibraryCommands(folder, restored).Run(new PackageImport(file), reload: false);
             var snapshot = await LibrarySnapshot.ReadAsync(restored);
             Require(snapshot.Categories.Select(category => category.Name).SequenceEqual(expectedCategories) &&
                 snapshot.Images.Select(image => image.Name).SequenceEqual(new[] { "A.png", "Z.gif" }),
@@ -159,8 +159,7 @@ internal static class NativeExchangeTests
         Directory.CreateDirectory(Path.Combine(destination, "自定义 甲_1.zip"));
 
         var progress = new ExportProgressRecorder();
-        var (result, _) = await commands.Run(new("export_category_zips", Destination: destination,
-            Categories: ["自定义 甲", "自定义 乙", "空分类"]), reload: false, progress: progress);
+        var (result, _) = await commands.Run(new CategoryPackageExport(destination, ["自定义 甲", "自定义 乙", "空分类"]), reload: false, progress: progress);
 
         Require(result.Count == 3 && result.Destination == destination && Directory.GetFiles(destination).Length == 4 &&
             File.ReadAllText(existing) == "already there", "Separate export must write one pack per category without replacing files.");

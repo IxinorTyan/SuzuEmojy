@@ -15,8 +15,7 @@ internal record LibraryCommand(string Action, string[]? Paths = null, string? Ca
     int Limit = 30, string Kind = "all", int Threshold = 6, bool ReportProgress = false,
     string? Account = null, ExternalSticker[]? Items = null, string? BotToken = null, string? ApiProxy = null,
     string? OutputFormat = null, bool ZipOutput = false, string[]? Links = null, string? CancelFile = null,
-    InboxFile[]? InboxFiles = null, string? PackageId = null, string? SourceUrl = null, bool OverwritePackage = false,
-    string? NetworkProxy = null, WeChatDropFile[]? WeChatFiles = null, string? WeChatResourceId = null)
+    string? PackageId = null, string? SourceUrl = null, bool OverwritePackage = false, string? NetworkProxy = null)
 {
     public sealed override string ToString() => Action;
 }
@@ -52,6 +51,13 @@ internal abstract record ImageOrderEdit : LibraryCommand
 internal sealed record CategoryOrderEdit(string[] Names) : LibraryCommand("category_order");
 internal enum KeywordChange { Replace, Add, Remove }
 internal sealed record KeywordEdit(string[] Paths, KeywordChange Change, string Text) : LibraryCommand("tags", Paths);
+
+internal sealed record InboxImport(InboxFile[] Files) : LibraryCommand("import_inbox");
+internal sealed record FileExport(string[] Sources, string Folder) : LibraryCommand("export_files");
+internal sealed record PackageImport(string Archive) : LibraryCommand("import_zip");
+internal sealed record PackageExport(string Archive, string[]? Selection = null) : LibraryCommand("export_zip");
+internal sealed record CategoryPackageExport(string Folder, string[] Selection) : LibraryCommand("export_category_zips");
+internal sealed record PackageSplit(string Archive, string Folder) : LibraryCommand("split_zip");
 
 internal sealed record InboxFile(string Name, long Length, long Modified, bool Staged = false);
 internal sealed record WeChatDropFile(string Name, byte[]? Bytes = null, string? Source = null,
@@ -166,35 +172,39 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
         {
             // Raw file export validates image paths and writes only outside the library.
             // Keep it available for salvage even if index recovery is blocked.
-            if (lane == CommandLane.Library && command.Action != "export_files")
+            if (command is FileExport export)
+            {
+                var count = await LibraryFileExport.Copy(data, export.Folder, export.Sources, cancellation).ConfigureAwait(false);
+                return (new(count, 0, 0, null, null, null, null), null);
+            }
+            if (lane == CommandLane.Library)
                 IndexEditRecovery.Recover(data);
             if (command.Action == "recent" && command.Paths is { Length: 1 } paths && refurbishedNames is { } names &&
                 !File.Exists(paths[0]) && names.TryGetValue(Path.GetFileName(paths[0]), out var renamed))
                 command = command with { Paths = [Path.Combine(Path.GetDirectoryName(paths[0])!, renamed)] };
-            if (command.Action == "export_files")
+            string? Converter() => StickerVideoConverter.Find(repository);
+            if (command is ImageImport images)
             {
-                var count = await LibraryFileExport.Copy(data, command.Value!, command.Paths ?? [], cancellation).ConfigureAwait(false);
-                return (new(count, 0, 0, null, null, null, null), null);
+                var original = images.Sources.Length == 1 && images.WeChatResourceId is { } identity
+                    ? wechat.TryImportOriginal(data, identity, images.Category, cancellation, progress, images.Sources[0]) : null;
+                var imported = original ?? LocalImageImport.TryRun(data, images.Sources, images.Category,
+                    cancellation, progress, Converter()) ?? Unavailable;
+                return (imported, reload && imported.Error is null ? await LibrarySnapshot.ReadAsync(data) : null);
             }
-            var ffmpeg = StickerVideoConverter.Find(repository);
-            if (command.Action == "import" && command.Paths is { Length: 1 } && command.WeChatResourceId is { } identity &&
-                wechat.TryImportOriginal(data, identity, command.Category, cancellation, progress, command.Paths[0]) is { } original)
-                return (original, reload && original.Error is null ? await LibrarySnapshot.ReadAsync(data) : null);
             if (command.Action.StartsWith("wx_", StringComparison.Ordinal))
             {
-                var wx = wechat.Run(data, command, ffmpeg, cancellation, progress);
-                return (wx, reload && (command.Action is "wx_import" or "wx_drag" ) && wx.Error is null
+                var wx = wechat.Run(data, command, Converter(), cancellation, progress);
+                return (wx, reload && (command is WeChatDropImport || command.Action == "wx_import") && wx.Error is null
                     ? await LibrarySnapshot.ReadAsync(data) : null);
             }
-            if (command.Action == "import_link")
+            if (command is LinkImport link)
             {
-                var linked = await LinkedImageImport.TryRun(data, command, cancellation, progress, ffmpeg: ffmpeg) ?? Unavailable;
+                var linked = await LinkedImageImport.TryRun(data, link, cancellation, progress, ffmpeg: Converter()) ?? Unavailable;
                 return (linked, reload && linked.Error is null ? await LibrarySnapshot.ReadAsync(data) : null);
             }
-            if (command.Action == "import_inbox")
+            if (command is InboxImport inbox)
             {
-                var inbox = InboxLibraryImport.Run(data, command.InboxFiles ?? [], cancellation, progress, ffmpeg);
-                var claimed = inbox ?? Unavailable;
+                var claimed = InboxLibraryImport.Run(data, inbox.Files, cancellation, progress, Converter()) ?? Unavailable;
                 return (claimed, reload && (claimed.Count > 0 || claimed.Skipped > 0) ? await LibrarySnapshot.ReadAsync(data) : null);
             }
             if (command.Action.StartsWith("tg_", StringComparison.Ordinal))
@@ -202,7 +212,7 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
                 var telegram = await TelegramStickerOperations.Run(repository, data, command, cancellation, progress) ?? Unavailable;
                 return (telegram, reload && telegram.LibraryChanged ? await LibrarySnapshot.ReadAsync(data) : null);
             }
-            var outcome = WindowsLibraryRuntime.TryRun(data, command, cancellation, progress, ffmpeg);
+            var outcome = WindowsLibraryRuntime.TryRun(data, command, cancellation, progress);
             var result = outcome.Result ?? Unavailable;
             return (result, reload && outcome.CanReload && result.Error is null ? await LibrarySnapshot.ReadAsync(data) : null);
         }

@@ -55,16 +55,16 @@ internal static class WeChatTests
         string data = Path.Combine(output, "library");
         var commands = new LibraryCommands(repo, data, service);
         byte[] directSource = File.ReadAllBytes(Path.Combine(account.Path, "business/emoticon/Persist/01/01-original"));
-        var direct = await commands.Run(new("wx_drag", Category: "直接拖入", WeChatFiles:
+        var direct = await commands.Run(new WeChatDropImport(Category: "直接拖入", Files:
             [new("one.dat", directSource, Path.Combine(account.Path, "business/emoticon/Persist/01/01-original"))]), true);
         Require(direct.Result is { Count: 1, Failed: 0 } && service.ScannedFiles == 0 && service.KeyReads == 1,
             "Direct encrypted drag must decrypt only the supplied file without building a cache index.");
-        var plain = await commands.Run(new("wx_drag", Category: "直接拖入", WeChatFiles: [new("plain.gif", gif)]), true);
+        var plain = await commands.Run(new WeChatDropImport(Category: "直接拖入", Files: [new("plain.gif", gif)]), true);
         Require(plain.Result is { Count: 1, Failed: 0 } && service.ScannedFiles == 0 && service.KeyReads == 1,
             "Direct plaintext drag must not read process memory or enumerate the cache.");
-        var noPayload = await commands.Run(new("wx_drag", Category: "直接拖入"), true);
+        var noPayload = await commands.Run(new WeChatDropImport([], "直接拖入"), true);
         Require(noPayload.Result.Error is not null && service.ScannedFiles == 0, "Empty OLE data must not fall back to a full scan.");
-        var oldDat = await commands.Run(new("wx_drag", Category: "旧版图片", WeChatFiles:
+        var oldDat = await commands.Run(new WeChatDropImport(Category: "旧版图片", Files:
             [new("legacy.dat", other.Select(value => (byte)(value ^ 0x72)).ToArray())]), true);
         Require(oldDat.Result is { Count: 1, Failed: 0 } && service.ScannedFiles == 0 && service.KeyReads == 1,
             "A legacy XOR .dat drop must decode the supplied image without any account or memory scan.");
@@ -84,7 +84,7 @@ internal static class WeChatTests
         Require(WeChatNativeDragSource.Resolve(conflictingUrls,[second,account])[0].OriginalUrl is null,
             "Picked one of conflicting original CDN resources.");
         int readsBeforeNative = service.DropFileReads;
-        var nativeDrop = await commands.Run(new("wx_drag", Category: "原生拖拽", WeChatFiles: nativeFiles), true);
+        var nativeDrop = await commands.Run(new WeChatDropImport(Category: "原生拖拽", Files: nativeFiles), true);
         Require(nativeDrop.Result is { Count: 0, Skipped: 1, Failed: 0 } && service.DropFileReads == readsBeforeNative + 1 &&
             service.ScannedFiles == 0 && service.KeyReads == 1 && nativeDrop.Snapshot!.Images.Any(i => i.Categories.Contains("原生拖拽")),
             "Native resource import must read the exact file once, reuse the account key and use Suzu's normal category transaction.");
@@ -140,7 +140,7 @@ internal static class WeChatTests
         byte[] isolatedBefore = File.ReadAllBytes(isolatedSource);
         var isolatedFiles = WeChatNativeDragSource.Resolve(nativeSnapshot with { SourceAccount = "filehelper" }, [account, second], [isolated]);
         int readsBeforeIsolated = service.DropFileReads;
-        var isolatedDrop = await commands.Run(new("wx_drag", Category: "多开独立目录", WeChatFiles: isolatedFiles), true);
+        var isolatedDrop = await commands.Run(new WeChatDropImport(Category: "多开独立目录", Files: isolatedFiles), true);
         Require(isolatedDrop.Result is { Count: 1, Failed: 0 } && service.KeyReads == 3 &&
             service.DropFileReads == readsBeforeIsolated + 1 && isolatedDrop.Snapshot!.Images.Any(image => image.Categories.Contains("多开独立目录")) &&
             isolatedBefore.SequenceEqual(File.ReadAllBytes(isolatedSource)),
@@ -375,7 +375,7 @@ internal static class WeChatTests
 
             string originalGif = Path.Combine(output, "standard-original.gif");
             byte[] originalBytes = Convert.FromBase64String(Animated); File.WriteAllBytes(originalGif, originalBytes);
-            var seeded = await commands.Run(new("import", [originalGif]), true);
+            var seeded = await commands.Run(new ImageImport([originalGif]), true);
             window.AcceptSnapshot(seeded.Snapshot!, null, updateSettings: false);
             int beforeReturn = seeded.Snapshot!.Images.Length, previousIdentityCaptures = identityCaptures;
             identityForStandard = WeChatOriginalMatchTests.Md5(originalBytes);
@@ -507,7 +507,7 @@ internal static class WeChatTests
         var files = WeChatNativeDragSource.Resolve(captured!, AccountDiscovery.Find(), WeChatProcessAccounts.Find(processId));
         using var service = new WeChatStickerOperations();
         var commands = new LibraryCommands(repo, Path.Combine(output, "library"), service);
-        var result = await commands.Run(new("wx_drag", Category: "当前拖拽实测", WeChatFiles: files), true);
+        var result = await commands.Run(new WeChatDropImport(Category: "当前拖拽实测", Files: files), true);
         Require(result.Result is { Error: null, Failed: 0, Count: 1 } && service.DropFileReads == 1 && service.ScannedFiles == 0,
             "Live native drag import failed: " + string.Join(";", result.Result.Warnings ?? []) + result.Result.Error);
         Console.WriteLine($"Live native drag: source account matched; {captured!.ReadBytes} message bytes read; one original read; no cache scan; imported {result.Result.Count} sticker, animated={result.Snapshot!.Images[0].Animated}.");
@@ -537,7 +537,7 @@ internal static class WeChatTests
             Require(files.Single().Source == source, "Native replay resolved a different cache file.");
             byte[] before = File.ReadAllBytes(source);
             int reads = service.DropFileReads, keys = service.KeyReads;
-            var imported = await commands.Run(new("wx_drag", Category: "原生拖拽实样", WeChatFiles: files), true);
+            var imported = await commands.Run(new WeChatDropImport(Category: "原生拖拽实样", Files: files), true);
             Require(imported.Result.Error is null && imported.Result.Failed == 0 && imported.Result.Count + imported.Result.Skipped == 1,
                 string.Join(";", imported.Result.Warnings ?? []) + imported.Result.Error);
             Require(service.DropFileReads == reads + 1 && service.ScannedFiles == 0 && service.KeyReads <= keys + 1,

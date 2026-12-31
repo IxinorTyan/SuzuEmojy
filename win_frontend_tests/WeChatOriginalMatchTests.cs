@@ -25,9 +25,9 @@ internal static class WeChatOriginalMatchTests
         {
             foreach (string action in new[] { "wx_drag", "import", "without-identity" })
             {
-                var result = await commands.Run(new(action == "without-identity" ? "import" : action, [delivered], Category: action,
-                    WeChatResourceId: action == "without-identity" ? null : Md5(incoming),
-                    WeChatFiles: [new("returned.gif", Bytes: incoming, ResourceId: Md5(incoming))]), true);
+                var result = await commands.Run(action == "wx_drag"
+                    ? new WeChatDropImport([new("returned.gif", Bytes: incoming, ResourceId: Md5(incoming))], action)
+                    : new ImageImport([delivered], action, action == "without-identity" ? null : Md5(incoming)), true);
                 Require(result.Result is { Count: 0, Skipped: 1, Failed: 0, Error: null } &&
                     result.Snapshot!.Images.Length == 1 && result.Snapshot.Images.Single().Path == path &&
                     result.Snapshot.Images.Single().Categories.Contains(action) && File.ReadAllBytes(path).SequenceEqual(before),
@@ -72,8 +72,9 @@ internal static class WeChatOriginalMatchTests
                 (Action: "import", Path: Path.Combine(root, "android-reconstructed.gif"), Category: "untranscoded-gif") })
             {
                 var timer = System.Diagnostics.Stopwatch.StartNew();
-                var result = await commands.Run(new(entry.Action, [entry.Path], Category: entry.Category, WeChatResourceId: identity,
-                    WeChatFiles: [new(identity, Bytes: File.ReadAllBytes(returned), ResourceId: identity)]), true);
+                var result = await commands.Run(entry.Action == "wx_drag"
+                    ? new WeChatDropImport([new(identity, Bytes: File.ReadAllBytes(returned), ResourceId: identity)], entry.Category)
+                    : new ImageImport([entry.Path], entry.Category, identity), true);
                 Require(result.Result is { Count: 0, Skipped: 1, Failed: 0, Error: null } &&
                     result.Snapshot!.Images.Length == before.Count &&
                     result.Snapshot.Images.Single(item => item.Path == originalPath).Categories.Contains(entry.Category) && Md5(File.ReadAllBytes(originalPath)) == originalMd5,
@@ -82,7 +83,7 @@ internal static class WeChatOriginalMatchTests
             }
             if (existingData is null)
             {
-                var ordinary = await commands.Run(new("import", [standard], Category: "without-identity"), true);
+                var ordinary = await commands.Run(new ImageImport([standard], Category: "without-identity"), true);
                 Require(ordinary.Result is { Count: 1, Skipped: 0, Failed: 0 } && ordinary.Snapshot!.Images.Length == 2 &&
                     !ordinary.Snapshot.Images.Single(item => item.Path == originalPath).Categories.Contains("without-identity"),
                     "Unidentified lossy pixels were guessed to be the original.");
@@ -128,7 +129,7 @@ internal static class WeChatOriginalMatchTests
                 Require(File.Exists(cache), "No WXGF pair for original " + id);
                 if (existingData is null)
                 {
-                    var added = await commands.Run(new("import", [gif], Category: "originals"), true);
+                    var added = await commands.Run(new ImageImport([gif], Category: "originals"), true);
                     Require(added.Result is { Count: 1, Failed: 0 }, "Original sample import failed.");
                 }
                 else
@@ -141,7 +142,7 @@ internal static class WeChatOriginalMatchTests
                 }
                 var snapshot = await LibrarySnapshot.ReadAsync(data);
                 var before = snapshot.Images.ToDictionary(item => item.Path, item => WeChatOriginalMatchTests.Md5(File.ReadAllBytes(item.Path)));
-                var returned = await commands.Run(new("wx_drag", Category: id, WeChatFiles:
+                var returned = await commands.Run(new WeChatDropImport(Category: id, Files:
                     [new(id, Bytes: File.ReadAllBytes(cache), ResourceId: id)]), true);
                 Require(returned.Result is { Count: 0, Skipped: 1, Failed: 0, Error: null } &&
                     returned.Snapshot!.Images.Length == before.Count &&
@@ -149,7 +150,7 @@ internal static class WeChatOriginalMatchTests
                     "Real Android-to-WeChat return was not an exact duplicate: " + id);
                 foreach (var original in before)
                     Require(Md5(File.ReadAllBytes(original.Key)) == original.Value, "Replay modified an original.");
-                var standard = await commands.Run(new("import", [cache], Category: "standard-" + id, WeChatResourceId: id), true);
+                var standard = await commands.Run(new ImageImport([cache], Category: "standard-" + id, WeChatResourceId: id), true);
                 Require(standard.Result is { Count: 0, Skipped: 1, Failed: 0 } &&
                     standard.Snapshot!.Images.Length == before.Count && standard.Snapshot.Images.Count(item => item.Categories.Contains("standard-" + id)) == 1,
                     "Original native identity was lost by standard file import: " + id);
@@ -174,12 +175,12 @@ internal static class WeChatOriginalMatchTests
         var commands = new LibraryCommands(repo, data, service);
         try
         {
-            var added = await commands.Run(new("import", [source], Category: "original"), true);
+            var added = await commands.Run(new ImageImport([source], Category: "original"), true);
             Require(added.Result is { Count: 1, Failed: 0, Error: null }, "Could not seed original GIF.");
             string path = added.Snapshot!.Images.Single().Path;
             // Private emoji ID is authoritative even when WeChat's delivered
             // representation is a different format or cannot be decoded.
-            var drop = await commands.Run(new("wx_drag", Category: "returned", WeChatFiles:
+            var drop = await commands.Run(new WeChatDropImport(Category: "returned", Files:
                 [new("returned.wxgf", Bytes: "wxgf"u8.ToArray(), ResourceId: Md5(original))]), true);
             Require(drop.Result is { Count: 0, Skipped: 1, Failed: 0, Error: null } &&
                 drop.Snapshot!.Images.Single().Path == path && drop.Snapshot.Images.Single().Categories.Contains("returned"),
@@ -188,7 +189,7 @@ internal static class WeChatOriginalMatchTests
                 "Exact original return reencoded the original or read/decrypted the WeChat cache.");
             string returnedFile = Path.Combine(root, "standard-return.png");
             WritePng(returnedFile, 70);
-            var standard = await commands.Run(new("import", [returnedFile], Category: "standard-return", WeChatResourceId: Md5(original)), true);
+            var standard = await commands.Run(new ImageImport([returnedFile], Category: "standard-return", WeChatResourceId: Md5(original)), true);
             Require(standard.Result is { Count: 0, Skipped: 1, Failed: 0 } && standard.Snapshot!.Images.Single().Path == path &&
                 standard.Snapshot.Images.Single().Categories.Contains("standard-return"), "Standard file drops lost the original native identity.");
             string legacyData = Path.Combine(root, "legacy-single-frame");
@@ -199,17 +200,18 @@ internal static class WeChatOriginalMatchTests
             var legacyCommands = new LibraryCommands(repo, legacyData, service);
             foreach (string action in new[] { "wx_drag", "import" })
             {
-                var legacy = await legacyCommands.Run(new(action, [returnedFile], Category: action, WeChatResourceId: Md5(legacyBytes),
-                    WeChatFiles: [new("legacy-return", Bytes: "wxgf"u8.ToArray(), ResourceId: Md5(legacyBytes))]), true);
+                var legacy = await legacyCommands.Run(action == "wx_drag"
+                    ? new WeChatDropImport([new("legacy-return", Bytes: "wxgf"u8.ToArray(), ResourceId: Md5(legacyBytes))], action)
+                    : new ImageImport([returnedFile], action, Md5(legacyBytes)), true);
                 Require(legacy.Result is { Count: 0, Skipped: 1, Failed: 0 } && legacy.Snapshot!.Images.Single().Path == legacyPath &&
                     File.ReadAllBytes(legacyPath).SequenceEqual(legacyBytes), "Matched legacy single-frame GIF was re-cleaned as a new PNG.");
             }
-            var invalid = await commands.Run(new("wx_drag", WeChatFiles:
+            var invalid = await commands.Run(new WeChatDropImport(Files:
                 [new("wrong.wxgf", Bytes: "wxgf"u8.ToArray(), ResourceId: new string('0', 32))]), true);
             Require(invalid.Result is { Count: 0, Skipped: 0, Failed: 1 }, "Unrelated resource ID matched an original.");
             string fresh = Path.Combine(root, "fresh.png");
             WritePng(fresh, 50);
-            var mixed = await commands.Run(new("wx_drag", Category: "mixed", WeChatFiles:
+            var mixed = await commands.Run(new WeChatDropImport(Category: "mixed", Files:
                 [new("original", Bytes: "wxgf"u8.ToArray(), ResourceId: Md5(original)),
                  new("fresh", Bytes: File.ReadAllBytes(fresh)), new("failed", Error: "synthetic failure")]), true);
             Require(mixed.Result is { Count: 1, Skipped: 1, Failed: 1, Error: null } &&

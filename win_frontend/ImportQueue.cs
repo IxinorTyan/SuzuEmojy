@@ -4,12 +4,17 @@ using System.Threading.Tasks;
 
 namespace SuzuEmojy.Windows;
 
-internal sealed record ImportRequest(LibraryCommand Command, bool ContainsFolder = false)
+internal abstract record ImportRequest(string Action, string? Category, int FileCount, bool ContainsFolder = false)
+    : LibraryCommand(Action, Category: Category)
 {
-    internal bool IsLink => Command.Action == "import_link";
-    internal int FileCount => Command.Paths?.Length ?? Command.WeChatFiles?.Length ?? 0;
     internal bool IsBatch => ContainsFolder || FileCount > 1;
 }
+
+internal sealed record ImageImport(string[] Sources, string? Category = null, string? WeChatResourceId = null,
+    bool ContainsFolder = false) : ImportRequest("import", Category, Sources.Length, ContainsFolder);
+internal sealed record LinkImport(string Url, string? Category = null) : ImportRequest("import_link", Category, 0);
+internal sealed record WeChatDropImport(WeChatDropFile[] Files, string? Category = null)
+    : ImportRequest("wx_drag", Category, Files.Length);
 
 // Owned by the dispatcher. Each caller can retain its source (including a temporary
 // clipboard bitmap) until its own request, rather than the entire queue, settles.

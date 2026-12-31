@@ -26,13 +26,13 @@ public partial class MainWindow
 
         async Task Export(string path, CancellationToken token)
         {
-            var (result, _) = await runner.Run(new("export_zip", Value: path), false, token).ConfigureAwait(false);
+            var (result, _) = await runner.Run(new PackageExport(path), false, token).ConfigureAwait(false);
             if (result.Error is { } error) throw new InvalidOperationException(error);
         }
 
         async Task<LanImportResult> Import(string path, CancellationToken token)
         {
-            var (result, snapshot) = await runner.Run(new("import_zip", Value: path), true, token).ConfigureAwait(false);
+            var (result, snapshot) = await runner.Run(new PackageImport(path), true, token).ConfigureAwait(false);
             if (result.Error is { } error) throw new InvalidOperationException(error);
             await Dispatcher.InvokeAsync(() =>
             {

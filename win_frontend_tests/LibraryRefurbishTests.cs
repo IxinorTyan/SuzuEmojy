@@ -151,7 +151,7 @@ internal static class LibraryRefurbishTests
         var small = Path.Combine(work, "small.png");
         SavePicture(small, 32, 16);
         var originals = new[] { wide, gif, small };
-        var first = (await commands.Run(new("import", originals, Category: "测试"), true)).Snapshot!;
+        var first = (await commands.Run(new ImageImport(originals, Category: "测试"), true)).Snapshot!;
         var paths = first.Images.Select(item => item.Path).ToArray();
         await commands.Run(new KeywordEdit(paths, KeywordChange.Replace, "标签"), false);
         var unchanged = File.ReadAllBytes(paths[2]);
@@ -180,11 +180,11 @@ internal static class LibraryRefurbishTests
         using (var movie = GifPreview.Open(paths[1], 128))
             Require(movie is { FrameCount: 2 } && movie.Delay.TotalMilliseconds == 180 && movie.Advance() &&
                 movie.Delay.TotalMilliseconds == 180 && movie.Advance(), "GIF timing and looping changed.");
-        Require((await commands.Run(new("import", paths), false)).Result is { Count: 0, Skipped: 3 },
+        Require((await commands.Run(new ImageImport(paths), false)).Result is { Count: 0, Skipped: 3 },
             "Resized files must be indexed under their new identities.");
         var fresh = new LibraryCommands(work, Path.Combine(work, "custom-size"));
         await fresh.SaveSettings(new Dictionary<string, object> { [ImportImageSize.Setting] = 64 });
-        var custom = (await fresh.Run(new("import", originals), true)).Snapshot!;
+        var custom = (await fresh.Run(new ImageImport(originals), true)).Snapshot!;
         Require(PixelSize(custom.Images[0].Path) == (64, 32) &&
             File.ReadAllBytes(custom.Images[1].Path).SequenceEqual(File.ReadAllBytes(paths[1])) &&
             PixelSize(wide) == (1200, 600) && PixelSize(gif) == (128, 128), "Custom import must fit both formats without editing sources.");
@@ -218,11 +218,11 @@ internal static class LibraryRefurbishTests
                 movie.Delay.TotalMilliseconds == 180 && movie.Advance(), "Default import changed GIF timing or looping.");
 
         var batch = Path.Combine(work, "gif-dedup");
-        var first = await new LibraryCommands(work, batch).Run(new("import", [original, imported], Category: "A"), true);
+        var first = await new LibraryCommands(work, batch).Run(new ImageImport([original, imported], Category: "A"), true);
         Require(first.Result is { Count: 1, Skipped: 1, Failed: 0 } &&
             File.ReadAllBytes(first.Snapshot!.Images.Single().Path).SequenceEqual(File.ReadAllBytes(imported)),
             "A large GIF and its 720px output must deduplicate in the same import batch.");
-        var again = await new LibraryCommands(work, batch).Run(new("import", [original], Category: "B"), true);
+        var again = await new LibraryCommands(work, batch).Run(new ImageImport([original], Category: "B"), true);
         Require(again.Result is { Count: 0, Skipped: 1, Failed: 0 } &&
             again.Snapshot!.Images.Single().Categories.OrderBy(name => name).SequenceEqual(new[] { "A", "B" }),
             "Reimporting the original must reuse the resized GIF and add the new category.");

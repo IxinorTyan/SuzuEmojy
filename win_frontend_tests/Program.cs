@@ -1836,9 +1836,9 @@ internal static class Program
         var personalization = page.Groups.Children.OfType<StackPanel>().ElementAt(1);
         page.Scroll.ScrollToVerticalOffset(personalization.TranslatePoint(new Point(), page.Groups).Y);
         Layout(window, 400);
-        var paletteCard = personalization.Children.OfType<SettingCard>().ElementAt(1);
-        var paletteGrid = (Grid)paletteCard.Child;
-        var palettes = paletteGrid.Children.OfType<WrapPanel>().Single();
+        var palettes = personalization.Children.OfType<SettingCard>()
+            .SelectMany(card => ((Grid)card.Child).Children.OfType<WrapPanel>()).Single();
+        var paletteGrid = (Grid)palettes.Parent;
         var description = paletteGrid.Children.OfType<StackPanel>().Single();
         Require(Grid.GetRow(palettes) == 1 && description.ActualWidth > 200 && palettes.ActualWidth <= paletteGrid.ActualWidth,
             "The theme controls must wrap below the description at the minimum window width.");
@@ -1929,7 +1929,7 @@ internal static class Program
             Require(headingIcon is Viewbox, "An unreadable image without Emoji falls back to the folder glyph.");
             SavePng(fallbackRow, dimensions.Width, dimensions.Height, Path.Combine(output, "wpf-category-context.png"));
 
-            buttons[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ModifiedClick(buttons[0], ModifierKeys.None);
             var context = window.Gallery.ContextMenuFor!(fixture.Images[0])!;
             Require(context.Items.OfType<MenuItem>().Where(row => ((string)row.Header).Contains(categories[0].Name))
                 .Select(row => IconCore(row.Icon)).ToArray() is [Image { Source: not null }, Image { Source: not null }],
@@ -2312,6 +2312,7 @@ internal static class Program
                         var result = await commands.Run(command, reload: true);
                         Require(result.Snapshot is not null && result.Result.Error is null, $"Fixture edit failed: {command.Action}");
                         window.AcceptSnapshot(result.Snapshot!, null, updateSettings: false, animateEdit: true);
+                        if (ghostLayer is null) return; // Check entry before dispatcher idle can finish the fade.
                         Observe(null, EventArgs.Empty);
                         await Frame();
                         Observe(null, EventArgs.Empty);
@@ -2323,6 +2324,7 @@ internal static class Program
                 await Apply(new("create_category", Value: "新增"));
                 Require(Folder("新增").HasAnimatedProperties == motion && ReferenceEquals(steady, Folder("静态")),
                     "Only the new folder should fade in; existing controls must be reused.");
+                await Frame();
                 await Apply(new("remove_category", Category: "新增"), window.SidebarMotionLayer);
                 Require(observedGhosts == (motion ? 1 : 0) && ReferenceEquals(steady, Folder("静态")),
                     "Deleting a folder must leave only one short-lived, non-interactive ghost.");
@@ -2347,7 +2349,7 @@ internal static class Program
                 await Apply(new("delete", [added.Path]), window.GalleryMotion);
                 Require(observedGhosts == (motion ? 1 : 0), "A deleted image must leave a short-lived visible ghost.");
 
-                steady.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                ModifiedClick(steady, ModifierKeys.None);
                 await WaitForCards(window, initial.Images.Count(item => item.Categories.Contains("静态")));
                 await Task.Delay(240); // Finish the unrelated view switch before testing edits.
                 await Move(1);
@@ -3629,7 +3631,7 @@ internal static class Program
         var data = Path.Combine(sandbox, "data");
         var commands = new LibraryCommands(repo, data);
         var updates = new System.Collections.Generic.List<LibraryProgress>();
-        var response = await commands.Run(new("import", [folder]), reload: true,
+        var response = await commands.Run(new ImageImport([folder]), reload: true,
             progress: new Progress<LibraryProgress>(updates.Add));
         var result = response.Result;
         var stats = result.FolderStats ?? throw new InvalidOperationException("Missing folder scan result.");

@@ -85,7 +85,7 @@ public partial class MainWindow
     {
         if (LibraryBusy) return;
         if (PickZip(UiLanguage.T("导入资源包")) is { } file)
-            Run(new("import_zip", Value: file), UiLanguage.T("导入资源包"), completed: ShowPackageImportResult,
+            Run(new PackageImport(file), UiLanguage.T("导入资源包"), completed: ShowPackageImportResult,
                 activity: (UiLanguage.T("导入资源包"), UiLanguage.T("正在解压资源…")));
     }
 
@@ -102,7 +102,7 @@ public partial class MainWindow
         var title = UiLanguage.T("按分组分别导出");
         if (FluentDialog.ChooseCategories(this, library, title, library.Categories, multiple: true) is not { } chosen ||
             ChooseFolder(UiLanguage.T("选择资源包保存目录")) is not { } folder) return;
-        Run(new("export_category_zips", Destination: folder, Categories: chosen), title, reload: false,
+        Run(new CategoryPackageExport(folder, chosen), title, reload: false,
             completed: result => FluentDialog.ShowMessage(this, library, UiLanguage.T("导出完成"),
                 UiLanguage.F("已导出 {0} 个资源包", result.Count) + Environment.NewLine + result.Destination),
             activity: (title, UiLanguage.T("正在打包表情…")));
@@ -112,7 +112,7 @@ public partial class MainWindow
     {
         if (LibraryBusy) return;
         if (PickZip(UiLanguage.T("资源包切割分卷")) is { } source && ChooseFolder(UiLanguage.T("选择分卷保存目录")) is { } folder)
-            Run(new("split_zip", Value: source, Destination: folder), UiLanguage.T("资源包切割分卷"), reload: false,
+            Run(new PackageSplit(source, folder), UiLanguage.T("资源包切割分卷"), reload: false,
                 completed: result => FluentDialog.ShowMessage(this, library, UiLanguage.T("分卷完成"), result.Destination ?? folder),
                 activity: (UiLanguage.T("正在切割资源包"), UiLanguage.T("正在校验资源包")));
     }
@@ -129,7 +129,7 @@ public partial class MainWindow
         var picker = new SaveFileDialog { Title = UiLanguage.T("导出资源包"), Filter = "ZIP (*.zip)|*.zip", DefaultExt = ".zip",
             AddExtension = true, OverwritePrompt = true };
         if (picker.ShowDialog(this) == true)
-            Run(new("export_zip", Value: picker.FileName, Categories: categories), UiLanguage.T("导出资源包"), reload: false,
+            Run(new PackageExport(picker.FileName, categories), UiLanguage.T("导出资源包"), reload: false,
                 completed: result => FluentDialog.ShowMessage(this, library, UiLanguage.T("导出完成"), result.Destination ?? picker.FileName),
                 activity: (UiLanguage.T("导出资源包"), UiLanguage.T("正在打包表情…")));
     }

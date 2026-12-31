@@ -99,10 +99,10 @@ internal static class NativeMigrationBoundaryTests
             return image;
         })))
         {
-            var saved = await LinkedImageImport.TryRun(data, new("import_link", Value: "https://example.test/start"),
+            var saved = await LinkedImageImport.TryRun(data, new("https://example.test/start"),
                 token.Token, null, fake);
             Require(saved is { Count: 1, Error: null } && reads == 2, "link redirect or ingest");
-            var rejected = await LinkedImageImport.TryRun(data, new("import_link", Value: "file:///C:/unsafe.png"),
+            var rejected = await LinkedImageImport.TryRun(data, new("file:///C:/unsafe.png"),
                 token.Token, null, fake);
             Require(rejected?.Error is not null && reads == 2, "invalid URI must not reach the network");
         }
@@ -116,7 +116,7 @@ internal static class NativeMigrationBoundaryTests
         var changed = Receipt(changing);
         File.SetLastWriteTimeUtc(changing, DateTime.UtcNow.AddHours(-1));
         var command = new LibraryCommands(backend, data);
-        var imported = await command.Run(new("import_inbox", InboxFiles: [Receipt(ready), changed]), true, token.Token);
+        var imported = await command.Run(new InboxImport([Receipt(ready), changed]), true, token.Token);
         Require(imported.Result is { Skipped: 1, Failed: 0 } && !File.Exists(ready) && File.Exists(changing) &&
             !Directory.EnumerateFiles(Path.Combine(inbox, ".processing")).Any(), "inbox receipt/consume");
 
@@ -169,11 +169,11 @@ internal static class NativeMigrationBoundaryTests
                 animation.Delay.TotalMilliseconds == 150 && animation.Advance() && animation.Advance() && !animation.Advance(), "WebP timing and plays");
             if (LegacyAnimatedGif.Available)
                 CheckGif(NativeWebp.Gif(Convert.FromBase64String(AnimatedWebp), token.Token), "f:09320b2742217fe7dba7334b56593a34");
-            var added = await command.Run(new("import", Paths: [photo]), true, token.Token);
+            var added = await command.Run(new ImageImport([photo]), true, token.Token);
             Require(added.Result.Count == 1 && added.Snapshot?.Images.Length == 2, "native WebP ingest");
             var motion = Path.Combine(folder, "动图.webp");
             File.WriteAllBytes(motion, Convert.FromBase64String(AnimatedWebp));
-            var importedMotion = await command.Run(new("import", Paths: [motion]), true, token.Token);
+            var importedMotion = await command.Run(new ImageImport([motion]), true, token.Token);
             Require(importedMotion.Result.Count == 1 && importedMotion.Snapshot!.Images.Any(image =>
                 ResourceIdentityV1.TryRead(image.Path, token.Token) == "f:09320b2742217fe7dba7334b56593a34"), "animated WebP ingest identity");
         }

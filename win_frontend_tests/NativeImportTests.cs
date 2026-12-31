@@ -20,19 +20,19 @@ internal static class NativeImportTests
         var data = Path.Combine(folder, "data");
         var unavailableBackend = Path.Combine(folder, "missing-backend");
         var commands = new LibraryCommands(unavailableBackend, data);
-        var imported = await commands.Run(new("import", [png, gif, png], Category: "原生分类"), reload: true);
+        var imported = await commands.Run(new ImageImport([png, gif, png], Category: "原生分类"), reload: true);
         var images = imported.Snapshot!.Images;
         Require(imported.Result is { Count: 2, Skipped: 1, Failed: 0 } && images.Length == 2 &&
             ResourceIdentityV1.TryRead(images[0].Path, CancellationToken.None) == "p:6fd2f58323d227445b3d1b0af54f47a0" &&
             imported.Snapshot.Categories.Single().IconPath == images[0].Path && File.ReadAllBytes(images[1].Path).SequenceEqual(g) &&
             File.ReadAllBytes(png).SequenceEqual(p) && File.ReadAllBytes(gif).SequenceEqual(g),
             "Native cleaning changed identity, raw GIF, order, originals or auto icon.");
-        var promoted = await commands.Run(new("import", [gif]), reload: true);
+        var promoted = await commands.Run(new ImageImport([gif]), reload: true);
         Require(promoted.Snapshot!.Images[0].Path == images[1].Path && promoted.Result.Skipped == 1, "Repeated imports must promote the duplicate.");
         var singleGif = Path.Combine(folder, "一帧.gif");
         File.WriteAllBytes(singleGif, Convert.FromBase64String("R0lGODlhBAABAIEAAAsWIS06W3mW0QAAACH5BAEAAAEALAAAAAAEAAEAAAgHAAMAEBAgIAA7"));
         var singleData = Path.Combine(folder, "单帧导入");
-        var single = await new LibraryCommands(unavailableBackend, singleData).Run(new("import", [singleGif]), reload: true);
+        var single = await new LibraryCommands(unavailableBackend, singleData).Run(new ImageImport([singleGif]), reload: true);
         Require(single.Result.Count == 1 && single.Snapshot?.Images.Single().Path is { } singlePng &&
             Path.GetExtension(singlePng) == ".png" &&
             ResourceIdentityV1.TryRead(singlePng, CancellationToken.None) == "p:8ff80f03355baca1491ef85d14b528fe", "Single-frame GIF RGBA identity.");
@@ -40,7 +40,7 @@ internal static class NativeImportTests
         using (var cancel = new CancellationTokenSource())
         {
             var interrupted = await new LibraryCommands(unavailableBackend, cancelledRoot)
-                .Run(new("import", [png, gif]), reload: true, cancel.Token, new CancelAfterFirst(cancel));
+                .Run(new ImageImport([png, gif]), reload: true, cancel.Token, new CancelAfterFirst(cancel));
             Require(interrupted.Result is { Count: 1, Cancelled: 1 } && interrupted.Snapshot!.Images.Length == 1,
                 "Cancellation must preserve only complete local items.");
         }
@@ -66,7 +66,7 @@ internal static class NativeImportTests
         var folderData = Path.Combine(folder, "文件夹导入");
         var folderCommands = new LibraryCommands(unavailableBackend, folderData);
         var capture = new TrackProgress();
-        var batch = await folderCommands.Run(new("import", [hierarchy], Category: "默认"), reload: true, progress: capture);
+        var batch = await folderCommands.Run(new ImageImport([hierarchy], Category: "默认"), reload: true, progress: capture);
         Require(batch.Result is { Count: 2, Skipped: 1, Failed: 0, FolderStats: { FolderName: "表情目录",
             TotalFiles: 4, ImageCount: 3, NonImages: 1, Subdirs: 2, IssueCount: 0 } } &&
             batch.Snapshot is { } found && found.Images.Length == 2 && Path.GetExtension(found.Images[0].Path) == ".gif" &&

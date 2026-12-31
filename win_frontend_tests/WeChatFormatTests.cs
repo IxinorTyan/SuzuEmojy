@@ -138,10 +138,10 @@ internal static class WeChatFormatTests
             {
                 byte[] bytes = File.ReadAllBytes(path);
                 string category = Path.GetFileName(path);
-                var imported = await commands.Run(new("wx_drag", Category: category, WeChatFiles: [new(Path.GetFileName(path), Bytes: bytes)]), true);
+                var imported = await commands.Run(new WeChatDropImport(Category: category, Files: [new(Path.GetFileName(path), Bytes: bytes)]), true);
                 Require(imported.Result is { Error: null, Failed: 0 } && imported.Result.Count + imported.Result.Skipped == 1,
                     Path.GetFileName(path) + ": " + imported.Result.Error + string.Join(";", imported.Result.Warnings ?? []));
-                var duplicate = await commands.Run(new("wx_drag", Category: "重复回归", WeChatFiles: [new(Path.GetFileName(path), Bytes: bytes)]), true);
+                var duplicate = await commands.Run(new WeChatDropImport(Category: "重复回归", Files: [new(Path.GetFileName(path), Bytes: bytes)]), true);
                 Require(duplicate.Result is { Error: null, Count: 0, Skipped: 1, Failed: 0 }, "Captured media failed repeat-import deduplication.");
                 Require(bytes.SequenceEqual(File.ReadAllBytes(path)), "Replay modified source media.");
                 using var md5 = MD5.Create();

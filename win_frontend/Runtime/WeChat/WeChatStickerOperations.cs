@@ -77,8 +77,8 @@ internal sealed class WeChatStickerOperations : IDisposable
                 return Empty with { Count = ids.Length, Failed = warnings.Length, Warnings = warnings,
                     Items = ids.Select((id, i) => Describe(assets[id], i)).ToArray() };
             }
-            if (command.Action == "wx_drag")
-                return ImportDrop(data, command.WeChatFiles ?? [], command.Category, ffmpeg, token, progress);
+            if (command is WeChatDropImport drop)
+                return ImportDrop(data, drop.Files, drop.Category, ffmpeg, token, progress);
             if (command.Action == "wx_import")
                 return Import(data, command.Paths ?? [], command.Category, ffmpeg, token, progress);
             if (command.Action == "wx_export") return Export(data, command, ffmpeg, token, progress);

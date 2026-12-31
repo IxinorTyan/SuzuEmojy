@@ -284,7 +284,7 @@ internal static class NativeEditTests
             var original = Path.Combine(images.FullName, "salvage.png");
             File.WriteAllBytes(original, [1, 2, 3]);
             var destination = Directory.CreateDirectory(Path.Combine(output, $"salvage-{Guid.NewGuid():N}"));
-            var exported = await runtime.Run(new("export_files", [original], Value: destination.FullName), false);
+            var exported = await runtime.Run(new FileExport([original], destination.FullName), false);
             Require(exported.Result.Count == 1 && File.ReadAllBytes(Path.Combine(destination.FullName, "salvage.png"))
                 .SequenceEqual(new byte[] { 1, 2, 3 }), "Recovery failure must not prevent safe raw image export.");
         }

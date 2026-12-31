@@ -13,10 +13,10 @@ internal static class LinkedImageImport
     private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false });
 
-    internal static async Task<LibraryResult?> TryRun(string data, LibraryCommand request, CancellationToken cancellation,
+    internal static async Task<LibraryResult?> TryRun(string data, LinkImport request, CancellationToken cancellation,
         IProgress<LibraryProgress>? progress, HttpClient? http = null, string? ffmpeg = null)
     {
-        if (!TryUrl(request.Value, out var address)) return Empty with { Error = "链接不是有效的 HTTP 或 HTTPS 图片地址。" };
+        if (!TryUrl(request.Url, out var address)) return Empty with { Error = "链接不是有效的 HTTP 或 HTTPS 图片地址。" };
         var directory = Path.Combine(Path.GetTempPath(), $"suzu-link-{Guid.NewGuid():N}");
         string? staged = null;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);

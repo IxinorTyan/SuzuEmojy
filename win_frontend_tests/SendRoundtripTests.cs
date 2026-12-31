@@ -35,7 +35,7 @@ internal static class SendRoundtripTests
             File.WriteAllBytes(downloaded, gif.Take(gif.Length - 1).Concat(new byte[] { 0x21, 0xfe, 3, 65, 66, 67, 0, 0x3b }).ToArray());
             // A new command instance must recognize sends made before the current session.
             commands = new(root, data);
-            var returned = await commands.Run(new("wx_drag", Category: "回收", WeChatFiles: [new("download.gif", Bytes: File.ReadAllBytes(downloaded))]), true);
+            var returned = await commands.Run(new WeChatDropImport(Category: "回收", Files: [new("download.gif", Bytes: File.ReadAllBytes(downloaded))]), true);
             Require(returned.Result is { Count: 0, Skipped: 1, Failed: 0 } && returned.Snapshot!.Images.Single().Path == original &&
                 returned.Snapshot.Images[0].Categories.Contains("回收"), "Send/reimport did not reuse the old original: " + mode);
             // The same round trip as a re-encoded PNG must also match.
@@ -46,7 +46,7 @@ internal static class SendRoundtripTests
                 var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(decoded));
                 using var target = File.Create(Path.Combine(root, mode + "-return.png")); png.Save(target);
             }
-            var pngReturn = await commands.Run(new("import", [Path.Combine(root, mode + "-return.png")]), true);
+            var pngReturn = await commands.Run(new ImageImport([Path.Combine(root, mode + "-return.png")]), true);
             Require(pngReturn.Result is { Count: 0, Skipped: 1, Failed: 0 }, "Re-encoded PNG did not match: " + mode);
             Require(File.ReadAllBytes(original).SequenceEqual(originalBytes) && ResourceIdentityV1.TryRead(original, CancellationToken.None) == identity,
                 "The fix rewrote an old image or v1 identity.");
@@ -62,11 +62,11 @@ internal static class SendRoundtripTests
                 pixels[0] ^= 1;
                 Write(changed, image.PixelWidth, image.PixelHeight, pixels);
             }
-            var distinct = await commands.Run(new("import", [changed]), true);
+            var distinct = await commands.Run(new ImageImport([changed]), true);
             Require(distinct.Result is { Count: 1, Skipped: 0, Failed: 0 }, "A distinct image was swallowed: " + mode);
             // Replacing the source invalidates the old send-cache association.
             Save(original, "replacement");
-            var stale = await commands.Run(new("import", [downloaded]), true);
+            var stale = await commands.Run(new ImageImport([downloaded]), true);
             Require(stale.Result is { Count: 1, Skipped: 0, Failed: 0 }, "A stale source revision was accepted: " + mode);
         }
         await Ambiguous(root);
@@ -82,7 +82,7 @@ internal static class SendRoundtripTests
         Write(a, 1, 1, [0, 0, 255, 140]); Write(b, 1, 1, [0, 0, 255, 200]);
         var sender = new StickerSendMedia(Path.Combine(data, "cache", "gif_output"), true);
         var sent = await sender.Prepare(a, CancellationToken.None); await sender.Prepare(b, CancellationToken.None);
-        var result = await new LibraryCommands(root, data).Run(new("import", [sent.Path]), true);
+        var result = await new LibraryCommands(root, data).Run(new ImageImport([sent.Path]), true);
         Require(result.Result is { Count: 1, Skipped: 0 }, "Ambiguous sent pixels chose an arbitrary original.");
     }
 

@@ -39,13 +39,13 @@ internal static class NativeServicesTests
         var picture = Path.Combine(images, "旧图.gif");
         File.WriteAllBytes(picture, [1, 2, 3, 4]);
         File.WriteAllText(Path.Combine(copies, "旧图.gif"), "keep");
-        var command = new LibraryCommand("export_files", [picture, picture], Value: copies);
+        var command = new FileExport([picture, picture], copies);
         var exported = await native.Run(command, reload: false);
         Require(exported.Result.Count == 1 && File.ReadAllText(Path.Combine(copies, "旧图.gif")) == "keep" &&
                 File.ReadAllBytes(Path.Combine(copies, "旧图_1.gif")).SequenceEqual(File.ReadAllBytes(picture)),
             "Direct export is a byte-for-byte copy with non-overwriting collision names.");
-        await Reject<ArgumentException>(() => native.Run(command with { Value = images }, reload: false));
-        await Reject<ArgumentException>(() => native.Run(command with { Paths = [config] }, reload: false));
+        await Reject<ArgumentException>(() => native.Run(command with { Folder = images }, reload: false));
+        await Reject<ArgumentException>(() => native.Run(command with { Sources = [config] }, reload: false));
         Require(!Directory.EnumerateFiles(copies, "*.part").Any(), "The export folder must not contain temporary files.");
 
         var package = CreatePackage();
