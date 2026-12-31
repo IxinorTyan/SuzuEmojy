@@ -59,20 +59,28 @@ internal static class LibraryResourceIngest
         using var db = LibraryDatabases.TryOpen(root, recent: false, token, out _);
         if (db is null) return null;
         InboxLibraryImport.EnsureFolders(root);
-        foreach (var query in new[] { "SELECT image_path FROM image_features", "SELECT image_path FROM meta.image_metadata",
-            "SELECT DISTINCT image_path FROM category.category_images", "SELECT image_path FROM gallery_order.item_orders" })
-            foreach (var row in db.Read(query, 1, token)) occupied.Add(Name(row[0]));
+        foreach (var row in db.Read("SELECT image_path FROM image_features", 1, token)) occupied.Add(Name(row[0]));
+        var savedGroups = db.Read("SELECT name, icon_path, sort_order FROM category.categories ORDER BY sort_order, id", 3, token);
+        var savedByName = savedGroups.ToLookup(row => row[0], StringComparer.Ordinal);
+        var relations = db.Read("SELECT category_name, image_path FROM category.category_images", 2, token);
+        var savedMembers = new HashSet<(string? Category, string? Path)>();
+        foreach (var row in relations)
+        {
+            occupied.Add(Name(row[1]));
+            savedMembers.Add((row[0], row[1]));
+        }
 
         var groups = new List<(string Name, string? Icon, List<string> Members)>();
-        ReadCategories(root, ReadObject(root, "category_icons.json"), groups, token);
+        PopulateCategories(root, ReadObject(root, "category_icons.json"), groups, savedGroups, relations, token);
         var categories = groups.Where(group => !Reserved(group.Name)).Select(group =>
             new Group(group.Name, group.Icon, new(group.Members.Where(member => member.Length != 0), FileNames))).ToList();
         var categoryMap = categories.ToDictionary(group => group.Name, StringComparer.Ordinal);
         var references = new Dictionary<int, string>();
-        var order = OrderedImages(root, token).Select(file => file.Name).ToList();
-        var orders = db.Read("SELECT image_path FROM gallery_order.item_orders", 1, token);
-        long nextOrder = ParseInt(db.Read("SELECT COALESCE(MAX(sort_order), -1) FROM gallery_order.item_orders", 1, token)[0][0]) + 1;
-        if (orders.Count == 0)
+        var orders = db.Read("SELECT image_path, sort_order FROM gallery_order.item_orders ORDER BY sort_order", 2, token);
+        foreach (var row in orders) occupied.Add(Name(row[0]));
+        var order = ApplyOrder(root, token, orders, out _).Select(file => file.Name).ToList();
+        long nextOrder = plan.Promote || orders.Count == 0 ? 0 : ParseInt(orders[orders.Count - 1][1] ?? "-1") + 1;
+        if (!plan.Promote && orders.Count == 0)
             foreach (var name in order)
                 db.Execute("INSERT INTO gallery_order.item_orders VALUES (?, ?)", token, name, nextOrder++);
         var metadata = ReadObject(root, "metadata.json");
@@ -80,7 +88,12 @@ internal static class LibraryResourceIngest
         foreach (var entry in metadata) keywordsByPath[Name(entry.Key)] = Text(entry.Value) ?? "";
         var keywordsDb = db.Read("SELECT image_path, keywords FROM meta.image_metadata", 2, token)
             .Where(row => row[0] is not null).ToLookup(row => Name(row[0]), FileNames);
-        foreach (var row in keywordsDb.SelectMany(rows => rows)) keywordsByPath[Name(row[0])] = row[1] ?? "";
+        foreach (var aliases in keywordsDb)
+        {
+            occupied.Add(aliases.Key);
+            keywordsByPath[aliases.Key] = aliases.Last()[1] ?? "";
+        }
+        var pendingKeywords = new HashSet<string>(FileNames);
         var files = new List<string>();
         var buffer = new byte[128 * 1024];
         int added = 0, duplicates = 0;
@@ -159,7 +172,8 @@ internal static class LibraryResourceIngest
                     var modified = Modified(saved);
                     db.Execute("INSERT INTO image_features(image_path, md5, quality_score, sync_key, file_size, mtime_ns) VALUES (?, ?, ?, ?, ?, ?)",
                         persist, name, item.Md5, item.Quality, item.SyncKey, saved.Length, modified);
-                    db.Execute("INSERT INTO gallery_order.item_orders VALUES (?, ?)", persist, name, nextOrder++);
+                    if (!plan.Promote)
+                        db.Execute("INSERT INTO gallery_order.item_orders VALUES (?, ?)", persist, name, nextOrder++);
                     LibraryImportIndex.Record(db, name, LibraryImportIndex.Inspect(saved, persist, item.Md5), persist);
                     Remember(item.SyncKey, destination, saved);
                     order.Add(name);
@@ -168,14 +182,7 @@ internal static class LibraryResourceIngest
                 if (item.Keywords.Length > 0 || !keywordsByPath.ContainsKey(name))
                 {
                     string labels = string.Join(" ", Words(keywordsByPath.GetValueOrDefault(name) ?? "").Union(item.Keywords, StringComparer.Ordinal));
-                    var aliases = keywordsDb[name].ToArray();
-                    if (aliases.Length == 0)
-                        db.Execute("INSERT OR IGNORE INTO meta.image_metadata(image_path, tags, keywords) VALUES (?, '', ?)", persist, name, labels);
-                    else
-                        foreach (var row in aliases)
-                            db.Execute("UPDATE meta.image_metadata SET keywords = ? WHERE image_path = ?", persist, labels, row[0]);
-                    // Subsequent resources with the same identity may append more tags.
-                    db.Execute("UPDATE meta.image_metadata SET keywords = ? WHERE image_path = ?", persist, labels, name);
+                    pendingKeywords.Add(name);
                     keywordsByPath[name] = labels;
                     metadata[name] = JsonSerializer.SerializeToElement(labels);
                 }
@@ -195,22 +202,35 @@ internal static class LibraryResourceIngest
             }
             if (cancelled && added + duplicates == 0)
                 return new(Warnings: [], Cancelled: 1);
+            // Multiple resources can contribute keywords to the same original.
+            foreach (var name in pendingKeywords)
+            {
+                var labels = keywordsByPath[name];
+                if (!keywordsDb.Contains(name))
+                    db.Execute("INSERT INTO meta.image_metadata(image_path, tags, keywords) VALUES (?, '', ?)", persist, name, labels);
+                else
+                    foreach (var row in keywordsDb[name])
+                        if (row[1] != labels)
+                            db.Execute("UPDATE meta.image_metadata SET keywords = ? WHERE image_path = ?", persist, labels, row[0]);
+            }
             // Seed old JSON-only membership, then retain the DB's category row
             // IDs and add relations idempotently.
             for (int i = 0; i < categories.Count; i++)
             {
                 var group = categories[i];
-                db.Execute("INSERT OR IGNORE INTO category.categories(name, icon_path, sort_order) VALUES (?, ?, ?)", persist, group.Name, group.Icon, i);
-                db.Execute("UPDATE category.categories SET icon_path = ?, sort_order = ? WHERE name = ?", persist, group.Icon, i, group.Name);
+                var previous = savedByName[group.Name].FirstOrDefault();
+                if (previous is null)
+                    db.Execute("INSERT OR IGNORE INTO category.categories(name, icon_path, sort_order) VALUES (?, ?, ?)", persist, group.Name, group.Icon, i);
+                else if (previous[1] != group.Icon || previous[2] != i.ToString(CultureInfo.InvariantCulture))
+                    db.Execute("UPDATE category.categories SET icon_path = ?, sort_order = ? WHERE name = ?", persist, group.Icon, i, group.Name);
                 foreach (var member in group.Members)
-                    db.Execute("INSERT OR IGNORE INTO category.category_images VALUES (?, ?)", persist, group.Name, member);
+                    if (!savedMembers.Contains((group.Name, member)))
+                        db.Execute("INSERT OR IGNORE INTO category.category_images VALUES (?, ?)", persist, group.Name, member);
             }
             if (plan.Promote)
             {
                 order = promoted.Concat(order).Distinct(FileNames).ToList();
-                db.Execute("DELETE FROM gallery_order.item_orders", persist);
-                for (int i = 0; i < order.Count; i++)
-                    db.Execute("INSERT INTO gallery_order.item_orders VALUES (?, ?)", persist, order[i], i);
+                SavePromotedOrder(db, orders, order, persist);
             }
             LibraryEdits.Commit(db, root, persist, ("metadata.json", metadata), ("order.json", order),
                 ("category_icons.json", categories.Where(group => group.Icon is not null).ToDictionary(group => group.Name, group => group.Icon)),
@@ -293,6 +313,26 @@ internal static class LibraryResourceIngest
             }
             finally { RuntimePrimitives.DiscardTemporaryFile(temp); }
         }
+    }
+
+    private static void SavePromotedOrder(WindowsSqlite db, List<string?[]> saved, List<string> order, CancellationToken token)
+    {
+        // Moving existing items to the front leaves a suffix at the same positions.
+        int end = order.Count;
+        if (saved.Count == order.Count)
+        {
+            end = 0;
+            for (int i = 0; i < order.Count; i++)
+            {
+                if (saved[i][1] != i.ToString(CultureInfo.InvariantCulture)) { end = order.Count; break; }
+                if (saved[i][0] != order[i]) end = i + 1;
+            }
+            if (end == 0) return;
+        }
+        if (end == order.Count) db.Execute("DELETE FROM gallery_order.item_orders", token);
+        else db.Execute("DELETE FROM gallery_order.item_orders WHERE CAST(sort_order AS INTEGER) < ?", token, end);
+        for (int i = 0; i < end; i++)
+            db.Execute("INSERT INTO gallery_order.item_orders VALUES (?, ?)", token, order[i], i);
     }
 
     private const string KeyFormat = "^[pf]:[0-9a-f]{32}$";

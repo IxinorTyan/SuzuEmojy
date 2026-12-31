@@ -126,6 +126,14 @@ internal static class LibrarySnapshotReader
     private static List<(string Path, string Name)> OrderedImages(string root, CancellationToken token, WindowsSqlite? db,
         out Dictionary<string, (string Path, string Name)> byName)
     {
+        const string query = "SELECT image_path FROM item_orders ORDER BY sort_order ASC";
+        var order = db?.Read(query, 1, token) ?? Rows(root, "order.db", query, 1, token);
+        return ApplyOrder(root, token, order, out byName);
+    }
+
+    internal static List<(string Path, string Name)> ApplyOrder(string root, CancellationToken token, List<string?[]> order,
+        out Dictionary<string, (string Path, string Name)> byName)
+    {
         var paths = EnumerateImages(root, token).Select(file => (Path: file.FullName, file.Name)).ToList();
         byName = new(paths.Count, FileNames);
         // Match the last entry of the former descending sort for case-only aliases.
@@ -133,8 +141,6 @@ internal static class LibrarySnapshotReader
             if (!byName.TryGetValue(item.Name, out var previous) || CompareNames(item.Name, previous.Name) < 0)
                 byName[item.Name] = item;
 
-        const string query = "SELECT image_path FROM item_orders ORDER BY sort_order ASC";
-        var order = db?.Read(query, 1, token) ?? Rows(root, "order.db", query, 1, token);
         var ordered = new List<(string Path, string Name)>(Math.Min(order.Count, paths.Count));
         var seen = new HashSet<string>(FileNames);
         foreach (var path in order.Count > 0 ? order.Select(row => row[0]) : ReadNames(root, "order.json"))
@@ -152,28 +158,37 @@ internal static class LibrarySnapshotReader
         List<(string Name, string? Icon, List<string> Members)> groups, CancellationToken token, Dictionary<string, string>? rowIds = null)
     {
         using var db = WindowsSqlite.OpenIfPresent(Path.Combine(root, "categories.db"));
+        List<string?[]> rows = [], relations = [];
         if (db is not null)
         {
             // Both tables describe one view of the sidebar. Read them at the same revision.
             db.Read("BEGIN", 0, token);
-            var rows = db.Read("SELECT name, icon_path, id FROM categories ORDER BY sort_order ASC, id ASC", 3, token);
-            var relations = db.Read("SELECT category_name, image_path FROM category_images", 2, token);
+            rows = db.Read("SELECT name, icon_path, id FROM categories ORDER BY sort_order ASC, id ASC", 3, token);
+            relations = db.Read("SELECT category_name, image_path FROM category_images", 2, token);
             db.Read("COMMIT", 0, token);
-            if (rows.Count != 0)
+            if (rowIds is not null)
+                foreach (var row in rows) rowIds.Add(row[0]!, row[2] ?? "");
+        }
+        PopulateCategories(root, icons, groups, rows, relations, token);
+    }
+
+    internal static void PopulateCategories(string root, Dictionary<string, JsonElement> icons,
+        List<(string Name, string? Icon, List<string> Members)> groups, List<string?[]> rows, List<string?[]> relations,
+        CancellationToken token)
+    {
+        if (rows.Count != 0)
+        {
+            var byCategory = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (var row in rows)
             {
-                var byCategory = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-                foreach (var row in rows)
-                {
-                    rowIds?.Add(row[0]!, row[2] ?? "");
-                    if (row[0] is not { } name || byCategory.ContainsKey(name)) continue;
-                    var members = new List<string>();
-                    byCategory.Add(name, members);
-                    groups.Add((name, string.IsNullOrEmpty(row[1]) ? Text(icons.GetValueOrDefault(name)) : row[1], members));
-                }
-                foreach (var row in relations)
-                    if (row[0] is { } name && byCategory.TryGetValue(name, out var list)) list.Add(Name(row[1]));
-                return;
+                if (row[0] is not { } name || byCategory.ContainsKey(name)) continue;
+                var members = new List<string>();
+                byCategory.Add(name, members);
+                groups.Add((name, string.IsNullOrEmpty(row[1]) ? Text(icons.GetValueOrDefault(name)) : row[1], members));
             }
+            foreach (var row in relations)
+                if (row[0] is { } name && byCategory.TryGetValue(name, out var list)) list.Add(Name(row[1]));
+            return;
         }
         foreach (var (name, members) in ReadObject(root, "categories.json"))
         {

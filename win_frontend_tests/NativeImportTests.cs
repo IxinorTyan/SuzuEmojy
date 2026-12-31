@@ -36,6 +36,7 @@ internal static class NativeImportTests
         Require(single.Result.Count == 1 && single.Snapshot?.Images.Single().Path is { } singlePng &&
             Path.GetExtension(singlePng) == ".png" &&
             ResourceIdentityV1.TryRead(singlePng, CancellationToken.None) == "p:8ff80f03355baca1491ef85d14b528fe", "Single-frame GIF RGBA identity.");
+        await CheckPromotionWrites(folder, unavailableBackend, png, gif, singleGif);
         var cancelledRoot = Path.Combine(folder, "取消部分导入");
         using (var cancel = new CancellationTokenSource())
         {
@@ -91,6 +92,27 @@ internal static class NativeImportTests
                 (await LibrarySnapshot.ReadAsync(baseline)).Images.Select(item => Path.GetExtension(item.Path))
                     .SequenceEqual(batch.Snapshot!.Images.Select(item => Path.GetExtension(item.Path))), "Folder import legacy parity");
         }
+    }
+
+    private static async Task CheckPromotionWrites(string folder, string backend, string png, string gif, string tail)
+    {
+        var data = Path.Combine(folder, "重复导入");
+        var commands = new LibraryCommands(backend, data);
+        var first = await commands.Run(new ImageImport([png, gif, tail], Category: "已有"), reload: true);
+        var images = first.Snapshot!.Images;
+        var token = CancellationToken.None;
+        using (var db = WindowsSqlite.OpenForWrite(Path.Combine(data, "categories.db")))
+            db.Execute("CREATE TRIGGER reject_link BEFORE INSERT ON category_images WHEN NEW.category_name='已有' " +
+                "BEGIN SELECT RAISE(ABORT, 'Replayed existing membership'); END", token);
+        using (var db = WindowsSqlite.OpenForWrite(Path.Combine(data, "order.db")))
+            db.Execute("CREATE TRIGGER reject_tail BEFORE DELETE ON item_orders WHEN OLD.sort_order=2 " +
+                "BEGIN SELECT RAISE(ABORT, 'Rewrote unchanged tail'); END", token);
+        var moved = await commands.Run(new ImageImport([gif, png], Category: "已有"), reload: true);
+        Require(moved.Result.Skipped == 2 && moved.Snapshot!.Images.Select(item => item.Path)
+            .SequenceEqual([images[1].Path, images[0].Path, images[2].Path]), "Duplicate promotion lost the old suffix.");
+        var linked = await commands.Run(new ImageImport([gif], Category: "新增"), reload: true);
+        Require(linked.Result.Skipped == 1 && linked.Snapshot!.Images[0].Categories.SequenceEqual(["已有", "新增"]),
+            "An unchanged order prevented a new membership from being saved.");
     }
 
     private sealed class TrackProgress : IProgress<LibraryProgress>

@@ -75,6 +75,12 @@ internal static class NativeExchangeTests
             nativeLibrary.Categories.Single(category => category.Name == "空分类").Icon == "⭐" &&
             nativeLibrary.Categories.Single(category => category.Name == "自定义 甲").IconPath is { } nativeIcon && File.Exists(nativeIcon),
             "Native ZIP restore changed an original, a legacy category, a valid local icon, or incoming tags.");
+        using (var db = WindowsSqlite.OpenForWrite(Path.Combine(nativeRoot, "metadata.db")))
+        {
+            db.Execute("INSERT INTO image_metadata(image_path, tags, keywords) VALUES ('old/已有原图.png', 'keep', '本地标签 你好 中文 Café')", CancellationToken.None);
+            db.Execute("CREATE TRIGGER reject_unchanged BEFORE UPDATE ON image_metadata WHEN NEW.keywords IS OLD.keywords " +
+                "BEGIN SELECT RAISE(ABORT, 'Rewrote identical keywords'); END", CancellationToken.None);
+        }
         var repeated = await importer.Run(new PackageImport(all), reload: true);
         Require(repeated.Result.Count == 0 && repeated.Result.Skipped == 2 && repeated.Snapshot!.Images.Length == 2,
             "Repeating a complete import did not preserve deduplication.");
