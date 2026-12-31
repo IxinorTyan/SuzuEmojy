@@ -18,7 +18,7 @@ namespace SuzuEmojy.Windows.WeChat;
 internal sealed class WeChatStickerOperations : IDisposable
 {
     private sealed record Asset(string Id, string Path, string Preview, string Extension, int Width, int Height, bool Animated);
-    private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
+    private static readonly LibraryResult Empty = new();
     private readonly Dictionary<string, EmoticonCache> keys = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Asset> assets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Stamp, string[] Ids, string[] Warnings)> indexes = new(StringComparer.OrdinalIgnoreCase);
@@ -54,10 +54,10 @@ internal sealed class WeChatStickerOperations : IDisposable
             if (command.Operation == CacheOperation.Discover)
             {
                 var accounts = discover(command.Folder);
-                return Empty with { Destination = command.Folder ?? (accounts.FirstOrDefault() is { } first
-                        ? System.IO.Path.GetDirectoryName(first.Path) : null),
-                    Sources = accounts.Select(account => new ExternalAccount(account.Name,
-                        [new("all", "全部表情"), new("chat", "聊天表情"), new("personal", "个人表情"), new("store", "商店表情")])).ToArray() };
+                var sources = accounts.Select(account => new ExternalAccount(account.Name,
+                    [new("all", "全部表情"), new("chat", "聊天表情"), new("personal", "个人表情"), new("store", "商店表情")])).ToArray();
+                return new DiscoveryResult(sources) { Destination = command.Folder ?? (accounts.FirstOrDefault() is { } first
+                    ? System.IO.Path.GetDirectoryName(first.Path) : null) };
             }
             if (command.Operation is CacheOperation.Previews or CacheOperation.Detail)
             {
@@ -71,14 +71,14 @@ internal sealed class WeChatStickerOperations : IDisposable
                     previews.Add(StickerPreviewMedia.Read(item.Id, stream, Path.GetExtension(path).TrimStart('.'),
                         command.Operation == CacheOperation.Detail, token));
                 }
-                return Empty with { Previews = previews.ToArray() };
+                return new StickerPreviewResult(previews.ToArray());
             }
             if (command.Operation == CacheOperation.Scan)
             {
                 var account = discover(command.Folder).Single(a => a.Name == command.Account);
                 var (ids, warnings) = Scan(account, command.Kind, ffmpeg, token, progress);
-                return Empty with { Count = ids.Length, Failed = warnings.Length, Warnings = warnings,
-                    Items = ids.Select((id, i) => Describe(assets[id], i)).ToArray() };
+                return new StickerListResult(ids.Select((id, i) => Describe(assets[id], i)).ToArray())
+                    { Count = ids.Length, Failed = warnings.Length, Warnings = warnings };
             }
             if (command.Operation == CacheOperation.Import)
                 return Import(data, command.SelectedIds ?? [], command.Category, ffmpeg, token, progress);

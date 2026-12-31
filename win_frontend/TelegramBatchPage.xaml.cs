@@ -108,7 +108,7 @@ public partial class TelegramBatchPage : UserControl
             if (result.Error is { } error) FinishUnreported("failed", error);
             else
             {
-                foreach (var row in result.BatchRows ?? [])
+                foreach (var row in (result as BatchResult)?.Rows ?? [])
                     if (row.Index >= 0 && row.Index < rows.Count) rows[row.Index].Apply(row.Status, 0, 0, row.Message);
                 Status.Text = UiLanguage.F("批量处理结束：成功 {0} 包，失败 {1} 包，取消 {2} 包。", result.Count, result.Failed, result.Cancelled);
             }

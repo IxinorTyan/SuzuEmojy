@@ -32,7 +32,7 @@ internal static class NativeQqTests
         var data = Directory.CreateDirectory(Path.Combine(fixture, "data")).FullName;
         var commands = new LibraryCommands(Path.Combine(fixture, "no-python"), data);
         var discover = await commands.Run(new CacheCommand(CacheSource.Qq, CacheOperation.Discover, Folder: root), false);
-        Require(discover.Result.Sources?.Single() is { Key: "12345", Options.Length: 3 }, "QQ discover");
+        Require(((DiscoveryResult)discover.Result).Sources.Single() is { Key: "12345", Options.Length: 3 }, "QQ discover");
         var ini = Path.Combine(fixture, "UserDataInfo.ini");
         File.WriteAllText(ini, $"[UserDataSet]\nUserDataSavePath={root}\n", Encoding.Unicode);
         Require(QqCacheDiscovery.ConfiguredPath(ini) == root, "QQ UTF-16 discovery");
@@ -50,11 +50,11 @@ internal static class NativeQqTests
         CacheCommand Request(CacheOperation action, string kind, ExternalSticker[] items) =>
             new(CacheSource.Qq, action, Folder: root, Kind: kind, Account: "12345", Items: items);
         var detail = await commands.Run(Request(CacheOperation.Detail, "personal_emoji", personal), false);
-        Require(detail.Result.Previews?.Single() is { Native.HasMotion: true, Animation: null }, "QQ APNG detail");
+        Require(((StickerPreviewResult)detail.Result).Previews.Single() is { Native.HasMotion: true, Animation: null }, "QQ APNG detail");
         var tiles = await commands.Run(Request(CacheOperation.Previews, "marketface", mall), false);
-        Require(tiles.Result.Previews?.Single() is { Still.IsFrozen: true, Animation: null }, "QQ marketface tile must cross threads without a PNG round trip");
+        Require(((StickerPreviewResult)tiles.Result).Previews.Single() is { Still.IsFrozen: true, Animation: null }, "QQ marketface tile must cross threads without a PNG round trip");
         var mallDetail = await commands.Run(Request(CacheOperation.Detail, "marketface", mall), false);
-        Require(mallDetail.Result.Previews?.Single() is { Native: { HasMotion: true } frames, Animation: null, Still.IsFrozen: true } &&
+        Require(((StickerPreviewResult)mallDetail.Result).Previews.Single() is { Native: { HasMotion: true } frames, Animation: null, Still.IsFrozen: true } &&
             frames.Current.IsFrozen && frames.Advance() && frames.Current.IsFrozen,
             "QQ marketface animation must deliver predecoded frames, not compressed bytes for UI-thread decoding");
         var destination = Directory.CreateDirectory(Path.Combine(fixture, "exports")).FullName;
@@ -88,7 +88,7 @@ internal static class NativeQqTests
         {
             var progress = new Capture();
             var native = await commands.Run(new CacheCommand(CacheSource.Qq, CacheOperation.Scan, Folder: root, Account: "12345", Kind: kind), false, progress: progress);
-            var items = native.Result.Items ?? throw new InvalidOperationException("Missing QQ scan results.");
+            var items = ((StickerListResult)native.Result).Items;
             Require(items.Select(item => item.Id).SequenceEqual(paths) && items.All(item =>
                 item.Animated == animated && item.Width > 0 && item.Height > 0 && item.FileIdentity is not null), $"QQ scan: {kind}");
             Require(progress.Values.Any(value => value.Phase == "qq_walk") &&

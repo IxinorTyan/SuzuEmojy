@@ -65,7 +65,7 @@ internal static class NativeSimilarityTests
         }
         File.Copy(Path.Combine(images, "0.png"), Path.Combine(images, "0-copy.png"));
         var commands = new LibraryCommands(Path.Combine(root, "missing"), root);
-        var groups = (await commands.Run(new SimilarityScan(Threshold: 0), reload: false)).Result.SimilarityGroups!;
+        var groups = ((SimilarityResult)(await commands.Run(new SimilarityScan(Threshold: 0), reload: false)).Result).Groups;
         Require(groups.Length == 1 && groups[0].Length == 2 &&
             groups[0].SequenceEqual(groups[0].OrderBy(image => image.Path, StringComparer.Ordinal)), "Native grouping did not keep anchor ordering.");
         LibrarySimilarity.Feature Item(string name, long hash) => new(name, 1, 2, 1, 1, [hash], 0);
@@ -91,17 +91,17 @@ internal static class NativeSimilarityTests
         var data = Path.Combine(fixture, "data");
         var warm = LibrarySimilarity.WarmIndex(data, CancellationToken.None);
         using (var db = WindowsSqlite.OpenIfPresent(Path.Combine(data, "cache", "similarity-v1.db"))!)
-            Require(warm is { Failed: 0, SimilarityGroups: [] } &&
+            Require(warm is { Failed: 0, Groups: [] } &&
                 db.Read("SELECT COUNT(*) FROM similarity_v1", 1, CancellationToken.None).Single()[0] == "33",
                 "Index-only maintenance must persist the final partial batch without grouping duplicates.");
 
         var commands = new LibraryCommands(fixture, data);
         var animated = await commands.Run(new SimilarityScan("收藏", SimilarityKind.Animated, 0), false);
-        Require(animated.Result.SimilarityGroups is [[var first, var second, var third]] &&
+        Require(animated.Result is SimilarityResult { Groups: [[var first, var second, var third]] } &&
             new[] { first, second, third }.Select(item => Path.GetFileName(item.Path)).SequenceEqual(["0000.gif", "0015.gif", "0030.gif"]),
             "A warm scan must apply both the selected category and animated-only filter.");
         var still = await commands.Run(new SimilarityScan("动图", SimilarityKind.Static), false);
-        Require(still.Result.SimilarityGroups is [], "A static-only scan must exclude animated matches.");
+        Require(still.Result is SimilarityResult { Groups: [] }, "A static-only scan must exclude animated matches.");
     }
 
     private static void Require(bool valid, string message)

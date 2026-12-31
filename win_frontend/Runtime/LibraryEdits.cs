@@ -30,7 +30,6 @@ internal static class LibraryEdits
                 .Select(path => Path.GetFileName(path)!).ToArray()
             : [];
         Directory.CreateDirectory(root);
-        string[]? recent = null;
         int changed = 0;
         switch (command)
         {
@@ -42,13 +41,12 @@ internal static class LibraryEdits
                 break;
             case RecentUse use:
                 if (names.Length != 1 || use.HistoryLimit is < 0 or > LibrarySnapshot.MaxRecentLimit) throw new ArgumentException("无效的最近使用记录");
-                recent = AddRecent(root, names[0], use.HistoryLimit, token);
-                break;
+                return new RecentResult(AddRecent(root, names[0], use.HistoryLimit, token));
             default:
                 changed = EditCategories(root, command, names, token);
                 break;
         }
-        return new(changed, 0, 0, null, null, null, null, Recent: recent);
+        return new(changed);
     }
 
     internal const string CreateCategories = "CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY AUTOINCREMENT, " +

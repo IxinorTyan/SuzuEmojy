@@ -10,7 +10,7 @@ namespace SuzuEmojy.Windows;
 internal static class ManagedWallpaper
 {
     internal const string Folder = "appearance", FileName = "window-background";
-    private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
+    private static readonly LibraryResult Empty = new();
     private const int MaxEdge = 2560, MaxPixels = 4_000_000, MaxSourcePixels = 64_000_000;
 
     internal static LibraryResult? TryRun(string data, string? path, CancellationToken token)

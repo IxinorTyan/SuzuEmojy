@@ -233,7 +233,7 @@ public partial class ExternalStickerPage
 
     private async Task<ExternalPreview[]> ReadMedia(LibraryCommand command, CancellationToken token = default)
     {
-        try { return (await run(command, false, token, null)).Result.Previews ?? []; }
+        try { return (await run(command, false, token, null)).Result is StickerPreviewResult media ? media.Previews : []; }
         catch (Exception) { return []; }
     }
 

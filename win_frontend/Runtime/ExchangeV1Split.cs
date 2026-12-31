@@ -113,7 +113,7 @@ internal static class ExchangeV1Split
             throw;
         }
         progress?.Report(new("exchange", groups.Count, groups.Count, "分卷完成"));
-        return new(paths.Count, 0, 0, destination, null, null, null);
+        return new(paths.Count, Destination: destination);
 
         bool Fits(Volume group) => group.Assets.Length + 2 <= StoredZipVolume.MaxEntries && group.Bytes <= maxBytes;
 

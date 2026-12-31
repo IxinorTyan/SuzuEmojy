@@ -112,12 +112,25 @@ internal sealed record LibraryProgress(string Phase, int Current, int Total, str
 internal sealed record FolderImportStats(string FolderName, int TotalFiles, int ImageCount, int NonImages,
     int Subdirs, string[] Issues, int IssueCount);
 
-internal sealed record LibraryResult(int Count, int Skipped, int Failed, string? Destination,
-    string[]? Warnings, SimilarityImage[][]? SimilarityGroups, FolderImportStats? FolderStats,
-    string? Error = null, ExternalSticker[]? Items = null, ExternalPreview[]? Previews = null,
-    ExternalAccount[]? Sources = null, string? SourceName = null, string? SourceTitle = null, string[]? RemovedIds = null,
-    int Cancelled = 0, BatchPackageResult[]? BatchRows = null, string? SourceUrl = null, bool LibraryChanged = false,
-    PreviewAnimation? Animation = null, string[]? Recent = null);
+internal record LibraryResult(int Count = 0, int Skipped = 0, int Failed = 0, string? Destination = null,
+    string[]? Warnings = null, string? Error = null, int Cancelled = 0, bool LibraryChanged = false);
+
+internal sealed record RecentResult(string[] Names) : LibraryResult;
+internal sealed record SimilarityResult(SimilarityImage[][] Groups) : LibraryResult;
+internal sealed record AnimationResult(PreviewAnimation? Animation) : LibraryResult;
+internal sealed record FolderImportResult : LibraryResult
+{
+    internal FolderImportResult(LibraryResult result, FolderImportStats stats) : base(result) => Stats = stats;
+    internal FolderImportStats Stats { get; }
+}
+
+internal sealed record DiscoveryResult(ExternalAccount[] Sources) : LibraryResult;
+internal record StickerListResult(ExternalSticker[] Items) : LibraryResult;
+internal sealed record TelegramPackResult(string Name, string Title, string SourceUrl, ExternalSticker[] Items)
+    : StickerListResult(Items);
+internal sealed record StickerPreviewResult(ExternalPreview[] Previews) : LibraryResult;
+internal sealed record RecycleResult(string[] RemovedIds) : LibraryResult;
+internal sealed record BatchResult(BatchPackageResult[] Rows) : LibraryResult;
 internal sealed record BatchPackageResult(int Index, string Status, string Message, string? Path = null);
 
 internal sealed record ExternalSticker(string Id, int Index, string Label, string? PreviewId = null,
@@ -219,7 +232,7 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
             if (command is FileExport export)
             {
                 var count = await LibraryFileExport.Copy(data, export.Folder, export.Sources, cancellation).ConfigureAwait(false);
-                return (new(count, 0, 0, null, null, null, null), null);
+                return (new(count), null);
             }
             if (lane == CommandLane.Library)
                 IndexEditRecovery.Recover(data);
@@ -262,6 +275,5 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
         }
     }
 
-    private static LibraryResult Unavailable => new(0, 0, 0, null, null, null, null,
-        Error: "无法完成操作，请检查文件格式、图库状态和访问权限。");
+    private static LibraryResult Unavailable => new(Error: "无法完成操作，请检查文件格式、图库状态和访问权限。");
 }

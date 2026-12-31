@@ -35,7 +35,7 @@ public partial class MainWindow
     {
         if (commands is null) return;
         var response = await commands.Run(new RecentUse(sticker.Path, limit), reload: false);
-        if (response.Result.Recent is { } recent)
+        if (response.Result is RecentResult { Names: var recent })
         {
             // Recents used to piggyback on a later settings-triggered gallery reload.
             // Apply their own result without resetting the gallery or its selection.
@@ -655,7 +655,7 @@ public partial class MainWindow
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {
             // The write was cancelled before acquiring the library command gate.
-            result = new(0, 0, 0, null, null, null, null, Cancelled: 1);
+            result = new(Cancelled: 1);
         }
         catch (Exception failure)
         {
@@ -694,7 +694,7 @@ public partial class MainWindow
             GalleryNotice.Show(UiLanguage.T("导入已取消"), UiLanguage.T("已完成的图片已保留\n") + FormatImportResult(result));
             return;
         }
-        if (result.FolderStats is { } stats)
+        if (result is FolderImportResult { Stats: var stats })
         {
             ShowFolderImportResult(result, stats);
         }

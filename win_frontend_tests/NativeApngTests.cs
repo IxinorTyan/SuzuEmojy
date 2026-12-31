@@ -23,7 +23,7 @@ internal static class NativeApngTests
         File.WriteAllBytes(path, input);
         var commands = new LibraryCommands(Path.Combine(data, "no-backend"), data);
         var result = await commands.Run(new AnimationPreview(path, 80), reload: false);
-        var apng = result.Result.Animation!;
+        var apng = ((AnimationResult)result.Result).Animation!;
         var player = apng.Native!;
         uint clear = 0, blue = 0xa00028c8, over = 0xe8a64922, green = 0xff00ff00;
         uint[][] expected =
@@ -47,7 +47,7 @@ internal static class NativeApngTests
             Require(player.Advance(), "Infinite animation ended prematurely.");
         }
         var small = await commands.Run(new AnimationPreview(path, 2), reload: false);
-        Require(((BitmapSource)small.Result.Animation!.Native!.Current).PixelWidth == 2,
+        Require(((BitmapSource)((AnimationResult)small.Result).Animation!.Native!.Current).PixelWidth == 2,
             "The retained APNG preview was not bounded by the requested resolution.");
         Require(File.ReadAllBytes(path).SequenceEqual(input), "The APNG original changed during preview.");
         if (LegacyAnimatedGif.Available) await CheckTelegram(input);

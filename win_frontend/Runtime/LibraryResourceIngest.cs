@@ -194,7 +194,7 @@ internal static class LibraryResourceIngest
                 }
             }
             if (cancelled && added + duplicates == 0)
-                return new(0, 0, 0, null, [], null, null, Cancelled: 1);
+                return new(Warnings: [], Cancelled: 1);
             // Seed old JSON-only membership, then retain the DB's category row
             // IDs and add relations idempotently.
             for (int i = 0; i < categories.Count; i++)
@@ -223,7 +223,7 @@ internal static class LibraryResourceIngest
                 foreach (var file in files) RuntimePrimitives.DiscardTemporaryFile(file);
         }
         progress?.Report(new(phase, added + duplicates, plan.Resources.Length, plan.Promote ? null : "导入完成"));
-        return new(added, duplicates, 0, null, null, null, null, Cancelled: cancelled ? 1 : 0);
+        return new(added, duplicates, Cancelled: cancelled ? 1 : 0);
 
         void Remember(string key, string path, FileStream stream)
         {

@@ -15,7 +15,7 @@ internal static class LibraryDeletion
     internal static LibraryResult? TryRun(string data, ImageDeletion command, CancellationToken token, IProgress<LibraryProgress>? progress)
     {
         token.ThrowIfCancellationRequested();
-        if (!Directory.Exists(data)) return new(0, 0, 0, null, [], null, null);
+        if (!Directory.Exists(data)) return new(Warnings: []);
         var root = RuntimePrimitives.ExistingPath(data);
         var images = Path.Combine(root, "images");
         RuntimePrimitives.EnsureNotReparse(images);
@@ -26,7 +26,7 @@ internal static class LibraryDeletion
         if (command is ImageDeletion.WithCategory category)
         {
             int selected = folders.FindIndex(group => group.Name == category.Name && !Reserved(group.Name));
-            if (selected < 0) return new(0, 0, 0, null, [], null, null);
+            if (selected < 0) return new(Warnings: []);
             var removed = folders[selected];
             removeGroup = removed.Name;
             folders.RemoveAt(selected);
@@ -38,7 +38,7 @@ internal static class LibraryDeletion
         else
         {
             var paths = ((ImageDeletion.Selected)command).Sources;
-            if (paths.Length == 0) return new(0, 0, 0, null, [], null, null);
+            if (paths.Length == 0) return new(Warnings: []);
             targets = LibraryImagePaths.Validate(RuntimePrimitives.ExistingPath(images), paths, token);
         }
         using var db = LibraryDatabases.TryOpen(root, recent: true, token, out bool hasRecent);
@@ -77,7 +77,7 @@ internal static class LibraryDeletion
             }
             var deleting = new HashSet<string>(staged.Select(item => Path.GetFileName(item.Path)), FileNames);
             if (deleting.Count == 0 && removeGroup is null)
-                return new(0, 0, failed, null, warnings.ToArray(), null, null, Cancelled: stopped ? 1 : 0);
+                return new(Failed: failed, Warnings: warnings.ToArray(), Cancelled: stopped ? 1 : 0);
 
             // Past the rename boundary: publish matching indexes even when a
             // cancellation stops the remainder of a batch.
@@ -168,6 +168,6 @@ internal static class LibraryDeletion
             try { if (Directory.Exists(staging)) Directory.Delete(staging); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
-        return new(staged.Count, 0, failed, null, warnings.ToArray(), null, null, Cancelled: stopped ? 1 : 0);
+        return new(staged.Count, Failed: failed, Warnings: warnings.ToArray(), Cancelled: stopped ? 1 : 0);
     }
 }

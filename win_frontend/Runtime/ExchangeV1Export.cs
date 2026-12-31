@@ -56,7 +56,7 @@ internal static class ExchangeV1Export
         }
         int total = names.Length * PackageProgressUnits;
         progress?.Report(new("exchange", total, total, UiLanguage.F("已导出 {0} 个资源包", names.Length)));
-        return new(names.Length, skipped, 0, directory, warnings.ToArray(), null, null);
+        return new(names.Length, skipped, Destination: directory, Warnings: warnings.ToArray());
     }
 
     internal static LibraryResult? TryRun(string data, string destination, string[]? selection,
@@ -299,7 +299,7 @@ internal static class ExchangeV1Export
         }
         finally { RuntimePrimitives.DiscardTemporaryFile(temporary); }
         progress?.Report(new("exchange", PackageProgressUnits, PackageProgressUnits, UiLanguage.T("打包完成")));
-        return new(ordered.Length, skipped.Count, 0, target, warnings.ToArray(), null, null);
+        return new(ordered.Length, skipped.Count, Destination: target, Warnings: warnings.ToArray());
     }
 
     private sealed class BatchExportProgress(IProgress<LibraryProgress> target, int index, int count, string name)

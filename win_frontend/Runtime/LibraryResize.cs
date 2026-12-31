@@ -82,6 +82,6 @@ internal static class LibraryResize
             }
         }
         return new(cleaned.Count, paths.Count - cleaned.Count - warnings.Count, warnings.Count,
-            null, warnings.ToArray(), null, null, LibraryChanged: cleaned.Count != 0);
+            Warnings: warnings.ToArray(), LibraryChanged: cleaned.Count != 0);
     }
 }

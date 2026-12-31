@@ -15,7 +15,7 @@ internal static class NativeLibraryMaintenance
     private static readonly string[] Databases = ["features.db", "metadata.db", "categories.db", "order.db", "recent.db"];
     private const string HistorySchema = "CREATE TABLE IF NOT EXISTS recent_history (id INTEGER PRIMARY KEY AUTOINCREMENT, " +
         "image_path TEXT NOT NULL, used_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)";
-    private static readonly LibraryResult Empty = new(0, 0, 0, null, [], null, null);
+    private static readonly LibraryResult Empty = new(Warnings: []);
     private const string StartupReceipt = ".windows-library-maintenance-v1";
 
     internal static bool HasRun(string data) => File.Exists(Path.Combine(data, StartupReceipt));

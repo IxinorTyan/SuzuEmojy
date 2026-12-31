@@ -21,23 +21,23 @@ internal static class LibrarySimilarity
         internal SimilarityImage Image() => new(Path, Width, Height, Size, Duration, Animated);
     }
 
-    internal static LibraryResult Run(string data, SimilarityScan request, CancellationToken token,
+    internal static SimilarityResult Run(string data, SimilarityScan request, CancellationToken token,
         IProgress<LibraryProgress>? progress)
     {
         if (request.Threshold is < 0 or > 16) throw new ArgumentException("匹配阈值必须为 0–16");
         return Scan(data, request, token, progress);
     }
 
-    internal static LibraryResult WarmIndex(string data, CancellationToken token) => Scan(data, null, token, null);
+    internal static SimilarityResult WarmIndex(string data, CancellationToken token) => Scan(data, null, token, null);
 
-    private static LibraryResult Scan(string data, SimilarityScan? match, CancellationToken token,
+    private static SimilarityResult Scan(string data, SimilarityScan? match, CancellationToken token,
         IProgress<LibraryProgress>? progress)
     {
         var snapshot = LibrarySnapshotReader.Read(data, token);
         var scope = match?.Scope;
         var paths = snapshot.Images.Where(item => string.IsNullOrEmpty(scope) || item.Categories.Contains(scope!))
             .Select(item => item.Path).Distinct(StringComparer.Ordinal).OrderBy(path => path, Scalar).ToArray();
-        if (paths.Length == 0) return new(0, 0, 0, null, [], [], null);
+        if (paths.Length == 0) return new([]) { Warnings = [] };
         var cache = Path.Combine(Path.GetFullPath(data), "cache");
         RuntimePrimitives.EnsureNotReparse(cache);
         Directory.CreateDirectory(cache);
@@ -79,7 +79,8 @@ internal static class LibrarySimilarity
             progress?.Report(new("scan", i + 1, paths.Length, null));
         }
         Flush();
-        return new(0, 0, failed, null, warnings.ToArray(), match is null ? [] : Group(features, match.Threshold, token, progress), null);
+        return new(match is null ? [] : Group(features, match.Threshold, token, progress))
+            { Failed = failed, Warnings = warnings.ToArray() };
 
         void Flush()
         {

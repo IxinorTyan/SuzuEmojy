@@ -24,7 +24,7 @@ internal static class QqCacheScanner
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly HashSet<string> ExcludedMarketFace = new(FileNames)
         { ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".apng", ".json", ".ini" };
-    private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
+    private static readonly LibraryResult Empty = new();
 
     internal static LibraryResult? TryRun(CacheCommand request, CancellationToken token, IProgress<LibraryProgress>? progress)
     {
@@ -34,7 +34,7 @@ internal static class QqCacheScanner
             if (request.Operation == CacheOperation.Discover)
             {
                 var directory = string.IsNullOrEmpty(request.Folder) ? QqCacheDiscovery.Find() : request.Folder;
-                if (directory is null || !Directory.Exists(directory)) return Empty with { Sources = [] };
+                if (directory is null || !Directory.Exists(directory)) return new DiscoveryResult([]);
                 var root = RuntimePrimitives.ExistingPath(directory);
                 var results = new List<ExternalAccount>();
                 foreach (var folder in Directories(root).Where(folder => Account.IsMatch(folder.Name)).OrderBy(folder => folder.Name, StringComparer.Ordinal))
@@ -48,7 +48,7 @@ internal static class QqCacheScanner
                             .OrderBy(child => child.Name, FileNames).Select(child => new ExternalOption(child.Name, child.Name)));
                     if (found.Count != 0) results.Add(new(folder.Name, found.ToArray()));
                 }
-                return Empty with { Destination = root, Sources = results.ToArray() };
+                return new DiscoveryResult(results.ToArray()) { Destination = root };
             }
             return Scan(request, token, progress);
         }
@@ -63,7 +63,7 @@ internal static class QqCacheScanner
         var (folder, kind) = ResolveFolder(request, direct: false);
         bool market = FileNames.Equals(kind, "marketface"), pictures = FileNames.Equals(kind, "pic");
         if (FileNames.Equals(kind, "personal_emoji")) folder = Path.Combine(folder, "Ori");
-        if (!Directory.Exists(folder)) return Empty with { Items = [] };
+        if (!Directory.Exists(folder)) return new StickerListResult([]);
         if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) throw new ArgumentException();
         folder = RuntimePrimitives.ExistingPath(folder);
         var candidates = Walk(folder, market, pictures, token, progress);
@@ -125,7 +125,7 @@ internal static class QqCacheScanner
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             finally { ReportMetadata(i + 1); }
         }
-        return Empty with { Items = results.ToArray() };
+        return new StickerListResult(results.ToArray());
 
         void ReportCheck(int current) => progress?.Report(new("qq_check", current, candidates.Count, $"正在检查文件：{current} / {candidates.Count}"));
         void ReportMetadata(int current) => progress?.Report(new("qq_metadata", current, selected.Count, $"正在准备图片：{current} / {selected.Count}"));

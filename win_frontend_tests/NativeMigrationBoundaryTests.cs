@@ -194,11 +194,11 @@ internal static class NativeMigrationBoundaryTests
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(png) };
             throw new InvalidOperationException("unexpected route");
         });
-        var parsed = await TelegramStickerOperations.Run(backend, data, baseRequest, token.Token, null, CreateHandler());
-        Require(parsed is { SourceTitle: "***", SourceName: name, Items.Length: 1, SourceUrl: "https://t.me/addemoji/SamplePack" } &&
+        var parsed = await TelegramStickerOperations.Run(backend, data, baseRequest, token.Token, null, CreateHandler()) as TelegramPackResult;
+        Require(parsed is { Title: "***", Name: name, Items.Length: 1, SourceUrl: "https://t.me/addemoji/SamplePack" } &&
             parsed.Items[0] is { Label: "***", PreviewId: "thumb_1", Width: 3, Height: 1 }, "Telegram parsing, thumbnail and token redaction");
         var export = await TelegramStickerOperations.Run(backend, data, baseRequest with { Operation = TelegramOperation.SinglePackage,
-            Pack = parsed!.SourceName, SourceUrl = parsed.SourceUrl, PackageId = "测试收藏夹", Items = parsed.Items, Destination = folder },
+            Pack = parsed!.Name, SourceUrl = parsed.SourceUrl, PackageId = "测试收藏夹", Items = parsed.Items, Destination = folder },
             token.Token, null, CreateHandler());
         Require(export is { Error: null, Skipped: 1, LibraryChanged: true, Destination: not null }, "native single TG exchange");
         using (var zip = ZipFile.OpenRead(export!.Destination!))
@@ -210,10 +210,10 @@ internal static class NativeMigrationBoundaryTests
         }
         var batch = await TelegramStickerOperations.Run(backend, data, baseRequest with { Operation = TelegramOperation.BatchPackage,
             Links = ["SamplePack", "https://t.me/addemoji/SamplePack", "bad link"], Destination = folder },
-            token.Token, null, CreateHandler());
-        Require(batch is { Count: 2, Failed: 1, LibraryChanged: true, BatchRows.Length: 3 } &&
-            batch.BatchRows.Select(row => row.Status).SequenceEqual(new[] { "done", "done", "failed" }) &&
-            batch.BatchRows.Where(row => row.Path is not null).Select(row => row.Path).Distinct().Count() == 2, "native ordered TG batch");
+            token.Token, null, CreateHandler()) as BatchResult;
+        Require(batch is { Count: 2, Failed: 1, LibraryChanged: true, Rows.Length: 3 } &&
+            batch.Rows.Select(row => row.Status).SequenceEqual(new[] { "done", "done", "failed" }) &&
+            batch.Rows.Where(row => row.Path is not null).Select(row => row.Path).Distinct().Count() == 2, "native ordered TG batch");
         await CheckTelegramKeepsOriginals(backend, folder, png, token.Token);
         var redirects = 0;
         var redirectFailure = await TelegramStickerOperations.Run(backend, data, baseRequest with { Operation = TelegramOperation.TestConnection }, token.Token, null,
@@ -254,11 +254,11 @@ internal static class NativeMigrationBoundaryTests
         Require(files is { Count: 1, Failed: 0, Destination: not null, Warnings.Length: 1 }, "TG files must save original bytes if conversion fails");
         using (var zip = ZipFile.OpenRead(files!.Destination!)) CheckBytes(zip, "MixedMedia_001.webm");
         var packaged = await TelegramStickerOperations.Run(backend, data, request with { Operation = TelegramOperation.BatchPackage,
-            Links = ["MixedMedia", "OnlyOriginal"] }, token, null, Transport());
-        Require(packaged is { Count: 2, Failed: 0, BatchRows.Length: 2 }, "TG batch must save both mixed and originals-only ZIPs");
+            Links = ["MixedMedia", "OnlyOriginal"] }, token, null, Transport()) as BatchResult;
+        Require(packaged is { Count: 2, Failed: 0, Rows.Length: 2 }, "TG batch must save both mixed and originals-only ZIPs");
         for (int i = 0; i < 2; i++)
         {
-            var row = packaged!.BatchRows![i];
+            var row = packaged!.Rows![i];
             Require(row.Status == "done" && row.Message.Contains("originals/"), "TG batch must report retained originals");
             using var zip = ZipFile.OpenRead(row.Path!);
             CheckBytes(zip, i == 0 ? "originals/MixedMedia_002.webm" : "originals/OnlyOriginal_001.webm");

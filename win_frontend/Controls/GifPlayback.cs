@@ -44,7 +44,7 @@ internal sealed class GifPlayback
         try
         {
             var result = await backend.Run(new AnimationPreview(path, pixels), reload: false, request.Token);
-            if (result.Result.Animation is not { } response) return;
+            if (result.Result is not AnimationResult { Animation: { } response }) return;
             var decoded = response.Native;
             if (decoded is null)
             {

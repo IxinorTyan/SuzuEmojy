@@ -47,7 +47,7 @@ public partial class ExternalStickerPage
         CloseCleanup(restoreFocus: false);
         await Execute(CacheRequest(CacheOperation.Recycle, items), UiLanguage.T("正在清理 QQ 缓存…"), LeavePolicy.FinishBeforeLeaving, result =>
         {
-            var removed = (result.RemovedIds ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var removed = ((result as RecycleResult)?.RemovedIds ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (removed.Count > 0)
             {
                 selected.ExceptWith(stickers.Where(item => removed.Contains(item.Id)).Select(item => item.Index));

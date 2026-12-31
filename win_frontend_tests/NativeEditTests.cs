@@ -118,14 +118,15 @@ internal static class NativeEditTests
             await runtime.Run(new ImageOrderEdit.Edge([first, third], Front: false), false);
         await runtime.Run(new ImageOrderEdit.Anchor(first, second, after: false), false);
 
-        var recent = (await runtime.Run(new RecentUse(first, 3), false)).Result.Recent!;
+        var recent = ((RecentResult)(await runtime.Run(new RecentUse(first, 3), false)).Result).Names;
         Require(recent.SequenceEqual(new[] { Path.GetFileName(first), Path.GetFileName(second), Path.GetFileName(third) }),
             "Promoting a JSON-only recent history dropped its existing order.");
         var smaller = (await runtime.Run(new RecentUse(third, 2), true));
-        Require(smaller.Result.Recent!.SequenceEqual(smaller.Snapshot!.Recent) &&
-            smaller.Result.Recent!.SequenceEqual(new[] { Path.GetFileName(third), Path.GetFileName(first) }),
+        var latest = ((RecentResult)smaller.Result).Names;
+        Require(latest.SequenceEqual(smaller.Snapshot!.Recent) &&
+            latest.SequenceEqual(new[] { Path.GetFileName(third), Path.GetFileName(first) }),
             $"DB and recently used result disagree after promoting an entry. Expected: {Path.GetFileName(third)}, {Path.GetFileName(first)}; " +
-            $"result: {string.Join(", ", smaller.Result.Recent!)}; snapshot: {string.Join(", ", smaller.Snapshot!.Recent)}.");
+            $"result: {string.Join(", ", latest)}; snapshot: {string.Join(", ", smaller.Snapshot!.Recent)}.");
         var legacy = Path.Combine(root, "旧版最近使用");
         var fixtures = Directory.CreateDirectory(Path.Combine(legacy, "images"));
         File.Copy(first, Path.Combine(fixtures.FullName, Path.GetFileName(first)));
@@ -193,7 +194,7 @@ internal static class NativeEditTests
         File.WriteAllBytes(newest, [1, 2, 3]);
         var result = await runtime.Run(new RecentUse(newest, before.RecentLimit), true);
         var expected = new[] { "new.png" }.Concat(names).ToArray();
-        Require(result.Result.Recent!.SequenceEqual(expected) && result.Snapshot!.Recent.SequenceEqual(expected),
+        Require(result.Result is RecentResult historyResult && historyResult.Names.SequenceEqual(expected) && result.Snapshot!.Recent.SequenceEqual(expected),
             "Sending a sticker must preserve all 800 legacy recent entries.");
         Require(JsonSerializer.Deserialize<string[]>(File.ReadAllText(Path.Combine(root, "recent.json")))!.SequenceEqual(expected),
             "The JSON mirror lost legacy recent entries.");

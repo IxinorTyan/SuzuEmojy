@@ -169,7 +169,7 @@ public partial class SimilarityPage : UserControl
             operation.Token.ThrowIfCancellationRequested();
             if (left) return;
             var result = response.Result;
-            ReplaceGroups(result.SimilarityGroups ?? []);
+            ReplaceGroups(result is SimilarityResult scan ? scan.Groups : []);
             hasScanned = true;
             Scan.Content = UiLanguage.T("重新扫描");
             Status.Text = UiLanguage.F("扫描完成：{0} 组疑似相似图片 · {1} 张图片", groups.Length, entries.Length)

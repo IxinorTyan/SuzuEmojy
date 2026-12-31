@@ -180,13 +180,14 @@ internal static class WeChatFormatTests
             var scan = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Scan, Account: account.Name), false);
             Require(scan.Result is { Error: null, Failed: 0 } && scan.Result.Count == paths.Length,
                 "Captured-media scan failed: " + string.Join(";", scan.Result.Warnings ?? []) + scan.Result.Error);
-            foreach (var item in scan.Result.Items!)
+            var items = ((StickerListResult)scan.Result).Items;
+            foreach (var item in items)
             {
                 var detail = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Detail, Items: [item]), false);
-                Require(detail.Result is { Error: null, Previews.Length: 1 }, "Captured-media detail failed.");
+                Require(detail.Result is StickerPreviewResult { Error: null, Previews.Length: 1 }, "Captured-media detail failed.");
             }
             string exported = Path.Combine(output, "exported");
-            var export = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Export, Items: scan.Result.Items, Destination: exported), false);
+            var export = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Export, Items: items, Destination: exported), false);
             Require(export.Result is { Error: null, Failed: 0 } && export.Result.Count == paths.Length,
                 "Captured-media export failed: " + string.Join(";", export.Result.Warnings ?? []) + export.Result.Error);
             Console.WriteLine($"Captured format replay passed: {paths.Length} sources; import, duplicate, encrypted scan, detail and export.");

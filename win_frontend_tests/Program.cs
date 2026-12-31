@@ -1414,7 +1414,7 @@ internal static class Program
                 "The native identity candidate must not mistake raw animated input for a static pixel key.");
             Require(PreviewFrames.CanDecode(path, hasStill: true), "Compressed frame detection missed animated content.");
             var response = await commands.Run(new AnimationPreview(path, 64), reload: false);
-            var payload = response.Result.Animation!;
+            var payload = ((AnimationResult)response.Result).Animation!;
             var decoded = payload.Native ?? PreviewFrames.Decode(payload.Frames!, payload.Plays, CancellationToken.None);
             var alpha = new byte[4];
             new FormatConvertedBitmap((BitmapSource)decoded.Current, PixelFormats.Bgra32, null, 0)
@@ -2191,9 +2191,8 @@ internal static class Program
                 Require(Raise(window.GalleryScroll, DragDrop.DropEvent, sourceGap, photoDrag, DragDropEffects.Copy).Effects == DragDropEffects.Copy &&
                     !window.LibraryBusy && line.Visibility == Visibility.Collapsed,
                     "The original gap may be shown but dropping there must not start a write.");
-                await Drop(window.GalleryScroll, Gap(cards[1]), photoDrag, DragDropEffects.Copy, window.GalleryInsertionLayer, vertical: true,
+                await Drop(window.GalleryScroll, Gap(cards[1]), photoDrag, DragDropEffects.Copy, window.GalleryInsertionLayer, cards[0], vertical: true,
                     () => window.Gallery.Items.Select(image => image.Name).SequenceEqual(order));
-                CheckMotion(cards[0]);
                 Require(window.Gallery.Items.Select(image => image.Name).SequenceEqual(order) &&
                     (await LibrarySnapshot.ReadAsync(data)).Images.Where(image => image.Categories.Contains(category))
                         .Select(image => image.Name).SequenceEqual(order), "A quiet image reorder must reach the gallery and disk.");
@@ -2209,10 +2208,9 @@ internal static class Program
                     new Point(folderTarget.ActualWidth / 2, folderTarget.ActualHeight + 1);
                 var folderGap = folderTarget.TranslatePoint(edge, window.SidebarScroll);
                 await Drop(window.SidebarScroll, folderGap, folderDrag,
-                    DragDropEffects.Move, window.SidebarInsertionLayer, vertical: grid,
+                    DragDropEffects.Move, window.SidebarInsertionLayer, movingFolder, vertical: grid,
                     () => Sidebar().Children.OfType<Button>().Select(button => button.ToolTip).SequenceEqual(
                         new object[] { "全部表情", category, "动图", "收藏", "新建分组" }));
-                CheckMotion(movingFolder);
                 Require(Sidebar().Children.OfType<Button>().Select(button => button.ToolTip).SequenceEqual(
                         new object[] { "全部表情", category, "动图", "收藏", "新建分组" }) &&
                     (await LibrarySnapshot.ReadAsync(data)).Categories.Select(item => item.Name).SequenceEqual([category, "动图", "收藏"]) &&
@@ -2235,7 +2233,7 @@ internal static class Program
                 }
 
                 async Task Drop(UIElement area, Point point, IDataObject payload, DragDropEffects effects, Canvas layer,
-                    bool vertical, Func<bool> movedInView)
+                    UIElement movingTile, bool vertical, Func<bool> movedInView)
                 {
                     var changed = new TaskCompletionSource<LibrarySnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
                     void Changed(LibrarySnapshot snapshot) => changed.TrySetResult(snapshot);
@@ -2259,6 +2257,9 @@ internal static class Program
                             window.LibraryBusy && area.IsEnabled && window.PageArea.IsEnabled &&
                             window.BusyProgress.Visibility == Visibility.Collapsed && movedInView() && !changed.Task.IsCompleted,
                             "A drop must update the view immediately, without waiting for or announcing a save.");
+                        // The optimistic reflow runs before the disk write, which can outlast the animation.
+                        await Dispatcher.Yield(DispatcherPriority.Render);
+                        CheckMotion(movingTile);
                         await changed.Task.WaitAsync(TimeSpan.FromSeconds(8));
                         await WaitForCards(window, categoryCount);
                         Require(Math.Abs(window.GalleryScroll.VerticalOffset - offset) < 1 && window.Cards.Children.Contains(cards[0]) &&
@@ -3340,7 +3341,7 @@ internal static class Program
         Require(host.Push(new("QQ", qq, Leave: qq.Leave, Work: qq.PageWork)) && host.TryClose(),
             "Completed QQ import should release the page.");
 
-        var ok = new LibraryResult(0, 0, 0, null, null, null, null);
+        var ok = new LibraryResult();
         var scanFinished = new TaskCompletionSource<(LibraryResult, LibrarySnapshot?)>();
         var exportFinished = new TaskCompletionSource<(LibraryResult, LibrarySnapshot?)>();
         var recycleFinished = new TaskCompletionSource<(LibraryResult, LibrarySnapshot?)>();
@@ -3355,15 +3356,15 @@ internal static class Program
             switch (command.Operation)
             {
                 case CacheOperation.Discover:
-                    return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((ok with {
-                        Destination = qqFolder, Sources = [new("12345", [new("personal_emoji", "个人表情")])] }, null));
+                    return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((
+                        new DiscoveryResult([new("12345", [new("personal_emoji", "个人表情")])]) { Destination = qqFolder }, null));
                 case CacheOperation.Scan:
                     scannerProgress = progress;
                     return scanFinished.Task;
                 case CacheOperation.Previews:
                 case CacheOperation.Detail:
-                    return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((ok with {
-                        Previews = command.Items!.Select(item => new ExternalPreview(item.Id, encoded)).ToArray() }, null));
+                    return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((
+                        new StickerPreviewResult(command.Items!.Select(item => new ExternalPreview(item.Id, encoded)).ToArray()), null));
                 case CacheOperation.Recycle:
                     Require(!reload && !cancellation.IsCancellationRequested, "QQ cleanup must not write or reload the gallery.");
                     recycle = command;
@@ -3389,11 +3390,11 @@ internal static class Program
         scannerProgress.Report(new("qq_check", 5, 18, "正在检查文件：5 / 18"));
         await Render(cleanupPage, () => !cleanupPage.Work.Bar.IsIndeterminate && cleanupPage.Work.Bar.Value == 5);
         Require(cleanupPage.Work.Bar.Maximum == 18, "QQ scan must display the real candidate total.");
-        scanFinished.SetResult((ok with { Items = [
+        scanFinished.SetResult((new StickerListResult([
             new("one", 0, "所选.png", FileIdentity: "original-one"),
             new("two", 1, "占用.png", FileIdentity: "original-two"),
             new("three", 2, "未选.png", FileIdentity: "original-three")
-        ] }, null));
+        ]), null));
         await scanning;
         await Render(cleanupPage, () => cleanupPage.Tiles.Children.Count == 3);
         cleanupPage.Actions.Children.OfType<Button>().Single(button => Equals(button.Content, "导出全部"))
@@ -3423,7 +3424,7 @@ internal static class Program
         Require(cleanupPage.IsWriting && !host.TryClose() && ReferenceEquals(host.Page, cleanupPage) &&
             recycle is { Items: [{ Id: "one", FileIdentity: "original-one" }, { Id: "two", FileIdentity: "original-two" }] },
             "Cleanup must only send the explicitly confirmed scan records and prevent leaving while recycling.");
-        recycleFinished.SetResult((ok with { Count = 1, Failed = 1, RemovedIds = ["one"] }, null));
+        recycleFinished.SetResult((new RecycleResult(["one"]) { Count = 1, Failed = 1 }, null));
         await Render(cleanupPage, () => !cleanupPage.IsWriting && cleanupPage.Tiles.Children.Count == 2);
         Require(cleanupPage.Tiles.Children.OfType<StickerResultTile>().All(tile => tile.Item.Id != "one") &&
             cleanupPage.Summary.Text.Contains("已选 1 张") && cleanupPage.Status.Text.Contains("未移除 1 张"),
@@ -3457,18 +3458,17 @@ internal static class Program
                     return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((ok, null));
                 case TelegramOperation.Parse:
                     Require(command.BotToken == "1234:synthetic" && !reload, "Telegram parse must use the supplied token.");
-                    return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((ok with {
-                        SourceName = "test_pack", SourceTitle = "Test Pack", Items = stickers,
-                        SourceUrl = "https://t.me/addstickers/test_pack" }, null));
+                    return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((
+                        new TelegramPackResult("test_pack", "Test Pack", "https://t.me/addstickers/test_pack", stickers), null));
                 case TelegramOperation.Previews:
                     Require(command.Items is { Length: > 0 and <= 6 }, "Telegram thumbnails must use bounded viewport batches.");
                     thumbBatches.AddRange(command.Items!.Select(item => item.Index));
-                    return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((ok with {
-                        Previews = command.Items!.Select(item => new ExternalPreview(item.Id, encoded)).ToArray() }, null));
+                    return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((
+                        new StickerPreviewResult(command.Items!.Select(item => new ExternalPreview(item.Id, encoded)).ToArray()), null));
                 case TelegramOperation.Detail:
                     var item = command.Items!.Single();
-                    return item.Index == 1 ? firstDetail.Task : Task.FromResult<(LibraryResult, LibrarySnapshot?)>((ok with {
-                        Previews = [new(item.Id, encoded)] }, null));
+                    return item.Index == 1 ? firstDetail.Task : Task.FromResult<(LibraryResult, LibrarySnapshot?)>((
+                        new StickerPreviewResult([new(item.Id, encoded)]), null));
                 case TelegramOperation.Download:
                     sent = command;
                     Require(!reload && !cancellation.IsCancellationRequested && progress is not null,
@@ -3537,7 +3537,7 @@ internal static class Program
             "Images of varied aspect ratios must not be arranged into a uniform grid.");
         ModifiedClick(initial.Single(tile => tile.Item.Index == 1).Open, ModifierKeys.None);
         ModifiedClick(initial.Single(tile => tile.Item.Index == 0).Open, ModifierKeys.None);
-        firstDetail.SetResult((ok with { Previews = [new("id_1", encoded)] }, null));
+        firstDetail.SetResult((new StickerPreviewResult([new("id_1", encoded)]), null));
         await Render(tg, () => tg.DetailImage.Source is not null && !tg.PreviewInfo.Text.Contains("加载"));
         Require(tg.PreviewInfo.Text.Contains("图 0") && tg.PreviewInfo.Text.Contains("128 × 64") &&
             tg.Summary.Text.Contains("已选 1 张"), "A stale response must not replace the active detail or selection.");
@@ -3636,7 +3636,7 @@ internal static class Program
         var response = await commands.Run(new ImageImport([folder]), reload: true,
             progress: new Progress<LibraryProgress>(updates.Add));
         var result = response.Result;
-        var stats = result.FolderStats ?? throw new InvalidOperationException("Missing folder scan result.");
+        var stats = ((FolderImportResult)result).Stats;
         var originalUpdate = updates.First(update => update.Phase == "folder_scan");
         var finalUpdate = updates.Last(update => update.Phase == "import");
         Require(originalUpdate.Total == 0 && originalUpdate.Detail!.Contains("扫描") &&
@@ -3646,7 +3646,8 @@ internal static class Program
         foreach (var line in new[] { "目录：合成目录", "扫描文件总数：4", "其中图片文件：3", "成功导入：1",
             "重复跳过：1", "解析失败：1", "忽略非图片文件：1", "扫描子目录：1", "坏图.png" })
             Require(summary.Contains(line), $"Missing folder summary: {line}.");
-        Require(response.Snapshot!.Images is [{ }] && stats.IssueCount == 1,
+        Require(response.Snapshot!.Images is [{ }] && stats.IssueCount == 1 &&
+            result.Warnings is [var warning] && stats.Issues.Contains(warning),
             "Only one image should be saved and the original error should appear in the summary.");
 
         var window = new MainWindow(fixture with { Images = [] }, offscreen: true, commands: commands);
@@ -3719,8 +3720,8 @@ internal static class Program
         host.RequestBack();
         Require(stop.IsCancellationRequested && page.IsRunning && !page.Cancel.IsEnabled && ReferenceEquals(host.Page, page),
             "Cancellation should wait for the helper to finish cleaning up.");
-        response.SetResult((new LibraryResult(1, 0, 0, null, null, null, null, Cancelled: 1,
-            BatchRows: [new(0, "done", "已导出"), new(1, "cancelled", "")]), library));
+        response.SetResult((new BatchResult([new(0, "done", "已导出"), new(1, "cancelled", "")])
+            { Count = 1, Cancelled = 1 }, library));
         await batch;
         Require(refreshed == 1 && !page.IsRunning && rows[0].Stage == "已完成" && rows[1].Stage == "已取消" &&
             page.Status.Text.Contains("成功 1 包") && page.Start.IsEnabled,

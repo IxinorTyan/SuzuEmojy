@@ -63,11 +63,18 @@ internal static class NativeImportTests
         File.WriteAllBytes(Path.Combine(hierarchy, "图2.gif"), g);
         File.WriteAllBytes(Path.Combine(hierarchy, "子类", "更深", "同一张.png"), p);
         File.WriteAllText(Path.Combine(hierarchy, "说明.txt"), "ignored");
+        using (var cancel = new CancellationTokenSource())
+        {
+            var partial = await new LibraryCommands(unavailableBackend, Path.Combine(folder, "取消目录导入"))
+                .Run(new ImageImport([hierarchy]), reload: true, cancel.Token, new CancelAfterFirst(cancel));
+            Require(partial.Result is FolderImportResult { Count: 1, Cancelled: 1, Stats: { TotalFiles: 4, ImageCount: 3 } } &&
+                partial.Snapshot!.Images.Length == 1, "A cancelled folder must report both the scan and the committed prefix.");
+        }
         var folderData = Path.Combine(folder, "文件夹导入");
         var folderCommands = new LibraryCommands(unavailableBackend, folderData);
         var capture = new TrackProgress();
         var batch = await folderCommands.Run(new ImageImport([hierarchy], Category: "默认"), reload: true, progress: capture);
-        Require(batch.Result is { Count: 2, Skipped: 1, Failed: 0, FolderStats: { FolderName: "表情目录",
+        Require(batch.Result is FolderImportResult { Count: 2, Skipped: 1, Failed: 0, Stats: { FolderName: "表情目录",
             TotalFiles: 4, ImageCount: 3, NonImages: 1, Subdirs: 2, IssueCount: 0 } } &&
             batch.Snapshot is { } found && found.Images.Length == 2 && Path.GetExtension(found.Images[0].Path) == ".gif" &&
             found.Categories.Single(group => group.Name == "表情目录").IconPath == found.Images[0].Path &&

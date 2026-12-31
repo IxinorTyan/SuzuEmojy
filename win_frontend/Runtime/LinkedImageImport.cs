@@ -10,7 +10,7 @@ namespace SuzuEmojy.Windows;
 internal static class LinkedImageImport
 {
     private const long MaxBytes = 64 * 1024 * 1024;
-    private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
+    private static readonly LibraryResult Empty = new();
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false });
 
     internal static async Task<LibraryResult?> TryRun(string data, LinkImport request, CancellationToken cancellation,

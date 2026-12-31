@@ -103,10 +103,10 @@ internal static class WeChatTests
         data = Path.Combine(output, "scanner-library");
         commands = new LibraryCommands(repo, data, service);
         var discovery = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Discover, Folder: accountsRoot), false);
-        Require(service.KeyReads == 1 && discovery.Result.Sources?.Length == 2, "Discovery must find two accounts without scanning memory.");
+        Require(service.KeyReads == 1 && discovery.Result is DiscoveryResult { Sources.Length: 2 }, "Discovery must find two accounts without scanning memory.");
         var scan = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Scan, Folder: accountsRoot, Account: account.Name), false);
         Require(scan.Result is { Error: null, Count: 2, Failed: 0 } && service.KeyReads == 1, "Scan must split GIF containers and deduplicate originals.");
-        var items = scan.Result.Items!;
+        var items = ((StickerListResult)scan.Result).Items;
         string exportFolder = Path.Combine(output, "scan-export");
         var exported = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Export, Folder: accountsRoot, Items: items, Destination: exportFolder), false);
         Require(exported.Result is { Count: 2, Failed: 0 } && Directory.GetFiles(exportFolder).Any(p => File.ReadAllBytes(p).SequenceEqual(still)),
@@ -120,7 +120,7 @@ internal static class WeChatTests
         Require(gifExport.Result is { Count: 2, Failed: 0 } && Directory.GetFiles(gifExport.Result.Destination!).Any(p => File.ReadAllBytes(p).SequenceEqual(gif)),
             "GIF export must preserve existing animations.");
         var preview = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Detail, Items: [items.Single(i => i.Animated)]), false);
-        Require(preview.Result.Previews is [{ Native: not null }], "Animated detail must use Suzu's existing frame player.");
+        Require(preview.Result is StickerPreviewResult { Previews: [{ Native: not null }] }, "Animated detail must use Suzu's existing frame player.");
         var imported = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Import, SelectedIds: items.Select(i => i.Id).ToArray(), Category: "扫描目标"), true);
         Require(imported.Result is { Count: 2, Failed: 0 } && imported.Snapshot!.Images.All(i => i.Categories.Contains("扫描目标")), "Scanner imports must reach the selected category.");
         var cleanStill = imported.Snapshot!.Images.Single(i => !i.Animated);
@@ -455,14 +455,15 @@ internal static class WeChatTests
         try
         {
             var found = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Discover), false);
-            var accounts = found.Result.Sources ?? [];
+            var accounts = (found.Result as DiscoveryResult)?.Sources ?? [];
             Require(accounts.Length > 0, "No local WeChat account available.");
             foreach (var account in accounts)
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 var scanned = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Scan, Folder: found.Result.Destination, Account: account.Key), false);
                 Require(scanned.Result.Error is null && scanned.Result.Count > 0, scanned.Result.Error ?? "Empty real scan.");
-                var result = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Import, SelectedIds: scanned.Result.Items!.Select(i => i.Id).ToArray(), Category: "微信实测"), true);
+                var items = ((StickerListResult)scanned.Result).Items;
+                var result = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Import, SelectedIds: items.Select(i => i.Id).ToArray(), Category: "微信实测"), true);
                 Require(result.Result.Error is null && result.Result.Failed == 0 && result.Result.Count + result.Result.Skipped == scanned.Result.Count, "Real scanned image imports failed.");
                 foreach (var image in result.Snapshot!.Images)
                 {
@@ -475,7 +476,7 @@ internal static class WeChatTests
                 }
                 Console.WriteLine($"Real WeChat: {scanned.Result.Count} scanned, {scanned.Result.Failed} failures, {result.Result.Count} cleaned imports, {result.Snapshot.Images.Count(i => i.Animated)} animated; {watch.Elapsed.TotalSeconds:F1}s.");
                 foreach (string warning in scanned.Result.Warnings ?? []) Console.WriteLine(warning);
-                var exports = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Export, Folder: found.Result.Destination, Items: scanned.Result.Items,
+                var exports = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Export, Folder: found.Result.Destination, Items: items,
                     Destination: Path.Combine(output, "real-export")), false);
                 Require(exports.Result.Error is null && exports.Result.Failed == 0 && exports.Result.Count + exports.Result.Skipped == scanned.Result.Count,
                     "Real scanned sticker export failed.");

@@ -13,7 +13,7 @@ namespace SuzuEmojy.Windows;
 internal static class TelegramStickerOperations
 {
     // LibraryCommands owns worker dispatch and write serialization for every provider.
-    private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
+    private static readonly LibraryResult Empty = new();
     private static readonly HashSet<string> Formats = new(StringComparer.Ordinal)
         { "png", "apng", "gif", "webp", "webm", "tgs", "jpg", "jpeg" };
 
@@ -33,13 +33,13 @@ internal static class TelegramStickerOperations
                     if (TelegramStickerClient.ParseName(request.Pack) is not { } input)
                         return Empty with { Error = "请输入 Telegram 贴纸包链接或包名" };
                     var pack = await client.ReadPack(input, token).ConfigureAwait(false);
-                    return Empty with { SourceName = pack.Name, SourceTitle = pack.Title, SourceUrl = pack.SourceUrl, Items = pack.Items };
+                    return new TelegramPackResult(pack.Name, pack.Title, pack.SourceUrl, pack.Items);
                 case TelegramOperation.Previews:
                 case TelegramOperation.Detail:
                     bool detail = request.Operation == TelegramOperation.Detail;
                     var preview = await Map((request.Items ?? []).Take(detail ? 1 : 18).ToArray(), detail ? 1 : 4, "preview",
                         (item, cancel) => Preview(repository, client, item, detail, cancel), token, null).ConfigureAwait(false);
-                    return Empty with { Previews = preview.OfType<ExternalPreview>().ToArray() };
+                    return new StickerPreviewResult(preview.OfType<ExternalPreview>().ToArray());
                 case TelegramOperation.Download:
                     return await Download(repository, data, client, request, token, progress).ConfigureAwait(false);
                 case TelegramOperation.SinglePackage:
@@ -266,8 +266,11 @@ internal static class TelegramStickerOperations
                 reporter.Report(new(status, 0, 0, message));
             }
         }
-        return Empty with { Count = results.Count(row => row.Status == "done"), Failed = results.Count(row => row.Status == "failed"),
-            Cancelled = results.Count(row => row.Status == "cancelled"), BatchRows = results.ToArray(), LibraryChanged = changed };
+        return new BatchResult(results.ToArray())
+        {
+            Count = results.Count(row => row.Status == "done"), Failed = results.Count(row => row.Status == "failed"),
+            Cancelled = results.Count(row => row.Status == "cancelled"), LibraryChanged = changed
+        };
 
         Task<TelegramStickerClient.Pack> Read(int row)
         {

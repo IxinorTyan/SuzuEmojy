@@ -10,7 +10,7 @@ namespace SuzuEmojy.Windows;
 
 internal static class QqStickerOperations
 {
-    private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
+    private static readonly LibraryResult Empty = new();
 
     internal static LibraryResult? Run(string data, CacheCommand request, CancellationToken token,
         IProgress<LibraryProgress>? progress, Action<string>? recycle = null)
@@ -60,7 +60,7 @@ internal static class QqStickerOperations
             }
             catch (Exception error) when (MediaFailure(error)) { }
         }
-        return Empty with { Previews = previews.ToArray() };
+        return new StickerPreviewResult(previews.ToArray());
     }
 
     private static LibraryResult? Recycle(string data, string folder, string kind, bool market, ExternalSticker[]? items,
@@ -102,8 +102,8 @@ internal static class QqStickerOperations
             completed++;
             progress?.Report(new("qq_recycle", completed, choices.Length, null));
         }
-        return Empty with { Count = removed.Count, Failed = completed - removed.Count,
-            RemovedIds = removed.ToArray(), Warnings = warnings.ToArray(), Cancelled = completed < choices.Length ? 1 : 0 };
+        return new RecycleResult(removed.ToArray()) { Count = removed.Count, Failed = completed - removed.Count,
+            Warnings = warnings.ToArray(), Cancelled = completed < choices.Length ? 1 : 0 };
     }
 
     private static void CheckIdentity(FileStream file, ExternalSticker item)

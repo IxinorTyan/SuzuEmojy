@@ -10,7 +10,7 @@ namespace SuzuEmojy.Windows;
 internal static class InboxLibraryImport
 {
     private static readonly Regex StagedName = new(@"\A[a-f0-9]{32}_.+\z", RegexOptions.CultureInvariant);
-    private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
+    private static readonly LibraryResult Empty = new();
 
     internal static LibraryResult? Run(string data, InboxFile[] candidates, CancellationToken token, IProgress<LibraryProgress>? progress,
         string? ffmpeg = null)

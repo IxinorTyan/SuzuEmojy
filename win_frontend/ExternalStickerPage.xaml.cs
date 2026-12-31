@@ -246,7 +246,7 @@ public partial class ExternalStickerPage : UserControl
         await Execute(new CacheCommand(Source, CacheOperation.Discover, folder), UiLanguage.T(wechat ? "正在查找微信缓存…" : "正在查找 QQ 缓存…"), LeavePolicy.CancelOnLeave, result =>
         {
             directory = result.Destination;
-            sources = result.Sources ?? [];
+            sources = result is DiscoveryResult discovery ? discovery.Sources : [];
             SetQQOptions();
             if (remember && sources.Length != 0 && directory is not null) folders?.SaveSource(directory);
             Status.Text = sources.Length > 0 ? directory : UiLanguage.T(wechat ? "未找到微信缓存" : "未找到 QQ 缓存");
@@ -331,10 +331,11 @@ public partial class ExternalStickerPage : UserControl
 
     private void SetResults(LibraryResult result)
     {
-        packName = result.SourceName;
-        packTitle = result.SourceTitle;
-        packUrl = result.SourceUrl;
-        stickers = result.Items ?? [];
+        var pack = result as TelegramPackResult;
+        packName = pack?.Name;
+        packTitle = pack?.Title;
+        packUrl = pack?.SourceUrl;
+        stickers = result is StickerListResult list ? list.Items : [];
         if (stickers.Length == 0)
         {
             Status.Text = telegram ? UiLanguage.T("贴纸包没有贴纸") : UiLanguage.T("未找到表情");
@@ -466,7 +467,7 @@ public partial class ExternalStickerPage : UserControl
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {
             // A cancellable write can be cancelled before it acquires the command gate.
-            if (canCancel) { complete(new(0, 0, 0, null, null, null, null, Cancelled: 1)); RecordLog(activity); }
+            if (canCancel) { complete(new(Cancelled: 1)); RecordLog(activity); }
         }
         catch (Exception)
         {

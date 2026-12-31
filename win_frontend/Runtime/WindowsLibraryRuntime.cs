@@ -16,10 +16,10 @@ internal static class WindowsLibraryRuntime
         {
             case IdentityWarmup:
                 var warmup = LibraryIndexWarmup.Run(data, token);
-                return new(new(warmup.Count, 0, 0, null, null, null, null));
+                return new(new(warmup.Count));
             case ImportIndexWarmup importIndex:
                 var temp = importIndex.Startup ? Path.GetTempPath() : null;
-                return new(new(LibraryImportIndex.Warm(data, token, temp), 0, 0, null, null, null, null));
+                return new(new(LibraryImportIndex.Warm(data, token, temp)));
             case SimilarityScan scan:
                 return new(LibrarySimilarity.Run(data, scan, token, progress));
             case ManualMaintenance or StartupMaintenance:
@@ -47,12 +47,11 @@ internal static class WindowsLibraryRuntime
                     if (NativeWebp.IsWebp(original))
                     {
                         var frames = NativeWebp.Preview(NativeWebp.Read(original, token), preview.Pixels, token);
-                        return new(new(0, 0, 0, null, null, null, null,
-                            Animation: frames is null ? null : new(null, 0, frames)));
+                        return new(new AnimationResult(frames is null ? null : new(null, 0, frames)));
                     }
                 }
                 return ApngDecoder.TryPreview(path, preview.Pixels, token, out var animation)
-                    ? new(new(0, 0, 0, null, null, null, null, Animation: animation))
+                    ? new(new AnimationResult(animation))
                     : default;
             case CacheCommand { Source: CacheSource.Qq } cache:
                 if (cache.Operation is CacheOperation.Discover or CacheOperation.Scan)

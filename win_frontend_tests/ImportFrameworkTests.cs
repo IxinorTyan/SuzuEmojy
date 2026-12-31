@@ -147,7 +147,7 @@ internal static class ImportFrameworkTests
         foreach (string prefix in new[] { "qq", "tg", "wx" })
         {
             int previewEntered = 0, previewCancelled = 0;
-            var empty = new LibraryResult(0, 0, 0, null, null, null, null);
+            var empty = new LibraryResult();
             var fixture = await LibrarySnapshot.ReadAsync(Path.Combine(output, "media-fixture"));
             var page = new ExternalStickerPage(prefix == "tg", new FluentMenuPalette(fixture),
                 async (command, _, token, _) =>
@@ -159,9 +159,9 @@ internal static class ImportFrameworkTests
                         _ => command is TelegramCommand
                     }, "A media request was routed to the wrong provider.");
                     if (command is CacheCommand { Operation: CacheOperation.Discover })
-                        return (empty with { Sources = [new("fixture", [new("all", "all")])], Destination = Path.GetTempPath() }, null);
+                        return (new DiscoveryResult([new("fixture", [new("all", "all")])]) { Destination = Path.GetTempPath() }, null);
                     if (command is CacheCommand { Operation: CacheOperation.Scan } or TelegramCommand { Operation: TelegramOperation.Parse })
-                        return (empty with { Items = Enumerable.Range(0, 50).Select(i => new ExternalSticker("id_" + i, i, "fixture", Width: 80, Height: 80)).ToArray() }, null);
+                        return (new StickerListResult(Enumerable.Range(0, 50).Select(i => new ExternalSticker("id_" + i, i, "fixture", Width: 80, Height: 80)).ToArray()), null);
                     if (command is CacheCommand { Operation: CacheOperation.Previews } or TelegramCommand { Operation: TelegramOperation.Previews })
                     {
                         previewEntered++;

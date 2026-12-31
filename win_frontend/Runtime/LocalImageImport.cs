@@ -29,9 +29,11 @@ internal static class LocalImageImport
         CancellationToken token, IProgress<LibraryProgress>? progress, string? ffmpeg = null, Action<string>? rejected = null,
         bool preserveOriginal = false, ISet<string>? preserveOriginalPaths = null)
     {
-        var empty = new LibraryResult(0, 0, 0, null, [], null, scan.Stats);
-        if (token.IsCancellationRequested) return empty with { Cancelled = 1 };
-        if (scan.Items.Length == 0) return empty;
+        if (token.IsCancellationRequested || scan.Items.Length == 0)
+        {
+            var empty = new LibraryResult(Warnings: [], Cancelled: token.IsCancellationRequested ? 1 : 0);
+            return scan.Stats is { } stats ? new FolderImportResult(empty, stats) : empty;
+        }
         var limit = ImportImageSize.Configured(LibrarySnapshotReader.ReadObject(data, "config.json")) ?? ImportImageSize.MaxSide;
         var categoryIds = new Dictionary<string, int>(StringComparer.Ordinal);
         var groups = new List<IngestCategory>();
@@ -78,19 +80,18 @@ internal static class LocalImageImport
             if (items.Count == 0)
             {
                 progress?.Report(new("import", failed, scan.Items.Length, null));
-                return empty with { Cancelled = cancelled ? 1 : 0, Failed = failed,
-                    FolderStats = Stats(), Warnings = warnings.ToArray() };
+                return WithStats(new(Failed: failed, Warnings: warnings.ToArray(), Cancelled: cancelled ? 1 : 0));
             }
             var imported = LibraryResourceIngest.TryRun(data, new(items.ToArray(), groups.ToArray(), Promote: true),
                 cancelled ? CancellationToken.None : token, new IntakeProgress(progress, failed, scan.Items.Length));
-            return imported is null ? null : imported with { FolderStats = Stats(), Cancelled = cancelled ? 1 : imported.Cancelled,
-                Failed = imported.Failed + failed, Warnings = [.. imported.Warnings ?? [], .. warnings] };
+            return imported is null ? null : WithStats(imported with { Cancelled = cancelled ? 1 : imported.Cancelled,
+                Failed = imported.Failed + failed, Warnings = [.. imported.Warnings ?? [], .. warnings] });
 
-            FolderImportStats? Stats() => scan.Stats is { } stats ? stats with
+            LibraryResult WithStats(LibraryResult result) => scan.Stats is { } stats ? new FolderImportResult(result, stats with
             {
                 Issues = [.. System.Linq.Enumerable.Take(System.Linq.Enumerable.Concat(stats.Issues, warnings), 10)],
                 IssueCount = stats.IssueCount + failed
-            } : null;
+            }) : result;
         }
         finally
         {
