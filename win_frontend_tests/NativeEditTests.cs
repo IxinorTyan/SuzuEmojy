@@ -40,35 +40,35 @@ internal static class NativeEditTests
         var created = (await runtime.Run(new("create_category", Value: " 新收藏 "), true)).Snapshot!;
         Require(created.Categories.Select(x => x.Name).SequenceEqual(new[] { renamed.Trim(), "另一个", "新收藏" }),
             "New categories must append without replacing older categories.");
-        await Fails(() => runtime.Run(new("add", [first, outsider], Value: "新收藏"), true));
-        var added = await runtime.Run(new("add", [first, first], Value: "新收藏"), false);
-        var duplicate = await runtime.Run(new("add", [first], Value: "新收藏"), false);
-        var moved = await runtime.Run(new("move", [second], Category: renamed.Trim(), Value: "新收藏"), false);
-        var removed = await runtime.Run(new("remove", [first], Category: "新收藏"), false);
-        var removedAgain = await runtime.Run(new("remove", [first], Category: "新收藏"), false);
+        await Fails(() => runtime.Run(MembershipEdit.Add([first, outsider], "新收藏"), true));
+        var added = await runtime.Run(MembershipEdit.Add([first, first], "新收藏"), false);
+        var duplicate = await runtime.Run(MembershipEdit.Add([first], "新收藏"), false);
+        var moved = await runtime.Run(MembershipEdit.Move([second], renamed.Trim(), "新收藏"), false);
+        var removed = await runtime.Run(MembershipEdit.Remove([first], "新收藏"), false);
+        var removedAgain = await runtime.Run(MembershipEdit.Remove([first], "新收藏"), false);
         Require(added.Result.Count == 1 && duplicate.Result.Count == 0 && moved.Result.Count == 1 &&
             removed.Result.Count == 1 && removedAgain.Result.Count == 0,
             "Membership changes should report affected images once and ignore duplicate operations.");
         await runtime.Run(new("category_icon", [second], "新收藏"), false);
-        var afterOrder = (await runtime.Run(new("category_order", Categories: ["新收藏", "另一个", renamed.Trim()]), true)).Snapshot!;
+        var afterOrder = (await runtime.Run(new CategoryOrderEdit(["新收藏", "另一个", renamed.Trim()]), true)).Snapshot!;
         Require(afterOrder.Categories[0].IconPath == second &&
             afterOrder.Images.Single(x => x.Path == second).Categories.SequenceEqual(new[] { "新收藏", "另一个" }) &&
             afterOrder.Images.Single(x => x.Path == first).Categories.SequenceEqual(new[] { renamed.Trim() }),
             "Category membership, icon, or ordering changed across a move.");
-        var batch = new LibraryCommand("add", [second, first], Category: renamed.Trim(), Value: "新收藏");
+        var batch = MembershipEdit.Add([second, first], "新收藏");
         var preview = LibraryEditPreview.For(batch)!.Apply(afterOrder);
         var saved = await runtime.Run(batch, true);
         Require(saved.Result.Count == 1 && preview.Images.Select(x => x.Path).SequenceEqual(afterOrder.Images.Select(x => x.Path)) &&
             preview.Images.All(x => x.Categories.SequenceEqual(saved.Snapshot!.Images.Single(y => y.Path == x.Path).Categories)) &&
             preview.Images.Single(x => x.Path == first).Categories.SequenceEqual(["新收藏", renamed.Trim()]),
             "A batch add must preview the persisted sidebar order, preserving existing memberships and gallery order.");
-        await runtime.Run(new("remove", [first], Category: "新收藏"), false);
+        await runtime.Run(MembershipEdit.Remove([first], "新收藏"), false);
         await runtime.Run(new("category_icon", Category: "新收藏"), false);
 
-        await runtime.Run(new("add_tags", [first], Value: "新词 保留 新词"), false);
+        await runtime.Run(new KeywordEdit([first], KeywordChange.Add, "新词 保留 新词"), false);
         using (var metadata = WindowsSqlite.OpenForWrite(Path.Combine(root, "metadata.db")))
             metadata.Execute("UPDATE image_metadata SET tags = ?, created_at = ?", CancellationToken.None, "legacy-raw", "2017-02-03");
-        var afterTags = (await runtime.Run(new("remove_tags", [first], Value: "旧词"), true)).Snapshot!;
+        var afterTags = (await runtime.Run(new KeywordEdit([first], KeywordChange.Remove, "旧词"), true)).Snapshot!;
         Require(afterTags.Images.Single(x => x.Path == first).Keywords == "保留 新词",
             "The legacy tag separator, stable deduplication or Unicode was lost.");
         using (var metadata = WindowsSqlite.OpenIfPresent(Path.Combine(root, "metadata.db"))!)
@@ -76,12 +76,12 @@ internal static class NativeEditTests
                 .SequenceEqual(new[] { "legacy-raw", "2017-02-03" }), "Updating keywords must not rewrite unrelated DB columns.");
         using (var mirror = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "metadata.json"))))
             Require(mirror.RootElement.GetProperty("乙.gif").GetProperty("unknown").GetInt32() == 42, "Unrelated legacy JSON fields were lost.");
-        var afterStickerOrder = (await runtime.Run(new("order", [second, first]), true)).Snapshot!;
+        var afterStickerOrder = (await runtime.Run(new ImageOrderEdit.Subset([second, first]), true)).Snapshot!;
         Require(afterStickerOrder.Images.Select(x => x.Path).SequenceEqual(new[] { third, second, first }),
             "Reordering a subset must keep unselected positions unchanged.");
         // The caller may have observed a different order before this write.
-        await runtime.Run(new("order", [second, third, first]), false);
-        var anchored = (await runtime.Run(new("order_anchor", [first, second], Kind: "before"), true)).Snapshot!;
+        await runtime.Run(new ImageOrderEdit.Subset([second, third, first]), false);
+        var anchored = (await runtime.Run(new ImageOrderEdit.Anchor(first, second, after: false), true)).Snapshot!;
         Require(anchored.Images.Select(x => x.Path).SequenceEqual(new[] { first, second, third }),
             "An anchored move must preserve the latest relative order of other images.");
         Require(LibraryOrder.IsAnchorNoOp(new[] { "a", "b", "c" }, "a", "b", false, x => x, StringComparer.Ordinal) &&
@@ -92,31 +92,31 @@ internal static class NativeEditTests
         var orderMirror = Path.Combine(root, "order.json");
         using (File.Open(orderMirror, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            var unchanged = (await runtime.Run(new("order_anchor", [first, second], Kind: "before"), true)).Snapshot!;
+            var unchanged = (await runtime.Run(new ImageOrderEdit.Anchor(first, second, after: false), true)).Snapshot!;
             Require(unchanged.Images.Select(x => x.Path).SequenceEqual(new[] { first, second, third }),
                 "A true no-op must not rewrite the current mirror.");
         }
         // Even a stale mirror should not be published for a satisfied anchor.
         File.WriteAllText(orderMirror, "[]");
         using (File.Open(orderMirror, FileMode.Open, FileAccess.Read, FileShare.Read))
-            await runtime.Run(new("order_anchor", [first, second], Kind: "before"), false);
+            await runtime.Run(new ImageOrderEdit.Anchor(first, second, after: false), false);
         Require(File.ReadAllText(orderMirror) == "[]", "A satisfied anchor must leave mirror repair to a real edit.");
-        await runtime.Run(new("order_anchor", [second, first], Kind: "before"), false);
+        await runtime.Run(new ImageOrderEdit.Anchor(second, first, after: false), false);
         Require(JsonSerializer.Deserialize<string[]>(File.ReadAllText(orderMirror))!
             .SequenceEqual(new[] { Path.GetFileName(second), Path.GetFileName(first), Path.GetFileName(third) }),
             "An actual move must publish the new order.");
-        await runtime.Run(new("order_anchor", [first, second], Kind: "before"), false);
-        await Fails(() => runtime.Run(new("order_anchor", [first, outsider], Kind: "after"), true));
+        await runtime.Run(new ImageOrderEdit.Anchor(first, second, after: false), false);
+        await Fails(() => runtime.Run(new ImageOrderEdit.Anchor(first, outsider, after: true), true));
 
-        var front = (await runtime.Run(new("order_edge", [third, first], Kind: "front"), true)).Snapshot!;
+        var front = (await runtime.Run(new ImageOrderEdit.Edge([third, first], Front: true), true)).Snapshot!;
         Require(front.Images.Select(x => x.Path).SequenceEqual(new[] { first, third, second }),
             "Move to front must use the latest order rather than the selection order.");
-        var back = (await runtime.Run(new("order_edge", [third, first], Kind: "back"), true)).Snapshot!;
+        var back = (await runtime.Run(new ImageOrderEdit.Edge([third, first], Front: false), true)).Snapshot!;
         Require(back.Images.Select(x => x.Path).SequenceEqual(new[] { second, first, third }),
             "Move to end must preserve order within the selected group.");
         using (File.Open(orderMirror, FileMode.Open, FileAccess.Read, FileShare.Read))
-            await runtime.Run(new("order_edge", [first, third], Kind: "back"), false);
-        await runtime.Run(new("order_anchor", [first, second], Kind: "before"), false);
+            await runtime.Run(new ImageOrderEdit.Edge([first, third], Front: false), false);
+        await runtime.Run(new ImageOrderEdit.Anchor(first, second, after: false), false);
 
         var recent = (await runtime.Run(new("recent", [first], Limit: 3), false)).Result.Recent!;
         Require(recent.SequenceEqual(new[] { Path.GetFileName(first), Path.GetFileName(second), Path.GetFileName(third) }),

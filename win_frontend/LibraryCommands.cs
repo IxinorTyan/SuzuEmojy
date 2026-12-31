@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace SuzuEmojy.Windows;
 
-internal sealed record LibraryCommand(string Action, string[]? Paths = null, string? Category = null,
+internal record LibraryCommand(string Action, string[]? Paths = null, string? Category = null,
     string? Value = null, string? Destination = null, string[]? Categories = null,
     bool DeleteImages = false,
     int Limit = 30, string Kind = "all", int Threshold = 6, bool ReportProgress = false,
@@ -18,16 +18,40 @@ internal sealed record LibraryCommand(string Action, string[]? Paths = null, str
     InboxFile[]? InboxFiles = null, string? PackageId = null, string? SourceUrl = null, bool OverwritePackage = false,
     string? NetworkProxy = null, WeChatDropFile[]? WeChatFiles = null, string? WeChatResourceId = null)
 {
-    internal (string? From, string? To)? Membership => Action switch
-    {
-        "add" => (null, Value ?? ""),
-        "move" => (Category ?? "", Value ?? ""),
-        "remove" => (Category ?? "", null),
-        _ => null
-    };
-
-    public override string ToString() => Action;
+    public sealed override string ToString() => Action;
 }
+
+internal sealed record MembershipEdit : LibraryCommand
+{
+    internal string? From { get; }
+    internal string? To { get; }
+
+    private MembershipEdit(string[] paths, string? from, string? to) : base("membership", paths)
+        => (From, To) = (from, to);
+
+    internal static MembershipEdit Add(string[] paths, string to) => new(paths, null, to);
+    internal static MembershipEdit Move(string[] paths, string from, string to) => new(paths, from, to);
+    internal static MembershipEdit Remove(string[] paths, string from) => new(paths, from, null);
+}
+
+internal abstract record ImageOrderEdit : LibraryCommand
+{
+    private ImageOrderEdit(string[] paths) : base("order", paths) { }
+
+    internal sealed record Subset(string[] Paths) : ImageOrderEdit(Paths);
+    internal sealed record Anchor : ImageOrderEdit
+    {
+        internal Anchor(string source, string target, bool after) : base([source, target]) => After = after;
+        internal string Source => Paths![0];
+        internal string Target => Paths![1];
+        internal bool After { get; }
+    }
+    internal sealed record Edge(string[] Paths, bool Front) : ImageOrderEdit(Paths);
+}
+
+internal sealed record CategoryOrderEdit(string[] Names) : LibraryCommand("category_order");
+internal enum KeywordChange { Replace, Add, Remove }
+internal sealed record KeywordEdit(string[] Paths, KeywordChange Change, string Text) : LibraryCommand("tags", Paths);
 
 internal sealed record InboxFile(string Name, long Length, long Modified, bool Staged = false);
 internal sealed record WeChatDropFile(string Name, byte[]? Bytes = null, string? Source = null,

@@ -80,8 +80,7 @@ public partial class MainWindow
             // Do not send it to storage merely because the gallery uses a subset.
             if (LibraryOrder.IsAnchorNoOp(library.Images, source, anchor, after,
                 item => item.Path, LibraryImagePaths.Comparer)) return;
-            Run(new("order_anchor", [source, anchor],
-                Kind: after ? "after" : "before"), UiLanguage.T("表情排序"));
+            Run(new ImageOrderEdit.Anchor(source, anchor, after), UiLanguage.T("表情排序"));
         });
         EnableCategoryInsertion();
         ConfigureDrop(GalleryPage, () => current?.Name);
@@ -116,10 +115,10 @@ public partial class MainWindow
         (string Title, string Detail)? activity = null, bool background = false, bool preserveGallery = false)
     {
         if (LibraryBusy || commands is null || (background && inboxWork.IsBusy)) return null;
-        bool reordering = command.Action is "order" or "order_anchor" or "order_edge" or "category_order";
-        bool animateEdit = command.Membership is not null || command.Action is "create_category" or "remove_category" or "remove_categories" or
+        bool reordering = command is ImageOrderEdit or CategoryOrderEdit;
+        bool animateEdit = command is MembershipEdit || command.Action is "create_category" or "remove_category" or "remove_categories" or
             "delete" or "import_zip" or "import_inbox";
-        var orderAction = command.Action is "order_anchor" or "order_edge" ? "order" : reordering ? command.Action : null;
+        var orderAction = reordering ? command.Action : null;
         var optimistic = reload && !background ? LibraryEditPreview.For(command) : null;
         bool showBusy = !background && !reordering && !animateEdit;
         using var operation = (background ? inboxWork : galleryWork).Begin(LeavePolicy.FinishBeforeLeaving);
@@ -151,7 +150,7 @@ public partial class MainWindow
                     gallery.InvalidateThumbnails();
                     ImagesResized?.Invoke();
                 }
-                string? arrival = optimistic is null && response.Result.Count > 0 ? command.Membership?.To : null;
+                string? arrival = optimistic is null && response.Result.Count > 0 ? (command as MembershipEdit)?.To : null;
                 AcceptSnapshot(snapshot, nextCategory, command.Action is "settings" or "set_wallpaper" or "clear_wallpaper",
                     preserveSelection: background || preserveGallery || reordering, orderAction: orderAction,
                     animateEdit: animateEdit, arrival: arrival);
@@ -317,7 +316,7 @@ public partial class MainWindow
                     return;
                 e.Effects = DragDropEffects.Copy;
                 if (!source.Categories.Contains(destination))
-                    Run(new("add", [source.Path], Value: destination), UiLanguage.T("添加到分组"), preserveGallery: true,
+                    Run(MembershipEdit.Add([source.Path], destination), UiLanguage.T("添加到分组"), preserveGallery: true,
                         completed: result =>
                         {
                             if (result is { Error: null, Failed: 0 })
@@ -420,7 +419,7 @@ public partial class MainWindow
                 _ => InsertionSlot.Near(pointer, 1, count, false, bounds),
             };
             return slot is { } gap ? new(panel, gap with { Index = gap.Index - 1 }) : null;
-        }, (from, to) => Run(new("category_order", Categories: InsertionSlot.Move(library.Categories.Select(item => item.Name), from, to)),
+        }, (from, to) => Run(new CategoryOrderEdit(InsertionSlot.Move(library.Categories.Select(item => item.Name), from, to)),
             UiLanguage.T("分组排序")));
     }
 
@@ -531,7 +530,7 @@ public partial class MainWindow
         var paths = items.Select(item => item.Path).ToArray();
         var source = current?.Name;
         var destinations = library.Categories.Where(item => item.Name != source).ToArray();
-        void AddDestinations(string action, string title)
+        void AddDestinations(string title, Func<string, MembershipEdit> edit)
         {
             menu.AddSubmenu(title, submenu =>
             {
@@ -539,38 +538,38 @@ public partial class MainWindow
                     submenu.AddItem(destination.Name, () =>
                     {
                         if (OnGalleryPage && current?.Name == source)
-                            Run(new(action, paths, source, destination.Name), title);
+                            Run(edit(destination.Name), title);
                     }, category: destination);
             });
         }
-        AddDestinations("add", UiLanguage.T("添加到分组"));
+        AddDestinations(UiLanguage.T("添加到分组"), to => MembershipEdit.Add(paths, to));
         if (source is { } category)
         {
-            AddDestinations("move", UiLanguage.T("移动到分组"));
+            AddDestinations(UiLanguage.T("移动到分组"), to => MembershipEdit.Move(paths, category, to));
             if (items.Length == 1)
                 menu.AddItem(UiLanguage.F("设为 '{0}' 的分组图标", category),
                     () => Run(new("category_icon", paths, category), UiLanguage.T("设置分组图标")), category: current);
-            menu.AddItem(UiLanguage.F("从分组 '{0}' 移出", category), () => Run(new("remove", paths, category), UiLanguage.T("从分组移出")), category: current);
+            menu.AddItem(UiLanguage.F("从分组 '{0}' 移出", category), () => Run(MembershipEdit.Remove(paths, category), UiLanguage.T("从分组移出")), category: current);
         }
         menu.AddSeparator();
-        void Tags(string action, string title, string label, string previous = "")
+        void Tags(KeywordChange change, string title, string label, string previous = "")
         {
             if (FluentDialog.AskText(this, library, title, label, previous, allowEmpty: true) is { } tags)
-                Run(new(action, paths, Value: tags), title);
+                Run(new KeywordEdit(paths, change, tags), title);
         }
         if (items.Length == 1 && !selecting)
         {
-            menu.AddItem(UiLanguage.T("设置/修改关键词..."), () => Tags("tags", UiLanguage.T("设置关键词"), UiLanguage.T("输入关键词 (多个词用空格隔开):"), items[0].Keywords));
+            menu.AddItem(UiLanguage.T("设置/修改关键词..."), () => Tags(KeywordChange.Replace, UiLanguage.T("设置关键词"), UiLanguage.T("输入关键词 (多个词用空格隔开):"), items[0].Keywords));
             menu.AddItem(UiLanguage.T("批量选择..."), () => { SetSelection(true); gallery.SelectItem(items[0], ModifierKeys.None); RefreshSelection(); });
         }
         else
         {
-            menu.AddItem(UiLanguage.T("批量添加关键词..."), () => Tags("add_tags", UiLanguage.T("批量添加关键词"), UiLanguage.T("请输入关键词：")));
-            menu.AddItem(UiLanguage.T("批量移除关键词..."), () => Tags("remove_tags", UiLanguage.T("批量移除关键词"), UiLanguage.T("请输入关键词：")));
+            menu.AddItem(UiLanguage.T("批量添加关键词..."), () => Tags(KeywordChange.Add, UiLanguage.T("批量添加关键词"), UiLanguage.T("请输入关键词：")));
+            menu.AddItem(UiLanguage.T("批量移除关键词..."), () => Tags(KeywordChange.Remove, UiLanguage.T("批量移除关键词"), UiLanguage.T("请输入关键词：")));
         }
         menu.AddItem(UiLanguage.T("调整图片尺寸"), () => ResizeImages(items));
-        menu.AddItem(UiLanguage.T("移到最前"), () => Run(new("order_edge", paths, Kind: "front"), UiLanguage.T("表情排序")));
-        menu.AddItem(UiLanguage.T("移到最后"), () => Run(new("order_edge", paths, Kind: "back"), UiLanguage.T("表情排序")));
+        menu.AddItem(UiLanguage.T("移到最前"), () => Run(new ImageOrderEdit.Edge(paths, Front: true), UiLanguage.T("表情排序")));
+        menu.AddItem(UiLanguage.T("移到最后"), () => Run(new ImageOrderEdit.Edge(paths, Front: false), UiLanguage.T("表情排序")));
         menu.AddSeparator();
         menu.AddItem(items.Length == 1 ? UiLanguage.T("彻底删除此表情") : UiLanguage.T("批量删除"), () => Delete(items));
         menu.AddItem(UiLanguage.T("导出..."), () => ExportFiles(items));

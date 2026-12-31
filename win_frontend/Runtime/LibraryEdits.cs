@@ -18,10 +18,9 @@ internal static class LibraryEdits
 
     internal static bool Handles(LibraryCommand command) => command.Action switch
     {
-        "create_category" or "rename_category" or "category_icon" or "category_order" or "remove_categories" or
-            "tags" or "add_tags" or "remove_tags" or "order" or "order_anchor" or "order_edge" or "recent" => true,
+        "create_category" or "rename_category" or "category_icon" or "remove_categories" or "recent" => true,
         "remove_category" => !command.DeleteImages,
-        _ => command.Membership is not null
+        _ => command is MembershipEdit or KeywordEdit or ImageOrderEdit or CategoryOrderEdit
     };
 
     internal static LibraryResult Run(string data, LibraryCommand command, CancellationToken token)
@@ -36,15 +35,15 @@ internal static class LibraryEdits
         Directory.CreateDirectory(root);
         string[]? recent = null;
         int changed = 0;
-        switch (command.Action)
+        switch (command)
         {
-            case "tags": case "add_tags": case "remove_tags":
-                EditTags(root, command, names, token);
+            case KeywordEdit keywords:
+                EditTags(root, keywords, names, token);
                 break;
-            case "order": case "order_anchor": case "order_edge":
-                EditOrder(root, command, names, token);
+            case ImageOrderEdit order:
+                EditOrder(root, order, names, token);
                 break;
-            case "recent":
+            case { Action: "recent" }:
                 if (names.Length != 1 || command.Limit is < 0 or > LibrarySnapshot.MaxRecentLimit) throw new ArgumentException("无效的最近使用记录");
                 recent = AddRecent(root, names[0], command.Limit, token);
                 break;
@@ -127,10 +126,9 @@ internal static class LibraryEdits
         CategoryRow Require(string? name) => Find(name) ?? throw new ArgumentException("分组不存在");
         var value = request.Value ?? "";
         int changed = 0;
-        switch (request.Action)
+        switch (request)
         {
-            case "create_category":
-            case "rename_category":
+            case { Action: "create_category" or "rename_category" }:
                 var name = value.Trim();
                 bool creating = request.Action == "create_category";
                 if (name.Length == 0 || Reserved(name) || Find(name) is not null ||
@@ -149,20 +147,19 @@ internal static class LibraryEdits
                     rows[rows.IndexOf(row)] = row with { Name = name };
                 }
                 break;
-            case "category_order":
-                var order = request.Categories ?? [];
+            case CategoryOrderEdit folders:
+                var order = folders.Names;
                 if (order.Length != rows.Count || order.Distinct(StringComparer.Ordinal).Count() != rows.Count)
                     throw new ArgumentException("分组已经变化");
                 rows = order.Select(name => Find(name) ?? throw new ArgumentException("分组已经变化")).ToList();
                 break;
-            case "category_icon":
+            case { Action: "category_icon" }:
                 var target = Require(request.Category);
                 var icon = names.FirstOrDefault() ?? value;
                 db.Execute("UPDATE categories SET icon_path = ? WHERE name = ?", token, icon, target.Name);
                 rows[rows.IndexOf(target)] = target with { Icon = icon };
                 break;
-            case "remove_category":
-            case "remove_categories":
+            case { Action: "remove_category" or "remove_categories" }:
                 if (request.DeleteImages) throw new InvalidOperationException();
                 var removedRows = request.Action == "remove_category" ? rows.Where(row => row.Name == request.Category).ToArray() :
                     (request.Categories ?? []).Distinct(StringComparer.Ordinal).Select(Require).ToArray();
@@ -174,7 +171,7 @@ internal static class LibraryEdits
                 }
                 if (request.Action == "remove_categories") changed = removedRows.Length;
                 break;
-            case var _ when request.Membership is { } edit:
+            case MembershipEdit edit:
                 var source = edit.From is null ? null : Require(edit.From);
                 var destination = edit.To is null ? null : Require(edit.To);
                 var affected = new HashSet<string>(FileNames);
@@ -217,24 +214,24 @@ internal static class LibraryEdits
         return changed;
     }
 
-    private static void EditTags(string root, LibraryCommand request, string[] names, CancellationToken token)
+    private static void EditTags(string root, KeywordEdit request, string[] names, CancellationToken token)
     {
         using var db = Open(root, "metadata.db", token, CreateMetadata);
         var mirror = ReadObject(root, "metadata.json");
         var legacy = mirror.ToLookup(pair => Name(pair.Key), FileNames);
         var records = db.Read("SELECT image_path, keywords FROM image_metadata", 2, token)
             .Where(row => row[0] is not null).ToLookup(row => Name(row[0]), FileNames);
-        var value = request.Value ?? "";
-        var tags = Tags(value).ToArray();
+        var tags = Tags(request.Text).ToArray();
         foreach (var name in names)
         {
             var existing = records[name].LastOrDefault();
             var previous = existing is not null ? existing[1] ?? "" : LegacyTag(legacy[name].LastOrDefault().Value);
-            var updated = request.Action switch
+            var updated = request.Change switch
             {
-                "add_tags" => string.Join(" ", Tags(previous).Union(tags, StringComparer.Ordinal)),
-                "remove_tags" => string.Join(" ", Tags(previous).Except(tags, StringComparer.Ordinal)),
-                _ => value
+                KeywordChange.Add => string.Join(" ", Tags(previous).Union(tags, StringComparer.Ordinal)),
+                KeywordChange.Remove => string.Join(" ", Tags(previous).Except(tags, StringComparer.Ordinal)),
+                KeywordChange.Replace => request.Text,
+                _ => throw new ArgumentOutOfRangeException(nameof(request.Change))
             };
             foreach (var entry in legacy[name]) mirror.Remove(entry.Key);
             mirror[name] = JsonSerializer.SerializeToElement(updated);
@@ -260,28 +257,23 @@ internal static class LibraryEdits
         _ => value.GetRawText()
     };
 
-    private static void EditOrder(string root, LibraryCommand command, string[] names, CancellationToken token)
+    private static void EditOrder(string root, ImageOrderEdit command, string[] names, CancellationToken token)
     {
         using var db = Open(root, "order.db", token, CreateOrder);
         var current = OrderedImages(root, token, db).Select(item => item.Name).ToArray();
         var known = new HashSet<string>(current, FileNames);
         var selected = new HashSet<string>(names, FileNames);
         if (!selected.IsSubsetOf(known)) throw new ArgumentException("图片不存在或不在当前图库");
-        string[] ordered;
-        if (command.Action == "order_anchor")
+        var ordered = command switch
         {
-            if (names.Length != 2 || command.Kind is not ("before" or "after") || selected.Count != 2)
-                throw new ArgumentException("无效的排序目标");
-            ordered = LibraryOrder.MoveAnchor(current, names[0], names[1], command.Kind == "after", name => name, FileNames);
-        }
-        else if (command.Action == "order_edge")
-        {
-            if (command.Kind is not ("front" or "back")) throw new ArgumentException("无效的排序目标");
-            ordered = LibraryOrder.MoveToEdge(current, selected, command.Kind == "front", name => name);
-        }
-        else ordered = LibraryOrder.ApplySubset(current, names, selected, name => name);
+            ImageOrderEdit.Anchor anchor when names.Length == 2 =>
+                LibraryOrder.MoveAnchor(current, names[0], names[1], anchor.After, name => name, FileNames),
+            ImageOrderEdit.Edge edge => LibraryOrder.MoveToEdge(current, selected, edge.Front, name => name),
+            ImageOrderEdit.Subset => LibraryOrder.ApplySubset(current, names, selected, name => name),
+            _ => throw new ArgumentException("无效的排序目标")
+        };
         // If the full order already satisfies the move, do not rewrite its index or mirror.
-        if (command.Action != "order" && ordered.SequenceEqual(current, FileNames))
+        if (command is not ImageOrderEdit.Subset && ordered.SequenceEqual(current, FileNames))
             return;
         db.Execute("DELETE FROM item_orders", token);
         for (int i = 0; i < ordered.Length; i++)

@@ -120,14 +120,14 @@ QQ 扫描结果的「导入到」旁可以新建并选中图库分组，不改�
 - 虚拟列表只有切换视图才重置滚动。原地更新范围时，滚动控件把当前偏移和目标限制在新的范围内，不重启动画；内容顺序相同的保存回执只更新卡片数据。主图库优先解码视口内的缩略图，QQ／TG 卡片复用结果页的样式资源。
 - `FluentKeyboard` 在窗口层阻止 Alt 键本身触发 WPF 焦点提示，不关闭 Tab 导航的焦点提示，也不改变全局快捷键注册和录入。
 - 分组图标网格和主图库共用 `TileColumns` 与 `WheelZoom`；网格内滚动条悬浮在留白上，不会挤掉恰好放得下的一列。主图库仍按可见范围虚拟化。
-- 图片和分组排序共用 `DragPreview` 的手势与拖影，以及 `InsertionCue` 的落点算法和滚动后插入提示更新；`ReorderAutoScroll` 由该组件统一拥有，仅在合法内部排序拖拽接近视口边缘时计时滚动，支持指针静止、方向与速度变化，并在离开、复位、隐藏和卸载时停止。页面只提供视口坐标到各自内容坐标的换算和排序提交，不各写一份边缘滚动补丁。分组网格直接读取已排好的行列，每次拖动不重新构造卡片边界。单张／多选图片的菜单首尾移动继续使用 `order_edge`、`LibraryOrder` 和 `LibraryEditPreview`，与拖拽排序共用提交和持久化。`TileMotion` 与 `TileExitLayer` 统一入场、退场和补位，图库只对进出视口的候选卡片核对前后快照。`ThumbnailDecoder` 用于后台缩略图预取和可取消的悬停首帧，两者使用各自的并发额度。
+- 图片和分组排序共用 `DragPreview` 的手势与拖影，以及 `InsertionCue` 的落点算法和滚动后插入提示更新；`ReorderAutoScroll` 由该组件统一拥有，仅在合法内部排序拖拽接近视口边缘时计时滚动，支持指针静止、方向与速度变化，并在离开、复位、隐藏和卸载时停止。页面只提供视口坐标到各自内容坐标的换算和排序提交，不各写一份边缘滚动补丁。分组网格直接读取已排好的行列，每次拖动不重新构造卡片边界。单张／多选图片的菜单首尾移动继续使用 `ImageOrderEdit.Edge`、`LibraryOrder` 和 `LibraryEditPreview`，与拖拽排序共用提交和持久化。`TileMotion` 与 `TileExitLayer` 统一入场、退场和补位，图库只对进出视口的候选卡片核对前后快照。`ThumbnailDecoder` 用于后台缩略图预取和可取消的悬停首帧，两者使用各自的并发额度。
 
 `SuzuEmojy.Windows.Tests --usability-tests <repo> <output>` 使用隔离图库检查上述交互：单张导入等待写入通道时的持续提示、普通／微信／剪贴板混合排队和取消、指针静止的图片／分组边缘滚动、虚拟化后按新落点提交和保存、离开／复位／隐藏时停止，以及单张／多选／分类视图的菜单首尾排序。该测试同时生成进度卡片和边缘滚动的界面截图，不操作正式图库。
 - 新页面通过 `PageRoute` 注册到 `FluentPageHost`，图库入口用 `MainWindow.OpenPage`，子页用宿主的 `Push`。宿主拥有页头、返回／Esc、焦点和退出检查；父页挂起时保留同一实例。页面只声明自己的暂停、恢复、释放钩子和页内返回（例如先关闭相似度大图）。设置、感知哈希、导入导出及 QQ／TG 子页都走这套导航。
 - 页面任务通过 `OperationScope` 声明离页策略：只读扫描用 `CancelOnLeave`，不可中断的写入用 `FinishBeforeLeaving`，可安全收尾的 QQ 导出和 TG 批量写入用 `CancelAndWait`。宿主管理返回时的取消／阻拦和整栈退出预检。租约拥有 `OperationProgressDispatch`，以约 33 ms 为间隔合并进度、保留各批量行的标题和终态，并过滤取消或结束后的迟到回调；页面不单独实现节流。`OperationProgress` 只负责显示和发出取消请求。
 - `PreferenceState` 分开维护本地预览、待写设置和已保存快照。较早的保存回复不覆盖更新的滚轮预览，失败时恢复已保存值。快捷面板尺寸和主题原地更新，不因设置保存丢掉搜索；自身的缩略图尺寸读取有效值，其他设置仍读取已保存的快照。
 - 新建分组、重命名、分组选择和确认窗口共用 `FluentDialog`，与页面共享 `FluentFields`；导入导出动作卡片与设置页共用 `SettingCard`。两者不依赖 Qt 界面，分组写入仍走 `LibraryCommands`。
-- 拖放、单张和批量归类共用 `LibraryCommand.Membership`：添加只指定目标，移出只指定来源，移动同时指定两者。`LibraryEditPreview` 预览与 `LibraryEdits` 落库共用该解释。图的分组列表按侧栏排列，分组内图片按全库排列；改归属不改全库顺序。回归入口：`--native-edit-tests <输出目录>`。
+- 拖放、单张和批量归类共用 `MembershipEdit`：添加只指定目标，移出只指定来源，移动同时指定两者。`LibraryEditPreview` 预览与 `LibraryEdits` 落库共用该解释。图的分组列表按侧栏排列，分组内图片按全库排列；改归属不改全库顺序。图片排序用 `ImageOrderEdit` 指定子集顺序、拖放锚点或首尾移动，侧栏排序用 `CategoryOrderEdit`。关键词替换、追加和移除用 `KeywordEdit`。回归入口：`--native-edit-tests <输出目录>`。
 - 局域网同步由 `LanReconciliation` 选择电脑为冲突优先侧并收发消息，`LanSyncWindowsLibrary` 读写本机文件和索引。清单校验及缺失资源计算在 `SyncLibrary.cs`，三方合并在 `SyncMerge`，共同版本选择与坏图记录保留在 `SyncHistory`。本轮跳过的旧记录只用于恢复，不计入有效清单上限。回归入口：`--lan-sync-tests <输出目录>`。
 - QQ、TG 和微信共用 `ExternalStickerPage` 的 `VirtualMasonry` 瀑布流、详细预览和选择。缩略图与大图各用一个 `LatestRequestScope` 管理替换、取消和结果归属；重新扫描、页面挂起、写入和离页统一取消旧读取，恢复后只加载当前视口。来源模块负责缓存扫描或下载，不自行管理页面生命周期。TG 单包和批量打包共用原文件下载、清洗入库和 v1 ZIP 组装。
 - `StickerPreview` 统一主面板和快速面板的圆角悬停预览，使用随浅深主题变化的淡细描边。只要主面板仍在鼠标下可见，即使它不在前台也能悬停预览，不夺取焦点；快捷窗口的失焦收起行为不变。`InlineNotice` 提供不抢焦点、自动消失的图库内提示。

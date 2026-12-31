@@ -321,8 +321,8 @@ internal static class LanSyncTests
                 {
                     var order = state.Images.Select(s => s.Path).Where(p => p != gone && p.EndsWith(".png", StringComparison.OrdinalIgnoreCase)).Reverse().ToArray();
                     Require(order.Length == 2, "Missing PNGs.");
-                    await Edit(new("order", Paths: order), token);
-                    await Edit(new("tags", Paths: [tagged], Value: "keep remove desktop"), token);
+                    await Edit(new ImageOrderEdit.Subset(order), token);
+                    await Edit(new KeywordEdit([tagged], KeywordChange.Replace, "keep remove desktop"), token);
                     await Edit(new("rename_category", Category: "电脑初始", Value: "电脑改名"), token);
                     await Edit(new("category_icon", Category: "Miku", Value: "🎵"), token);
                     await Edit(new("delete", Paths: [gone]), token);
@@ -339,7 +339,7 @@ internal static class LanSyncTests
                     Console.WriteLine($"Surviving PNGs: {stableKey}, {taggedKey}");
                     // This edit needs to propagate on retry even though Windows
                     // advances its revision in the deliberately interrupted round.
-                    await Edit(new("tags", Paths: [stable], Value: "retry"), token);
+                    await Edit(new KeywordEdit([stable], KeywordChange.Replace, "retry"), token);
                 }
             }, streamingSync: true);
         try { await session; throw new InvalidOperationException("Interrupt fixture was not reached."); }

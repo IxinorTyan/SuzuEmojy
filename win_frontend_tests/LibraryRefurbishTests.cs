@@ -153,7 +153,7 @@ internal static class LibraryRefurbishTests
         var originals = new[] { wide, gif, small };
         var first = (await commands.Run(new("import", originals, Category: "测试"), true)).Snapshot!;
         var paths = first.Images.Select(item => item.Path).ToArray();
-        await commands.Run(new("tags", paths, Value: "标签"), false);
+        await commands.Run(new KeywordEdit(paths, KeywordChange.Replace, "标签"), false);
         var unchanged = File.ReadAllBytes(paths[2]);
         Require(PixelSize(paths[0]) == (720, 360) && File.ReadAllBytes(paths[1]).SequenceEqual(File.ReadAllBytes(gif)),
             "The default 720 limit must preserve smaller animated GIFs byte for byte.");

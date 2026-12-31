@@ -22,8 +22,8 @@ internal sealed class LibraryEditPreview
         if (command.Paths is { } requested) paths = new(requested, LibraryImagePaths.Comparer);
     }
 
-    internal static LibraryEditPreview? For(LibraryCommand command) => command.Membership is not null ||
-        command.Action is "order" or "order_anchor" or "order_edge" or "category_order" ? new(command) : null;
+    internal static LibraryEditPreview? For(LibraryCommand command) => command is
+        MembershipEdit or ImageOrderEdit or CategoryOrderEdit ? new(command) : null;
 
     internal LibrarySnapshot Apply(LibrarySnapshot snapshot)
     {
@@ -32,39 +32,39 @@ internal sealed class LibraryEditPreview
             previousCategories = categories = snapshot.Categories;
             previousImages = images = snapshot.Images;
             Arrival = null;
-            switch (command.Action)
+            switch (command)
             {
-                case "order":
+                case ImageOrderEdit.Subset:
                     var picked = new Dictionary<string, Sticker>(paths!.Count, paths.Comparer);
                     foreach (var item in images)
                         if (paths.Contains(item.Path)) picked.Add(item.Path, item);
                     if (picked.Count == command.Paths!.Length)
                         images = LibraryOrder.ApplySubset(images, Array.ConvertAll(command.Paths, path => picked[path]), paths, item => item.Path);
                     break;
-                case "order_anchor":
-                    if (command.Paths is { Length: 2 } anchors && anchors.All(path => images.Any(item => paths!.Comparer.Equals(item.Path, path))))
-                        images = LibraryOrder.MoveAnchor(images, anchors[0], anchors[1], command.Kind == "after", item => item.Path, paths!.Comparer);
+                case ImageOrderEdit.Anchor anchor:
+                    if (images.Any(item => paths!.Comparer.Equals(item.Path, anchor.Source)) &&
+                        images.Any(item => paths!.Comparer.Equals(item.Path, anchor.Target)))
+                        images = LibraryOrder.MoveAnchor(images, anchor.Source, anchor.Target, anchor.After, item => item.Path, paths!.Comparer);
                     break;
-                case "order_edge":
-                    images = LibraryOrder.MoveToEdge(images, paths!, command.Kind == "front", item => item.Path);
+                case ImageOrderEdit.Edge edge:
+                    images = LibraryOrder.MoveToEdge(images, paths!, edge.Front, item => item.Path);
                     break;
-                case "category_order":
+                case CategoryOrderEdit folders:
                     var byName = categories.ToDictionary(category => category.Name, StringComparer.Ordinal);
-                    var order = command.Categories!;
+                    var order = folders.Names;
                     if (order.Length == categories.Length && order.All(byName.ContainsKey))
                         categories = Array.ConvertAll(order, name => byName[name]);
                     break;
-                default:
-                    ApplyMembership();
+                case MembershipEdit edit:
+                    ApplyMembership(edit.From, edit.To);
                     break;
             }
         }
         return snapshot with { Categories = categories, Images = images };
     }
 
-    private void ApplyMembership()
+    private void ApplyMembership(string? from, string? to)
     {
-        var (from, to) = command.Membership!.Value;
         var order = categories.Select((category, index) => (category.Name, index))
             .ToDictionary(entry => entry.Name, entry => entry.index);
         if ((from is not null && !order.ContainsKey(from)) || (to is not null && !order.ContainsKey(to))) return;
