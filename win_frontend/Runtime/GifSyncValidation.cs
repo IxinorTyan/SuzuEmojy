@@ -1,5 +1,7 @@
 using System;
+using System.Buffers;
 using System.IO;
+using System.Security.Cryptography;
 using System.Threading;
 
 namespace SuzuEmojy.Windows;
@@ -10,10 +12,22 @@ internal static class GifSyncValidation
     internal static bool Check(Stream input, CancellationToken token, int maximumFrames = int.MaxValue)
         => ContentLength(input, token, maximumFrames) is not null;
 
+    internal static string? TryFileKey(Stream input, CancellationToken token)
+    {
+        using var digest = MD5.Create();
+        if (Scan(input, token, int.MaxValue, digest) is null) return null;
+        digest.TransformFinalBlock([], 0, 0);
+        return "f:" + LanSyncHost.Hex(digest.Hash!);
+    }
+
     // The structural trailer, not the last byte equal to 0x3b. A WeChat
     // resource may carry additional non-GIF data after this boundary.
     internal static long? ContentLength(Stream input, CancellationToken token, int maximumFrames = int.MaxValue)
+        => Scan(input, token, maximumFrames, null);
+
+    private static long? Scan(Stream input, CancellationToken token, int maximumFrames, HashAlgorithm? digest)
     {
+        byte[]? buffer = null;
         try
         {
             input.Position = 0;
@@ -24,7 +38,8 @@ internal static class GifSyncValidation
             // Position and Seek for each 255-byte block is especially expensive
             // for FileStreams whose native handle has been inspected.
             long length = input.Length, position = 13;
-            var buffer = new byte[65536];
+            digest?.TransformBlock(header, 0, header.Length, null, 0);
+            buffer = ArrayPool<byte>.Shared.Rent(65536);
             int offset = 0, available = 0;
             if (!Table(header[10])) return null;
             int frames = 0;
@@ -33,7 +48,13 @@ internal static class GifSyncValidation
                 token.ThrowIfCancellationRequested();
                 switch (Next())
                 {
-                    case 0x3b: return frames > 0 ? position : null;
+                    case 0x3b:
+                        if (frames == 0) return null;
+                        // The v1 file key covers all bytes, including any data after the trailer.
+                        // Read-ahead has already been hashed; drain only the rest of the stream.
+                        if (digest is not null)
+                            while (Refill() > 0) token.ThrowIfCancellationRequested();
+                        return position;
                     case 0x21:
                         if (Next() < 0 || !Blocks()) return null;
                         break;
@@ -47,14 +68,16 @@ internal static class GifSyncValidation
                 }
             }
 
+            int Refill()
+            {
+                available = input.Read(buffer, 0, buffer.Length);
+                offset = 0;
+                if (available > 0) digest?.TransformBlock(buffer, 0, available, null, 0);
+                return available;
+            }
             int Next()
             {
-                if (offset == available)
-                {
-                    available = input.Read(buffer, 0, buffer.Length);
-                    offset = 0;
-                    if (available == 0) return -1;
-                }
+                if (offset == available && Refill() == 0) return -1;
                 position++;
                 return buffer[offset++];
             }
@@ -96,6 +119,10 @@ internal static class GifSyncValidation
             }
         }
         catch (EndOfStreamException) { return null; }
-        finally { input.Position = 0; }
+        finally
+        {
+            if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer);
+            input.Position = 0;
+        }
     }
 }

@@ -128,7 +128,7 @@ QQ 扫描结果的「导入到」旁可以新建并选中图库分组，不改�
 - `PreferenceState` 分开维护本地预览、待写设置和已保存快照。较早的保存回复不覆盖更新的滚轮预览，失败时恢复已保存值。快捷面板尺寸和主题原地更新，不因设置保存丢掉搜索；自身的缩略图尺寸读取有效值，其他设置仍读取已保存的快照。
 - 新建分组、重命名、分组选择和确认窗口共用 `FluentDialog`，与页面共享 `FluentFields`；导入导出动作卡片与设置页共用 `SettingCard`。两者不依赖 Qt 界面，分组写入仍走 `LibraryCommands`。
 - 拖放、单张和批量归类共用 `MembershipEdit`：添加只指定目标，移出只指定来源，移动同时指定两者。`LibraryEditPreview` 预览与 `LibraryEdits` 落库共用该解释。图的分组列表按侧栏排列，分组内图片按全库排列；改归属不改全库顺序。图片排序用 `ImageOrderEdit` 指定子集顺序、拖放锚点或首尾移动，侧栏排序用 `CategoryOrderEdit`。关键词替换、追加和移除用 `KeywordEdit`。回归入口：`--native-edit-tests <输出目录>`。
-- 局域网同步由 `LanReconciliation` 选择电脑为冲突优先侧并收发消息，`LanSyncWindowsLibrary` 读写本机文件和索引。清单校验及缺失资源计算在 `SyncLibrary.cs`，三方合并在 `SyncMerge`，共同版本选择与坏图记录保留在 `SyncHistory`。本轮跳过的旧记录只用于恢复，不计入有效清单上限。回归入口：`--lan-sync-tests <输出目录>`。
+- 局域网同步由 `LanReconciliation` 选择电脑为冲突优先侧并收发消息，`LanSyncWindowsLibrary` 读写本机文件和索引。同步清单按块读取静态 PNG 像素；GIF 在检查结构的同一次读取中计算完整文件身份，包括结束标记之后的字节。导入匹配仍可单独取 GIF 结构长度。清单校验及缺失资源计算在 `SyncLibrary.cs`，三方合并在 `SyncMerge`，共同版本选择与坏图记录保留在 `SyncHistory`。本轮跳过的旧记录只用于恢复，不计入有效清单上限。回归入口：`--lan-sync-tests <输出目录>`。
 - QQ、TG 和微信共用 `ExternalStickerPage` 的 `VirtualMasonry` 瀑布流、详细预览和选择。缩略图与大图各用一个 `LatestRequestScope` 管理替换、取消和结果归属；重新扫描、页面挂起、写入和离页统一取消旧读取，恢复后只加载当前视口。来源模块负责缓存扫描或下载，不自行管理页面生命周期。TG 单包和批量打包共用原文件下载、清洗入库和 v1 ZIP 组装。
 - `StickerPreview` 统一主面板和快速面板的圆角悬停预览，使用随浅深主题变化的淡细描边。只要主面板仍在鼠标下可见，即使它不在前台也能悬停预览，不夺取焦点；快捷窗口的失焦收起行为不变。`InlineNotice` 提供不抢焦点、自动消失的图库内提示。
 - `Desktop/DesktopSession.cs` 组装托盘、快捷键和点击复制。全局快捷键由单独的不可见消息窗口接收，不依赖主面板是否显示。`PanelWake` 保管当次快捷唤出的目标，`AutoPaste` 验证目标后才交给 Win32 输入层。

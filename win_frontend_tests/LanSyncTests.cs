@@ -23,6 +23,7 @@ internal static class LanSyncTests
         CheckReconciliation();
         CheckRepeatedPartialSync();
         CheckDiskRecovery(output);
+        CheckImageIdentities(output);
         CheckAboutContents();
         CheckToolbarFocusStyle();
 
@@ -447,6 +448,34 @@ internal static class LanSyncTests
         for (int i = 0; i < 192 * 1024; i++) stream.Write(block, 0, block.Length);
         stream.WriteByte(0);
         stream.WriteByte(0x3b);
+    }
+
+    private static void CheckImageIdentities(string output)
+    {
+        var root = Path.Combine(output, "lan-identities-" + Guid.NewGuid().ToString("N"));
+        var images = Directory.CreateDirectory(Path.Combine(root, "images")).FullName;
+        var token = CancellationToken.None;
+        var gif = Convert.FromBase64String("R0lGODdhAgACAIEAAP8AAAAAAAAAAAAAACwAAAAAAgACAAAIBgABCAQQEAA7");
+        var extended = new byte[gif.Length + 130_000];
+        gif.CopyTo(extended, 0);
+        extended[extended.Length - 1] = 42;
+        File.WriteAllBytes(Path.Combine(images, "original.gif"), gif);
+        File.WriteAllBytes(Path.Combine(images, "extended.gif"), extended);
+        File.WriteAllBytes(Path.Combine(images, "truncated.gif"), gif.Take(gif.Length - 1).ToArray());
+        File.WriteAllBytes(Path.Combine(images, "animated.png"), Convert.FromBase64String(NativeApngTests.Fixture));
+        File.WriteAllBytes(Path.Combine(images, "wrong.png"), gif);
+        File.WriteAllBytes(Path.Combine(images, "still.png"), Convert.FromBase64String(NativeIdentityTests.Rgba));
+
+        var capture = new LanSyncWindowsLibrary(root).Read(new string('a', 32), new string('b', 32), token);
+        var fullKey = ResourceIdentityV1.TryRead(Path.Combine(images, "extended.gif"), token)!;
+        Require(capture.Paths.Count == 3 && capture.Paths[fullKey].Single() == "extended.gif" &&
+            capture.Paths["f:3725217a39672c11ad139a90877090d1"].Single() == "original.gif" &&
+            capture.Paths["p:6fd2f58323d227445b3d1b0af54f47a0"].Single() == "still.png" &&
+            capture.Skipped.OrderBy(name => name).SequenceEqual(["truncated.gif", "wrong.png"]),
+            "LAN identity must include the entire GIF, exclude APNG, and report invalid files.");
+        using var stream = new MemoryStream(extended);
+        Require(GifSyncValidation.ContentLength(stream, token) == gif.Length && stream.Position == 0,
+            "GIF matching must still stop at the structural trailer and reset the stream.");
     }
 
     private static void CheckDiskRecovery(string output)

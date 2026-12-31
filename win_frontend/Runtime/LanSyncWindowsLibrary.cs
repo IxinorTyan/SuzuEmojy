@@ -169,11 +169,16 @@ internal sealed class LanSyncWindowsLibrary(string data)
         {
             RuntimePrimitives.EnsureNotReparse(sticker.Path);
             using var file = File.OpenRead(sticker.Path);
-            if (ext == ".png" && ApngDecoder.HasAnimationControl(file)) return (null, false);
-            if (ext == ".gif" && !GifSyncValidation.Check(file, token)) return (null, true);
-            var key = ResourceIdentityV1.TryRead(file, token);
-            return key is not null && key.StartsWith(ext == ".gif" ? "f:" : "p:", StringComparison.Ordinal)
-                ? (key, false) : (null, true);
+            if (ext == ".gif")
+            {
+                var key = GifSyncValidation.TryFileKey(file, token);
+                return (key, key is null);
+            }
+            if (ResourceIdentityV1.TryRead(file, token) is { } png)
+                return png.StartsWith("p:", StringComparison.Ordinal) ? (png, false) : (null, true);
+            // The static decoder already rejects animation chunks. Only classify failures.
+            file.Position = 0;
+            return (null, !ApngDecoder.HasAnimationControl(file));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or FormatException or NotSupportedException)
         { return (null, true); }

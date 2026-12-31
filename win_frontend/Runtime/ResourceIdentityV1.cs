@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO;
 using System.Security.Cryptography;
@@ -33,9 +34,9 @@ internal static class ResourceIdentityV1
             source.Position = 0;
             var header = new byte[8];
             if (Fill(source, header) < 6) return null;
-            using var digest = MD5.Create();
             if (Tag(header, 0, "GIF87a") || Tag(header, 0, "GIF89a"))
             {
+                using var digest = MD5.Create();
                 // v1 identifies GIFs by file bytes, including metadata, not by visual appearance.
                 source.Position = 0;
                 var bytes = new byte[64 * 1024];
@@ -49,7 +50,7 @@ internal static class ResourceIdentityV1
             }
 
             if (BinaryPrimitives.ReadUInt64BigEndian(header) != 0x89504e470d0a1a0a ||
-                DecodePngBody(source, cancellation) is not { } image) return null;
+                DecodePngBody(source, cancellation, BitmapCacheOption.None) is not { } image) return null;
             return HashPixels(image, cancellation);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or NotSupportedException)
@@ -62,17 +63,21 @@ internal static class ResourceIdentityV1
         int width = image.PixelWidth, height = image.PixelHeight;
         int stride = checked(width * 4);
         int rows = Math.Max(1, Math.Min(height, (64 * 1024) / stride));
-        var pixels = new byte[stride * rows];
-        for (int y = 0; y < height; y += rows)
+        var pixels = ArrayPool<byte>.Shared.Rent(stride * rows);
+        try
         {
-            cancellation.ThrowIfCancellationRequested();
-            int heightInBuffer = Math.Min(rows, height - y);
-            image.CopyPixels(new Int32Rect(0, y, width, heightInBuffer), pixels, stride, 0);
-            int bytesInBuffer = heightInBuffer * stride;
-            for (int i = 0; i < bytesInBuffer; i += 4)
-                (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
-            digest.TransformBlock(pixels, 0, bytesInBuffer, null, 0);
+            for (int y = 0; y < height; y += rows)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                int heightInBuffer = Math.Min(rows, height - y);
+                image.CopyPixels(new Int32Rect(0, y, width, heightInBuffer), pixels, stride, 0);
+                int bytesInBuffer = heightInBuffer * stride;
+                for (int i = 0; i < bytesInBuffer; i += 4)
+                    (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
+                digest.TransformBlock(pixels, 0, bytesInBuffer, null, 0);
+            }
         }
+        finally { ArrayPool<byte>.Shared.Return(pixels); }
         return Finish(digest, "p:");
     }
 
@@ -81,7 +86,7 @@ internal static class ResourceIdentityV1
         source.Position = 0;
         var header = new byte[8];
         return Fill(source, header) == 8 && BinaryPrimitives.ReadUInt64BigEndian(header) == 0x89504e470d0a1a0a
-            ? DecodePngBody(source, token) : null;
+            ? DecodePngBody(source, token, BitmapCacheOption.OnDemand) : null;
     }
 
     internal static BitmapSource? DecodeOtherStill(Stream source, CancellationToken token)
@@ -97,7 +102,7 @@ internal static class ResourceIdentityV1
         return new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
     }
 
-    private static BitmapSource? DecodePngBody(Stream source, CancellationToken token)
+    private static BitmapSource? DecodePngBody(Stream source, CancellationToken token, BitmapCacheOption cache)
     {
         if (InspectPng(source, token) is not { } layout) return null;
         var (width, height, depth, color, palette, transparency, alphaOffset) = layout;
@@ -107,7 +112,7 @@ internal static class ResourceIdentityV1
         using var opaque = transparency is not null ? WithoutTransparency(source, alphaOffset, transparency.Length, token) : null;
         var decoder = new PngBitmapDecoder(opaque ?? source,
             BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
-            opaque is null ? BitmapCacheOption.OnDemand : BitmapCacheOption.OnLoad);
+            opaque is null ? cache : BitmapCacheOption.OnLoad);
         // A Pbgra32 result has already lost hidden RGB and rounding precision.
         if (decoder.Frames.Count != 1 || decoder.Frames[0] is not { } frame ||
             frame.PixelWidth != width || frame.PixelHeight != height) return null;
