@@ -53,6 +53,25 @@ internal static class RuntimePrimitives
     private static string FormatRevision(long modified, long size, uint volume, ulong id) =>
         $"{modified:x16}:{size:x16}:{volume:x8}{id:x16}";
 
+    // A one-shot change signal lets a batch reuse its directory snapshot between
+    // lookups without a watcher thread. If unavailable, read the directory again.
+    internal sealed class DirectoryChanges : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        private DirectoryChanges() : base(true) { }
+        internal bool Unchanged => !IsInvalid && WaitForSingleObject(this, 0) == 258; // WAIT_TIMEOUT
+        protected override bool ReleaseHandle() => FindCloseChangeNotification(handle);
+
+        internal static DirectoryChanges Watch(string directory) =>
+            FindFirstChangeNotificationW(directory, true, 1 | 2 | 8 | 16); // file/dir names, size, last write
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern DirectoryChanges FindFirstChangeNotificationW(string path, bool subtree, uint filter);
+        [DllImport("kernel32.dll")]
+        private static extern uint WaitForSingleObject(DirectoryChanges handle, uint timeout);
+        [DllImport("kernel32.dll")]
+        private static extern bool FindCloseChangeNotification(nint handle);
+    }
+
     internal readonly record struct DirectoryEntry(string Name, FileAttributes Attributes, string? Revision);
 
     // FILE_ID_BOTH_DIR_INFO is followed by FileNameLength bytes of UTF-16.

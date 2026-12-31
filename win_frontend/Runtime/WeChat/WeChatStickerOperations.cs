@@ -139,13 +139,14 @@ internal sealed class WeChatStickerOperations : IDisposable
         try
         {
             string staged = Path.Combine(folder, "original");
-            bool matched = originals.TryStage(data, identity, staged, token);
+            using var batch = new WeChatOriginalMatch.Batch(data, token);
+            bool matched = originals.TryStage(batch, identity, staged);
             Diagnostics?.Invoke($"微信原始身份：{identity}，图库 {data}，精确原图匹配 {matched}。");
             if (!matched && deliveredPath is not null)
             {
                 using var input = File.OpenRead(deliveredPath);
                 if (AndroidStaticGifIdentity.DeliveredSize(input, token) is { } size)
-                    matched = MatchAndroid(data, identity, staged, size, token);
+                    matched = MatchAndroid(batch, identity, staged, size);
             }
             return matched ? LocalImageImport.TryRunItems(data,
                 new([new(staged, LocalFolderImport.Category(category))], null), token, progress, preserveOriginal: true) : null;
@@ -153,10 +154,10 @@ internal sealed class WeChatStickerOperations : IDisposable
         finally { Directory.Delete(folder, true); }
     }
 
-    private bool MatchAndroid(string data, string? identity, string staged, (int Width, int Height) size, CancellationToken token)
+    private bool MatchAndroid(WeChatOriginalMatch.Batch batch, string? identity, string staged, (int Width, int Height) size)
     {
         int before = originals.AndroidEncodes;
-        bool matched = originals.TryStageAndroid(data, identity, staged, size, token);
+        bool matched = originals.TryStageAndroid(batch, identity, staged, size);
         Diagnostics?.Invoke($"Android 单帧 GIF 身份：{identity ?? "无资源标识"}，尺寸 {size.Width}×{size.Height}，精确匹配 {matched}，本次编码 {originals.AndroidEncodes - before} 张。");
         return matched;
     }
@@ -167,6 +168,7 @@ internal sealed class WeChatStickerOperations : IDisposable
         if (files.Length == 0) return Empty with { Error = "未取得本次微信表情原图。" };
         RefreshProcesses();
         var paths = new List<string>();
+        using var batch = new WeChatOriginalMatch.Batch(data, token);
         var matchedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var warnings = new List<string>();
         string folder = Directory.CreateDirectory(Path.Combine(Working, "drop-" + Guid.NewGuid().ToString("N"))).FullName;
@@ -179,7 +181,7 @@ internal sealed class WeChatStickerOperations : IDisposable
                 {
                     if (file.Error is not null) throw new InvalidDataException(file.Error);
                     string original = Path.Combine(folder, paths.Count + ".original");
-                    if (originals.TryStage(data, file.ResourceId, original, token))
+                    if (originals.TryStage(batch, file.ResourceId, original))
                     {
                         Diagnostics?.Invoke($"微信私有拖拽：{file.ResourceId}，精确原图匹配成功，未解密或转码。");
                         paths.Add(original);
@@ -244,8 +246,8 @@ internal sealed class WeChatStickerOperations : IDisposable
                     if (extension == ".wxgf")
                     {
                         var container = new WxgfContainer(bytes);
-                        if (container.Frames.Length == 1 && MatchAndroid(data, file.ResourceId, original,
-                            (container.Width, container.Height), token))
+                        if (container.Frames.Length == 1 && MatchAndroid(batch, file.ResourceId, original,
+                            (container.Width, container.Height)))
                         {
                             paths.Add(original); matchedPaths.Add(original); continue;
                         }
@@ -255,7 +257,7 @@ internal sealed class WeChatStickerOperations : IDisposable
                     else if (extension is ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif")
                     {
                         using var input = File.OpenRead(path);
-                        if (AndroidStaticGifIdentity.DeliveredSize(input, token) is { } size && MatchAndroid(data, file.ResourceId, original, size, token))
+                        if (AndroidStaticGifIdentity.DeliveredSize(input, token) is { } size && MatchAndroid(batch, file.ResourceId, original, size))
                         { paths.Add(original); matchedPaths.Add(original); continue; }
                     }
                     paths.Add(path);

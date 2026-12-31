@@ -17,6 +17,36 @@ internal sealed class WeChatOriginalMatch
     internal int AndroidEncodes { get; private set; }
     internal long HashedBytes { get; private set; }
 
+    // A drop can contain ordinary files without a resource ID. Only load the
+    // library on the first valid lookup and never keep the snapshot across drops.
+    internal sealed class Batch(string data, CancellationToken token) : IDisposable
+    {
+        private RuntimePrimitives.DirectoryChanges? changes;
+        private LibraryImportIndex? index;
+        private List<(string Path, string Name, string? Revision)>? files;
+        private Dictionary<string, LibraryResourceIngest.KeyReceipt>? receipts;
+        internal string Data => data;
+        internal CancellationToken Token => token;
+        internal Dictionary<string, LibraryResourceIngest.KeyReceipt> Receipts =>
+            receipts ??= LibraryResourceIngest.ReadVerifiedKeys(data, token);
+
+        internal (LibraryImportIndex Index, List<(string Path, string Name, string? Revision)> Files) Read()
+        {
+            token.ThrowIfCancellationRequested();
+            if (changes?.Unchanged != true)
+            {
+                changes?.Dispose();
+                changes = RuntimePrimitives.DirectoryChanges.Watch(data);
+                index = null;
+                files = null;
+                receipts = null;
+            }
+            return (index ??= LibraryImportIndex.Read(data, token), files ??= Originals(data, token));
+        }
+
+        public void Dispose() => changes?.Dispose();
+    }
+
     private static List<(string Path, string Name, string? Revision)> Originals(string data, CancellationToken token)
     {
         var images = Path.GetFullPath(Path.Combine(data, "images"));
@@ -37,11 +67,17 @@ internal sealed class WeChatOriginalMatch
 
     internal bool TryStageAndroid(string data, string? resourceId, string target, (int Width, int Height) size, CancellationToken token)
     {
+        using var batch = new Batch(data, token);
+        return TryStageAndroid(batch, resourceId, target, size);
+    }
+
+    internal bool TryStageAndroid(Batch batch, string? resourceId, string target, (int Width, int Height) size)
+    {
         if (!ValidIdentity(resourceId)) return false;
+        var token = batch.Token;
         string? matched = null, revision = null;
-        var index = LibraryImportIndex.Read(data, token);
-        var indexedMatches = LibraryImportIndex.FindAndroid(data, resourceId!, size.Width, size.Height, token);
-        foreach (var original in Originals(data, token))
+        var (index, files) = batch.Read();
+        foreach (var original in files)
         {
             token.ThrowIfCancellationRequested();
             bool currentFile = index.Files.TryGetValue(original.Name, out var file) &&
@@ -50,7 +86,8 @@ internal sealed class WeChatOriginalMatch
             if (currentFile && file!.GifLength is not null) continue;
             bool indexed = index.Androids.TryGetValue(original.Name, out var identity) &&
                 currentFile && identity.Revision == file!.Revision;
-            if (indexed && !indexedMatches.Contains(original.Name)) continue;
+            if (indexed && (identity!.Width != size.Width || identity.Height != size.Height ||
+                !string.Equals(identity.Md5, resourceId, StringComparison.OrdinalIgnoreCase))) continue;
             using var input = File.Open(original.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
             string current = RuntimePrimitives.Revision(input.SafeFileHandle);
             if (indexed && identity!.Revision == current)
@@ -80,7 +117,7 @@ internal sealed class WeChatOriginalMatch
                     string hash = AndroidStaticGifIdentity.Hash(AndroidStaticGifIdentity.Read(input, token), token);
                     AndroidEncodes++;
                     androidHashes[original.Path] = sent = (current, hash);
-                    LibraryImportIndex.RecordAndroid(data, original.Name, new(current, size.Width, size.Height, hash), token);
+                    LibraryImportIndex.RecordAndroid(batch.Data, original.Name, new(current, size.Width, size.Height, hash), token);
                 }
                 catch (Exception error) when (DecodeFailure(error)) { continue; }
             }
@@ -97,37 +134,43 @@ internal sealed class WeChatOriginalMatch
 
     internal bool TryStage(string data, string? resourceId, string target, CancellationToken token)
     {
+        using var batch = new Batch(data, token);
+        return TryStage(batch, resourceId, target);
+    }
+
+    internal bool TryStage(Batch batch, string? resourceId, string target)
+    {
         if (!ValidIdentity(resourceId)) return false;
+        var token = batch.Token;
         string? matched = null;
         string? revision = null;
-        var index = LibraryImportIndex.Read(data, token);
-        var indexedMatches = LibraryImportIndex.FindRaw(data, resourceId!, token);
-        Dictionary<string, LibraryResourceIngest.KeyReceipt>? receipts = null;
-        foreach (var original in Originals(data, token))
+        var (index, files) = batch.Read();
+        foreach (var original in files)
         {
             token.ThrowIfCancellationRequested();
             bool durable = index.Files.TryGetValue(original.Name, out var indexedFile) &&
                 LibraryImportIndex.Current(original.Path, original.Revision, indexedFile);
             bool changedSend = index.Sends.TryGetValue(original.Name, out var indexedSend) && durable &&
                 indexedSend.SourceRevision == indexedFile!.Revision && !LibraryImportIndex.Current(indexedSend);
-            if (durable && !changedSend && !indexedMatches.Contains(original.Name)) continue;
+            bool rawMatch = durable && string.Equals(indexedFile!.Md5, resourceId, StringComparison.OrdinalIgnoreCase);
+            if (durable && !rawMatch && !changedSend &&
+                !string.Equals(indexedSend?.Md5, resourceId, StringComparison.OrdinalIgnoreCase)) continue;
             using var input = File.Open(original.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
             string currentRevision = RuntimePrimitives.Revision(input.SafeFileHandle);
             bool possible;
             if (durable && indexedFile!.Revision == currentRevision)
-                possible = string.Equals(indexedFile.Md5, resourceId, StringComparison.OrdinalIgnoreCase);
+                possible = rawMatch;
             else
             {
                 // Only a version-bound GIF key can rule out a raw file match before hashing.
-                receipts ??= LibraryResourceIngest.ReadVerifiedKeys(data, token);
-                possible = !receipts.TryGetValue(original.Name, out var receipt) || receipt.Revision != currentRevision ||
+                possible = !batch.Receipts.TryGetValue(original.Name, out var receipt) || receipt.Revision != currentRevision ||
                     !receipt.Key.StartsWith("f:", StringComparison.Ordinal) ||
                     string.Equals(receipt.Key.Substring(2), resourceId, StringComparison.OrdinalIgnoreCase);
             }
             bool exact = possible && string.Equals(Hash(original.Path, input, token), resourceId, StringComparison.OrdinalIgnoreCase);
             if (!exact)
             {
-                string sent = StaticGifCache.CachePath(original.Path, currentRevision, Path.Combine(data, "cache", "gif_output"));
+                string sent = StaticGifCache.CachePath(original.Path, currentRevision, Path.Combine(batch.Data, "cache", "gif_output"));
                 if (File.Exists(sent))
                 {
                     using var gif = File.Open(sent, FileMode.Open, FileAccess.Read, FileShare.Read);

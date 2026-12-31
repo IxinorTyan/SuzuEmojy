@@ -249,6 +249,7 @@ internal static class WeChatOriginalMatchTests
             Require(!matcher.TryStage(ambiguous, Md5(File.ReadAllBytes(firstSent)), staged, CancellationToken.None) && !File.Exists(staged),
                 "Identical lossy send caches selected an arbitrary distinct original.");
             Require(!matcher.TryStage(data, "../bad-id", staged, CancellationToken.None), "Malformed resource ID was used as a path.");
+            await CheckBatchReplacement(repo, root);
             VerifiedGifReceipts(root, original);
             AndroidStatic(root);
             using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
@@ -261,6 +262,36 @@ internal static class WeChatOriginalMatchTests
             throw new InvalidOperationException("Original matching ignored cancellation.");
         }
         finally { await commands.ReleaseWeChat(); }
+    }
+
+    private static async Task CheckBatchReplacement(string repo, string root)
+    {
+        string data = Path.Combine(root, "batch");
+        string images = Directory.CreateDirectory(Path.Combine(data, "images")).FullName;
+        string first = Path.Combine(images, "first.png"), second = Path.Combine(images, "second.png");
+        string replacement = Path.Combine(root, "replacement.png");
+        WritePng(first, 10);
+        WritePng(second, 20);
+        WritePng(replacement, 30);
+        LibraryImportIndex.Warm(data, CancellationToken.None);
+        var bytes = File.ReadAllBytes(replacement);
+        var modified = File.GetLastWriteTimeUtc(second);
+        using var service = new WeChatStickerOperations();
+        var commands = new LibraryCommands(repo, data, service);
+        service.Diagnostics = _ =>
+        {
+            // The second original changes between two lookups in one drop.
+            service.Diagnostics = null;
+            File.Move(second, Path.Combine(root, "previous.png"));
+            File.Move(replacement, second);
+            File.SetLastWriteTimeUtc(second, modified);
+        };
+        var result = await commands.Run(new WeChatDropImport([
+            new("first", Bytes: "wxgf"u8.ToArray(), ResourceId: Md5(File.ReadAllBytes(first))),
+            new("second", Bytes: "wxgf"u8.ToArray(), ResourceId: Md5(bytes).ToUpperInvariant())], "batch"), true);
+        Require(result.Result is { Skipped: 2, Count: 0, Failed: 0 } &&
+            result.Snapshot!.Images.Count(item => item.Categories.Contains("batch")) == 2 &&
+            File.ReadAllBytes(second).SequenceEqual(bytes), "A batch reused the original list after a replacement.");
     }
 
     private static void AndroidStatic(string root)

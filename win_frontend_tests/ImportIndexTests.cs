@@ -87,7 +87,7 @@ internal static class ImportIndexTests
         string staged = Path.Combine(root, "changed-stage");
         Require(matcher.TryStage(data, WeChatOriginalMatchTests.Md5(changed), staged, token) && matcher.HashedBytes == changed.Length,
             "Changed-file indexing failed to verify just the selected file.");
-        Require(LibraryImportIndex.FindRaw(data, WeChatOriginalMatchTests.Md5(before), token).Count == 0,
+        Require(LibraryImportIndex.Read(data, token).Files[Path.GetFileName(gif)].Md5 == WeChatOriginalMatchTests.Md5(changed),
             "The old file identity remained indexed after replacement.");
 
         var commands = new LibraryCommands(root, data);

@@ -71,16 +71,10 @@ internal sealed class LibraryImportIndex
         return RuntimePrimitives.Revision(input.SafeFileHandle) == sent.GifRevision;
     }
 
-    internal static HashSet<string> FindRaw(string root, string identity, CancellationToken token) =>
-        Query(root, FilesTable, $"SELECT image_path FROM {FilesTable} WHERE md5 = ? UNION SELECT image_path FROM {SendsTable} WHERE md5 = ?",
-            token, identity.ToLowerInvariant(), identity.ToLowerInvariant());
     internal static HashSet<string> FindGif(string root, string identity, CancellationToken token) =>
         Query(root, FilesTable, $"SELECT image_path FROM {FilesTable} WHERE gif_md5 = ?", token, identity);
     internal static HashSet<string> FindSentPixels(string root, string key, CancellationToken token) =>
         Query(root, SendsTable, $"SELECT image_path FROM {SendsTable} WHERE pixel_key = ?", token, key);
-    internal static HashSet<string> FindAndroid(string root, string identity, int width, int height, CancellationToken token) =>
-        Query(root, AndroidTable, $"SELECT image_path FROM {AndroidTable} WHERE md5 = ? AND width = ? AND height = ?",
-            token, identity.ToLowerInvariant(), width, height);
     private static HashSet<string> Query(string root, string table, string sql, CancellationToken token, params object?[] parameters)
     {
         var result = new HashSet<string>(LibraryImagePaths.Comparer);
