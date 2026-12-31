@@ -18,6 +18,8 @@ internal static class LibrarySimilarity
     internal sealed record Feature(string Path, long Size, long MtimeNs, int Width, int Height, long[] Hashes, int Duration)
     {
         [JsonIgnore] internal bool Animated => Hashes.Length == 8;
+        internal bool IsCurrent(FileInfo file) => (file.Attributes & FileAttributes.ReparsePoint) == 0 &&
+            Size == file.Length && MtimeNs % 100 == 0 && MtimeNs / 100 == file.LastWriteTimeUtc.Ticks - RuntimePrimitives.UnixEpoch.Ticks;
         internal SimilarityImage Image() => new(Path, Width, Height, Size, Duration, Animated);
     }
 
@@ -43,6 +45,7 @@ internal static class LibrarySimilarity
         Directory.CreateDirectory(cache);
         var dbPath = Path.Combine(cache, "similarity-v1.db");
         RuntimePrimitives.EnsureNotReparse(dbPath);
+        bool hasCache = File.Exists(dbPath);
         using var db = WindowsSqlite.OpenForWrite(dbPath);
         db.Execute("CREATE TABLE IF NOT EXISTS similarity_v1 (path TEXT PRIMARY KEY, payload TEXT)", token);
         const int readBatch = 256;
@@ -54,7 +57,7 @@ internal static class LibrarySimilarity
         for (int i = 0; i < paths.Length; i++)
         {
             token.ThrowIfCancellationRequested();
-            if (i % readBatch == 0)
+            if (hasCache && i % readBatch == 0)
             {
                 var batch = new string[Math.Min(readBatch, paths.Length - i)];
                 Array.Copy(paths, i, batch, 0, batch.Length);
@@ -66,13 +69,13 @@ internal static class LibrarySimilarity
             string path = paths[i];
             try
             {
-                using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                long length = input.Length;
-                long modified = checked((RuntimePrimitives.LastWriteTimeUtc(input.SafeFileHandle).Ticks - RuntimePrimitives.UnixEpoch.Ticks) * 100);
-                Feature? feature = ReadCache(saved.GetValueOrDefault(path), path, length, modified);
+                // Check metadata at the time of use, since earlier files can take seconds to decode.
+                var feature = ReadCache(saved.GetValueOrDefault(path), path);
                 if (feature is null)
                 {
-                    feature = Extract(path, input, length, modified, token);
+                    using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    long modified = checked((RuntimePrimitives.LastWriteTimeUtc(input.SafeFileHandle).Ticks - RuntimePrimitives.UnixEpoch.Ticks) * 100);
+                    feature = Extract(path, input, input.Length, modified, token);
                     pending.Add(feature);
                 }
                 if (match is not null) features.Add(feature.Path, feature);
@@ -115,8 +118,7 @@ internal static class LibrarySimilarity
         int count = 0;
         foreach (var file in files)
         {
-            if (!previous.TryGetValue(file.FullName, out var feature) || (file.Attributes & FileAttributes.ReparsePoint) != 0 ||
-                feature.Size != file.Length || feature.MtimeNs / 100 != file.LastWriteTimeUtc.Ticks - RuntimePrimitives.UnixEpoch.Ticks)
+            if (!previous.TryGetValue(file.FullName, out var feature) || !feature.IsCurrent(file))
                 return false;
             count++;
         }
@@ -153,9 +155,10 @@ internal static class LibrarySimilarity
             int w = input.ReadByte() | input.ReadByte() << 8, h = input.ReadByte() | input.ReadByte() << 8;
             Guard(w, h);
             input.Position = 0;
-            using var gif = GifPreview.Open(File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read), Math.Max(w, h));
+            using var gif = GifPreview.Open(input, Math.Max(w, h), leaveOpen: true);
             if (gif is null)
             {
+                input.Position = 0;
                 var decoder = new GifBitmapDecoder(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnDemand);
                 Add(SingleFrameGif.Decode(input, decoder.Frames[0], token) ?? decoder.Frames[0], 0);
             }
@@ -223,14 +226,14 @@ internal static class LibrarySimilarity
         return result;
     }
 
-    private static Feature? ReadCache(string? payload, string path, long length, long modified)
+    private static Feature? ReadCache(string? payload, string path)
     {
         if (string.IsNullOrEmpty(payload)) return null;
         try
         {
             var feature = JsonSerializer.Deserialize<Feature>(payload!, Json);
-            return feature is { Hashes.Length: 1 or 8, Width: > 0, Height: > 0 } && feature.Size == length &&
-                feature.MtimeNs == modified && feature.Path == path && feature.Hashes.All(hash => hash >= 0) ? feature : null;
+            return feature is { Hashes.Length: 1 or 8, Width: > 0, Height: > 0 } &&
+                feature.Path == path && feature.IsCurrent(new FileInfo(path)) && feature.Hashes.All(hash => hash >= 0) ? feature : null;
         }
         catch (JsonException) { return null; }
     }

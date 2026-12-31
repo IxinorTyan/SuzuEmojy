@@ -23,6 +23,12 @@ internal static class SimilarityV1Hash
             {
                 if ((i & 65535) == 0) token.ThrowIfCancellationRequested();
                 int alpha = pixels[i + 3];
+                if (alpha == 255) continue;
+                if (alpha == 0)
+                {
+                    pixels[i] = pixels[i + 1] = pixels[i + 2] = 0;
+                    continue;
+                }
                 for (int channel = 0; channel < 3; channel++)
                 {
                     int value = pixels[i + channel] * alpha + 128;

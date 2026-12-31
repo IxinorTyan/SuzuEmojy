@@ -14,7 +14,7 @@ namespace SuzuEmojy.Windows;
 internal sealed class GifPreview : IDisposable
 {
     private const DrawingImaging.PixelFormat PixelFormat = DrawingImaging.PixelFormat.Format32bppPArgb;
-    private readonly Stream source;
+    private readonly Stream? ownedSource;
     private readonly Drawing.Image gif;
     private readonly Drawing.Bitmap pixels;
     private readonly byte[]? delays;
@@ -38,9 +38,9 @@ internal sealed class GifPreview : IDisposable
         }
     }
 
-    private GifPreview(Stream source, Drawing.Image gif, int frameCount, int maxSide, bool bounded)
+    private GifPreview(Stream? ownedSource, Drawing.Image gif, int frameCount, int maxSide, bool bounded)
     {
-        this.source = source;
+        this.ownedSource = ownedSource;
         this.gif = gif;
         FrameCount = frameCount;
         delays = Property(gif, 0x5100);
@@ -63,9 +63,10 @@ internal sealed class GifPreview : IDisposable
     internal static GifPreview? Open(string path, int maxSide) =>
         Open(File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), maxSide);
 
-    // Owns the stream, including the no-animation and invalid-data paths.
-    internal static GifPreview? Open(Stream source, int maxSide, int bufferedFrames = 0)
+    // By default owns the stream, including the no-animation and invalid-data paths.
+    internal static GifPreview? Open(Stream source, int maxSide, int bufferedFrames = 0, bool leaveOpen = false)
     {
+        var ownedSource = leaveOpen ? null : source;
         Drawing.Image? gif = null;
         var keep = false;
         try
@@ -82,13 +83,13 @@ internal sealed class GifPreview : IDisposable
                 double scale = Math.Sqrt(PixelBudget / (4d * retained * gif.Width * gif.Height));
                 if (scale < 1) maxSide = Math.Min(maxSide, (int)(Math.Max(gif.Width, gif.Height) * scale));
             }
-            var preview = new GifPreview(source, gif, frames, maxSide, bufferedFrames > 0);
+            var preview = new GifPreview(ownedSource, gif, frames, maxSide, bufferedFrames > 0);
             keep = true;
             return preview;
         }
         finally
         {
-            if (!keep) { gif?.Dispose(); source.Dispose(); }
+            if (!keep) { gif?.Dispose(); ownedSource?.Dispose(); }
         }
     }
 
@@ -202,6 +203,6 @@ internal sealed class GifPreview : IDisposable
     {
         if (pixels != gif) pixels.Dispose();
         gif.Dispose();
-        source.Dispose();
+        ownedSource?.Dispose();
     }
 }

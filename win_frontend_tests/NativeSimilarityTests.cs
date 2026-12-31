@@ -74,6 +74,7 @@ internal static class NativeSimilarityTests
         CheckAnimatedThresholds();
         await CheckWarmIndexAndScope(output);
         CheckRematch(root);
+        CheckIncrementalScan(output);
         if (legacy is not null)
         {
             // Existing Python still consumes the same cache data; independent
@@ -83,6 +84,37 @@ internal static class NativeSimilarityTests
             using var json = JsonDocument.Parse(result);
             Require(json.RootElement.GetProperty("similarity_groups").GetArrayLength() == 1 &&
                 json.RootElement.GetProperty("failed").GetInt32() == 0, "Legacy similarity was unable to consume native cache records.");
+        }
+    }
+
+    private static void CheckIncrementalScan(string output)
+    {
+        var fixture = Path.Combine(output, $"incremental-scan-{Guid.NewGuid():N}");
+        NativeGalleryFixture.Create(fixture, 1, dark: false);
+        var data = Path.Combine(fixture, "data");
+        var animated = Path.Combine(data, "images", "0000.gif");
+        var single = Path.Combine(data, "images", "single.gif");
+        File.WriteAllBytes(single, Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///yH5BAAAAAAALAAAAAABAAEAAAICRAEAOw=="));
+        var first = LibrarySimilarity.Run(data, new(), CancellationToken.None, null);
+        Require(first.Failed == 0 && first.Features![animated].Animated && !first.Features[single].Animated,
+            "Scanning a single-frame GIF must still work after probing for animation.");
+
+        // The first file cannot be reopened. Replace the second after enumeration without changing its size.
+        using var locked = File.Open(animated, FileMode.Open, FileAccess.Read, FileShare.None);
+        var next = LibrarySimilarity.Run(data, new(), CancellationToken.None, new ReplaceAfterFirst(single));
+        Require(next is { Failed: 1, Warnings.Length: 1 } && next.Warnings[0].Contains("single.gif") &&
+            next.Features!.ContainsKey(animated), "Reuse the valid cache and recheck the later original before matching.");
+    }
+
+    private sealed class ReplaceAfterFirst(string path) : IProgress<LibraryProgress>
+    {
+        public void Report(LibraryProgress update)
+        {
+            if (update is not { Phase: "scan", Current: 1 }) return;
+            var file = new FileInfo(path);
+            var modified = file.LastWriteTimeUtc;
+            File.WriteAllBytes(path, new byte[file.Length]);
+            File.SetLastWriteTimeUtc(path, modified.AddSeconds(10));
         }
     }
 
