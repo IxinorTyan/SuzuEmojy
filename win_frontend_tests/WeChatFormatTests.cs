@@ -177,16 +177,16 @@ internal static class WeChatFormatTests
                         Require(Enumerable.Range(0, rgba.Length / 4).Any(i => rgba[i * 4 + 3] > 0), "Imported image became empty.");
                 }
             }
-            var scan = await commands.Run(new("wx_scan", Account: account.Name), false);
+            var scan = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Scan, Account: account.Name), false);
             Require(scan.Result is { Error: null, Failed: 0 } && scan.Result.Count == paths.Length,
                 "Captured-media scan failed: " + string.Join(";", scan.Result.Warnings ?? []) + scan.Result.Error);
             foreach (var item in scan.Result.Items!)
             {
-                var detail = await commands.Run(new("wx_detail", Items: [item]), false);
+                var detail = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Detail, Items: [item]), false);
                 Require(detail.Result is { Error: null, Previews.Length: 1 }, "Captured-media detail failed.");
             }
             string exported = Path.Combine(output, "exported");
-            var export = await commands.Run(new("wx_export", Items: scan.Result.Items, Destination: exported), false);
+            var export = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Export, Items: scan.Result.Items, Destination: exported), false);
             Require(export.Result is { Error: null, Failed: 0 } && export.Result.Count == paths.Length,
                 "Captured-media export failed: " + string.Join(";", export.Result.Warnings ?? []) + export.Result.Error);
             Console.WriteLine($"Captured format replay passed: {paths.Length} sources; import, duplicate, encrypted scan, detail and export.");

@@ -545,7 +545,7 @@ internal static class Program
 
             // Raise only managed events on our non-displayed controls.
             var category = window.Categories.Children.OfType<Button>().Single(button => Equals(button.ToolTip, "动图"));
-            category.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ModifiedClick(category, ModifierKeys.None);
             EnterStickerSelection(window);
             int animatedCount = library.Images.Count(image => image.Categories.Contains("动图"));
             await WaitForCards(window, animatedCount);
@@ -1413,7 +1413,7 @@ internal static class Program
             Require(ResourceIdentityV1.TryRead(path, CancellationToken.None) is null,
                 "The native identity candidate must not mistake raw animated input for a static pixel key.");
             Require(PreviewFrames.CanDecode(path, hasStill: true), "Compressed frame detection missed animated content.");
-            var response = await commands.Run(new("preview_animation", Paths: [path], Limit: 64), reload: false);
+            var response = await commands.Run(new AnimationPreview(path, 64), reload: false);
             var payload = response.Result.Animation!;
             var decoded = payload.Native ?? PreviewFrames.Decode(payload.Frames!, payload.Plays, CancellationToken.None);
             var alpha = new byte[4];
@@ -1433,7 +1433,7 @@ internal static class Program
             bool lateFrame = false;
             Require(playback.Play(picture, path, 64, () => lateFrame = true), "Could not queue a second preview.");
             playback.Stop(restoreStill: false);
-            await commands.Run(new("preview_animation", Paths: [path], Limit: 64), reload: false);
+            await commands.Run(new AnimationPreview(path, 64), reload: false);
             await picture.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             Require(!lateFrame && picture.Source is null, "A canceled hover decoder must not paint a stale preview.");
         }
@@ -2154,7 +2154,7 @@ internal static class Program
                 Panel Sidebar() => grid ? window.Categories.Children.OfType<ResponsiveTilePanel>().Single() : window.Categories;
                 Button CategoryButton(string name) => Sidebar().Children.OfType<Button>().Single(button => Equals(button.ToolTip, name));
                 var categoryCount = library.Images.Count(image => image.Categories.Contains(category));
-                CategoryButton(category).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                ModifiedClick(CategoryButton(category), ModifierKeys.None);
                 await WaitForCards(window, categoryCount);
                 window.GalleryScroll.ScrollToVerticalOffset(400);
                 await WaitForCards(window, categoryCount);
@@ -3344,36 +3344,37 @@ internal static class Program
         var scanFinished = new TaskCompletionSource<(LibraryResult, LibrarySnapshot?)>();
         var exportFinished = new TaskCompletionSource<(LibraryResult, LibrarySnapshot?)>();
         var recycleFinished = new TaskCompletionSource<(LibraryResult, LibrarySnapshot?)>();
-        LibraryCommand? recycle = null;
+        CacheCommand? recycle = null;
         IProgress<LibraryProgress>? scannerProgress = null;
         IProgress<LibraryProgress>? exportProgress = null;
         CancellationToken exportToken = default;
         var encoded = Convert.ToBase64String(File.ReadAllBytes(stillPath));
-        var cleanupPage = new ExternalStickerPage(false, new FluentMenuPalette(fixture), (command, reload, cancellation, progress) =>
+        var cleanupPage = new ExternalStickerPage(false, new FluentMenuPalette(fixture), (request, reload, cancellation, progress) =>
         {
-            switch (command.Action)
+            var command = (CacheCommand)request;
+            switch (command.Operation)
             {
-                case "qq_discover":
+                case CacheOperation.Discover:
                     return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((ok with {
                         Destination = qqFolder, Sources = [new("12345", [new("personal_emoji", "个人表情")])] }, null));
-                case "qq_scan":
+                case CacheOperation.Scan:
                     scannerProgress = progress;
                     return scanFinished.Task;
-                case "qq_previews":
-                case "qq_detail":
+                case CacheOperation.Previews:
+                case CacheOperation.Detail:
                     return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((ok with {
                         Previews = command.Items!.Select(item => new ExternalPreview(item.Id, encoded)).ToArray() }, null));
-                case "qq_recycle":
+                case CacheOperation.Recycle:
                     Require(!reload && !cancellation.IsCancellationRequested, "QQ cleanup must not write or reload the gallery.");
                     recycle = command;
                     return recycleFinished.Task;
-                case "qq_export":
+                case CacheOperation.Export:
                     Require(!reload && cancellation.CanBeCanceled && command.Items?.Length == 3 && command.Destination == exported,
                         "QQ export all must send all scanned items, the destination and a cooperative token, without reloading.");
                     exportProgress = progress;
                     exportToken = cancellation;
                     return exportFinished.Task;
-                default: throw new InvalidOperationException(command.Action);
+                default: throw new InvalidOperationException(command.Operation.ToString());
             }
         }, (_, _) => throw new InvalidOperationException("QQ cache operations changed the library"), _ => exported, [], null);
         ApplyPageTheme(cleanupPage);
@@ -3444,42 +3445,43 @@ internal static class Program
         string? packageSummary = null;
         int packageFolderPicks = 0, downloadFolderPicks = 0, overwritePrompts = 0, packageRequests = 0;
         string? savedFolder = null, log = null;
-        LibraryCommand? sent = null;
-        var tg = new ExternalStickerPage(true, new FluentMenuPalette(fixture), (command, reload, cancellation, progress) =>
+        TelegramCommand? sent = null;
+        var tg = new ExternalStickerPage(true, new FluentMenuPalette(fixture), (request, reload, cancellation, progress) =>
         {
-            switch (command.Action)
+            var command = (TelegramCommand)request;
+            switch (command.Operation)
             {
-                case "tg_test_connection":
+                case TelegramOperation.TestConnection:
                     Require(command.NetworkProxy == "socks5h://127.0.0.1:1080" && command.BotToken == "1234:synthetic",
                         "Connectivity must use the same explicit proxy and Token as downloads.");
                     return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((ok, null));
-                case "tg_parse":
+                case TelegramOperation.Parse:
                     Require(command.BotToken == "1234:synthetic" && !reload, "Telegram parse must use the supplied token.");
                     return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((ok with {
                         SourceName = "test_pack", SourceTitle = "Test Pack", Items = stickers,
                         SourceUrl = "https://t.me/addstickers/test_pack" }, null));
-                case "tg_previews":
+                case TelegramOperation.Previews:
                     Require(command.Items is { Length: > 0 and <= 6 }, "Telegram thumbnails must use bounded viewport batches.");
                     thumbBatches.AddRange(command.Items!.Select(item => item.Index));
                     return Task.FromResult<(LibraryResult, LibrarySnapshot?)>((ok with {
                         Previews = command.Items!.Select(item => new ExternalPreview(item.Id, encoded)).ToArray() }, null));
-                case "tg_detail":
+                case TelegramOperation.Detail:
                     var item = command.Items!.Single();
                     return item.Index == 1 ? firstDetail.Task : Task.FromResult<(LibraryResult, LibrarySnapshot?)>((ok with {
                         Previews = [new(item.Id, encoded)] }, null));
-                case "tg_download":
+                case TelegramOperation.Download:
                     sent = command;
                     Require(!reload && !cancellation.IsCancellationRequested && progress is not null,
                         "Downloads to a folder should report progress without refreshing the library.");
                     return download.Task;
-                case "tg_single_package":
+                case TelegramOperation.SinglePackage:
                     packageRequests++;
                     sent = command;
                     packageProgress = progress;
                     Require(reload && !cancellation.IsCancellationRequested && progress is not null,
                         "Single resource package export must report progress and refresh the library.");
                     return packExport.Task;
-                default: throw new InvalidOperationException(command.Action);
+                default: throw new InvalidOperationException(command.Operation.ToString());
             }
         }, (_, category) => packageCategory = category, title =>
         {
@@ -3533,15 +3535,15 @@ internal static class Program
         Require(initial.Select(tile => tile.Height).Distinct().Count() > 1 &&
             initial.Where(tile => Canvas.GetTop(tile) > 0).Select(Canvas.GetTop).Distinct().Count() > 1,
             "Images of varied aspect ratios must not be arranged into a uniform grid.");
-        initial.Single(tile => tile.Item.Index == 1).Open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        initial.Single(tile => tile.Item.Index == 0).Open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ModifiedClick(initial.Single(tile => tile.Item.Index == 1).Open, ModifierKeys.None);
+        ModifiedClick(initial.Single(tile => tile.Item.Index == 0).Open, ModifierKeys.None);
         firstDetail.SetResult((ok with { Previews = [new("id_1", encoded)] }, null));
         await Render(tg, () => tg.DetailImage.Source is not null && !tg.PreviewInfo.Text.Contains("加载"));
         Require(tg.PreviewInfo.Text.Contains("图 0") && tg.PreviewInfo.Text.Contains("128 × 64") &&
             tg.Summary.Text.Contains("已选 1 张"), "A stale response must not replace the active detail or selection.");
         ModifiedClick(initial.Single(tile => tile.Item.Index == 3).Toggle, ModifierKeys.Shift);
         Require(tg.Summary.Text.Contains("已选 4 张"), "Import thumbnails and checkboxes should share a range anchor.");
-        initial.Single(tile => tile.Item.Index == 0).Open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ModifiedClick(initial.Single(tile => tile.Item.Index == 0).Open, ModifierKeys.None);
         tg.InvertSelection();
         Require(tg.Summary.Text.Contains("已选 1199 张"), "Invert must include all unselected rows, also outside the viewport.");
         tg.InvertSelection();
@@ -3566,7 +3568,7 @@ internal static class Program
         canOverwrite = true;
         var package = tg.ExportTelegramPackage();
         Require(tg.IsWriting && !host.TryClose() && overwritePrompts == 2 && packageRequests == 1 &&
-            sent is { Action: "tg_single_package", PackageId: "新包", OverwritePackage: true,
+            sent is { Operation: TelegramOperation.SinglePackage, PackageId: "新包", OverwritePackage: true,
                 SourceUrl: "https://t.me/addstickers/test_pack", Items.Length: 1200, Destination: var destination } &&
             destination == sandbox, "Package export must submit all parsed rows and block navigation until it finishes.");
         packageProgress!.Report(new("download", 3, stickers.Length, null));
@@ -3675,11 +3677,11 @@ internal static class Program
     private static async Task CheckTelegramBatch(LibrarySnapshot library, string output)
     {
         var response = new TaskCompletionSource<(LibraryResult, LibrarySnapshot?)>(TaskCreationOptions.RunContinuationsAsynchronously);
-        LibraryCommand? sent = null;
+        TelegramCommand? sent = null;
         IProgress<LibraryProgress>? updates = null;
         CancellationToken stop = default;
         int refreshed = 0;
-        var page = new TelegramBatchPage(new("tg_batch_package", BotToken: "1234:synthetic"),
+        var page = new TelegramBatchPage(new(TelegramOperation.BatchPackage, BotToken: "1234:synthetic"),
             (request, reload, cancellation, progress) =>
             {
                 sent = request;

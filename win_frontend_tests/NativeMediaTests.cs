@@ -54,7 +54,7 @@ internal static class NativeMediaTests
         File.WriteAllBytes(apng, Convert.FromBase64String(NativeApngTests.Fixture));
         Require((await sender.Prepare(apng, CancellationToken.None)).Path == apng, "Static send must not flatten an original APNG.");
 
-        var wall = await command.Run(new("set_wallpaper", Value: origin), reload: true);
+        var wall = await command.Run(new WallpaperChange(origin), reload: true);
         Require(wall.Snapshot?.Wallpaper is { } && wall.Result.Error is null, "Static PNG wallpaper could not be copied without Python.");
         var asset = wall.Snapshot!.Wallpaper!;
         var pngCopy = File.ReadAllBytes(asset.Path);
@@ -69,13 +69,13 @@ internal static class NativeMediaTests
         var orientation = new BitmapMetadata("jpg");
         orientation.SetQuery("/app1/ifd/{ushort=274}", (ushort)6);
         Save(newOrigin, new JpegBitmapEncoder { QualityLevel = 100 }, width, height, jpegPixels, orientation);
-        var replaced = await command.Run(new("set_wallpaper", Value: newOrigin), reload: true);
+        var replaced = await command.Run(new WallpaperChange(newOrigin), reload: true);
         var newAsset = replaced.Snapshot!.Wallpaper!;
         var bitmap = MediaThumbnail.Load(newAsset.Path, 64);
         Require(asset.Path == newAsset.Path && asset.Revision != newAsset.Revision && bitmap?.PixelWidth == height &&
             bitmap.PixelHeight == width && !File.ReadAllBytes(asset.Path).SequenceEqual(pngCopy) &&
             Directory.GetFiles(Path.GetDirectoryName(asset.Path)!).Length == 1, "Wallpaper replacement did not honor EXIF or remove the old copy.");
-        var cleared = await command.Run(new("clear_wallpaper"), reload: true);
+        var cleared = await command.Run(new WallpaperChange(null), reload: true);
         Require(cleared.Snapshot!.Wallpaper is null && !File.Exists(asset.Path) && File.Exists(origin) && File.Exists(newOrigin),
             "Clearing a wallpaper must remove only the managed copy.");
 

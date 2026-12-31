@@ -26,14 +26,14 @@ internal static class QqCacheScanner
         { ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".apng", ".json", ".ini" };
     private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
 
-    internal static LibraryResult? TryRun(LibraryCommand request, CancellationToken token, IProgress<LibraryProgress>? progress)
+    internal static LibraryResult? TryRun(CacheCommand request, CancellationToken token, IProgress<LibraryProgress>? progress)
     {
         token.ThrowIfCancellationRequested();
         try
         {
-            if (request.Action == "qq_discover")
+            if (request.Operation == CacheOperation.Discover)
             {
-                var directory = string.IsNullOrEmpty(request.Value) ? QqCacheDiscovery.Find() : request.Value;
+                var directory = string.IsNullOrEmpty(request.Folder) ? QqCacheDiscovery.Find() : request.Folder;
                 if (directory is null || !Directory.Exists(directory)) return Empty with { Sources = [] };
                 var root = RuntimePrimitives.ExistingPath(directory);
                 var results = new List<ExternalAccount>();
@@ -58,7 +58,7 @@ internal static class QqCacheScanner
         }
     }
 
-    private static LibraryResult? Scan(LibraryCommand request, CancellationToken token, IProgress<LibraryProgress>? progress)
+    private static LibraryResult? Scan(CacheCommand request, CancellationToken token, IProgress<LibraryProgress>? progress)
     {
         var (folder, kind) = ResolveFolder(request, direct: false);
         bool market = FileNames.Equals(kind, "marketface"), pictures = FileNames.Equals(kind, "pic");
@@ -177,9 +177,9 @@ internal static class QqCacheScanner
         return FileNames.Equals(kind, "pic") ? Path.Combine(root, "Pic") : Path.Combine(root, "Emoji", kind);
     }
 
-    internal static (string Folder, string Kind) ResolveFolder(LibraryCommand request, bool direct)
+    internal static (string Folder, string Kind) ResolveFolder(CacheCommand request, bool direct)
     {
-        string basePath = RuntimePrimitives.ExistingPath(request.Value ?? "");
+        string basePath = RuntimePrimitives.ExistingPath(request.Folder ?? "");
         string kind = request.Kind;
         if (request.Account is not { Length: > 0 } account || !Account.IsMatch(account) ||
             kind is "" or "." or ".." || kind.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)

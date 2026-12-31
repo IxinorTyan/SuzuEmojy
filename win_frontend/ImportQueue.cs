@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 namespace SuzuEmojy.Windows;
 
 internal abstract record ImportRequest(string Action, string? Category, int FileCount, bool ContainsFolder = false)
-    : LibraryCommand(Action, Category: Category)
+    : LibraryCommand(Action)
 {
     internal bool IsBatch => ContainsFolder || FileCount > 1;
 }

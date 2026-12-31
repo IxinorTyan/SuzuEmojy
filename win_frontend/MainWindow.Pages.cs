@@ -47,7 +47,7 @@ public partial class MainWindow
             if (Pages.Push(route) && !telegram && !offscreen) _ = source.DiscoverInitial();
         }
 
-        void OpenBatch(LibraryCommand request)
+        void OpenBatch(TelegramCommand request)
         {
             if (LibraryBusy || Pages.Page is not ExternalStickerPage) return;
             var batch = new TelegramBatchPage(request, commands.Run, ChooseFolder,

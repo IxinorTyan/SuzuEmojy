@@ -9,7 +9,7 @@ internal static class TelegramConnectionDefaults
     internal const string ProxyVariable = "SUZU_TG_API_PROXY";
     private static readonly (string Token, string Proxy) Bundled = ReadBundle();
 
-    internal static (string Token, string Proxy) Resolve(LibraryCommand request, Func<string, string?> read)
+    internal static (string Token, string Proxy) Resolve(TelegramCommand request, Func<string, string?> read)
     {
         var token = request.BotToken?.Trim() ?? "";
         var proxy = request.ApiProxy?.Trim() ?? "";

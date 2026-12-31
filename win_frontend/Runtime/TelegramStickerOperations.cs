@@ -17,34 +17,34 @@ internal static class TelegramStickerOperations
     private static readonly HashSet<string> Formats = new(StringComparer.Ordinal)
         { "png", "apng", "gif", "webp", "webm", "tgs", "jpg", "jpeg" };
 
-    internal static async Task<LibraryResult?> Run(string repository, string data, LibraryCommand request, CancellationToken token,
+    internal static async Task<LibraryResult?> Run(string repository, string data, TelegramCommand request, CancellationToken token,
         IProgress<LibraryProgress>? progress, HttpMessageHandler? transport = null)
     {
         using var client = TelegramStickerClient.Create(request, out var validation, transport);
         if (client is null) return validation is null ? null : Empty with { Error = validation };
         try
         {
-            switch (request.Action)
+            switch (request.Operation)
             {
-                case "tg_test_connection":
+                case TelegramOperation.TestConnection:
                     await client.Check(token).ConfigureAwait(false);
                     return Empty;
-                case "tg_parse":
-                    if (TelegramStickerClient.ParseName(request.Value) is not { } input)
+                case TelegramOperation.Parse:
+                    if (TelegramStickerClient.ParseName(request.Pack) is not { } input)
                         return Empty with { Error = "请输入 Telegram 贴纸包链接或包名" };
                     var pack = await client.ReadPack(input, token).ConfigureAwait(false);
                     return Empty with { SourceName = pack.Name, SourceTitle = pack.Title, SourceUrl = pack.SourceUrl, Items = pack.Items };
-                case "tg_previews":
-                case "tg_detail":
-                    bool detail = request.Action == "tg_detail";
+                case TelegramOperation.Previews:
+                case TelegramOperation.Detail:
+                    bool detail = request.Operation == TelegramOperation.Detail;
                     var preview = await Map((request.Items ?? []).Take(detail ? 1 : 18).ToArray(), detail ? 1 : 4, "preview",
                         (item, cancel) => Preview(repository, client, item, detail, cancel), token, null).ConfigureAwait(false);
                     return Empty with { Previews = preview.OfType<ExternalPreview>().ToArray() };
-                case "tg_download":
+                case TelegramOperation.Download:
                     return await Download(repository, data, client, request, token, progress).ConfigureAwait(false);
-                case "tg_single_package":
+                case TelegramOperation.SinglePackage:
                     return await Single(repository, data, client, request, token, progress).ConfigureAwait(false);
-                case "tg_batch_package":
+                case TelegramOperation.BatchPackage:
                     return await Batch(repository, data, client, request, token, progress).ConfigureAwait(false);
                 default:
                     return null;
@@ -71,12 +71,12 @@ internal static class TelegramStickerOperations
         return StickerPreviewMedia.Read(item.Id, source, asset.Format == "apng" ? "png" : asset.Format, detail, token);
     }
 
-    private static async Task<LibraryResult?> Download(string repository, string data, TelegramStickerClient client, LibraryCommand request,
+    private static async Task<LibraryResult?> Download(string repository, string data, TelegramStickerClient client, TelegramCommand request,
         CancellationToken token, IProgress<LibraryProgress>? progress)
     {
-        string? name = TelegramStickerClient.ParseName(request.Value);
+        string? name = TelegramStickerClient.ParseName(request.Pack);
         var format = request.OutputFormat ?? "auto";
-        if (name is null || name != request.Value || format is not ("auto" or "original" or "png" or "gif"))
+        if (name is null || name != request.Pack || format is not ("auto" or "original" or "png" or "gif"))
             return Empty with { Error = "贴纸包或格式无效" };
         bool library = request.Kind == "library";
         string? target = library ? null : OutputDirectory(data, request.Destination);
@@ -132,14 +132,14 @@ internal static class TelegramStickerOperations
         return Empty with { Count = exported.Count, Failed = failed, Destination = destination, Warnings = warnings.ToArray() };
     }
 
-    private static async Task<LibraryResult?> Single(string repository, string data, TelegramStickerClient client, LibraryCommand request,
+    private static async Task<LibraryResult?> Single(string repository, string data, TelegramStickerClient client, TelegramCommand request,
         CancellationToken token, IProgress<LibraryProgress>? progress, string? batchFileName = null)
     {
-        string? category = request.PackageId, name = TelegramStickerClient.ParseName(request.Value);
+        string? category = request.PackageId, name = TelegramStickerClient.ParseName(request.Pack);
         if (category is null || LocalFolderImport.Category(category) != category ||
             batchFileName is null && (category.Length > 251 || UniqueStickerFile.PackageStem(category) != category))
             return Empty with { Error = "资源包 ID 不能作为分组名称或 ZIP 文件名。" };
-        if (name is null || name != request.Value || request.SourceUrl != $"https://t.me/addstickers/{name}" &&
+        if (name is null || name != request.Pack || request.SourceUrl != $"https://t.me/addstickers/{name}" &&
             request.SourceUrl != $"https://t.me/addemoji/{name}")
             return Empty with { Error = "贴纸包无效，请重新解析。" };
         var items = Choices(request.Items);
@@ -184,7 +184,7 @@ internal static class TelegramStickerOperations
         finally { RuntimePrimitives.DiscardTemporaryFile(temp); }
     }
 
-    private static async Task<LibraryResult> Batch(string repository, string data, TelegramStickerClient client, LibraryCommand request,
+    private static async Task<LibraryResult> Batch(string repository, string data, TelegramStickerClient client, TelegramCommand request,
         CancellationToken token, IProgress<LibraryProgress>? progress)
     {
         var links = (request.Links ?? []).Select(link => link.Trim()).Where(link => link.Length > 0).ToArray();
@@ -227,7 +227,7 @@ internal static class TelegramStickerOperations
                 bool safeCategory = category.Length <= 251 && UniqueStickerFile.PackageStem(category) == category;
                 string stagedName = safeCategory ? category + ".zip" : "package.zip";
                 file = Path.Combine(staging, stagedName);
-                var single = request with { Action = "tg_single_package", Value = pack.Name, SourceUrl = pack.SourceUrl,
+                var single = request with { Operation = TelegramOperation.SinglePackage, Pack = pack.Name, SourceUrl = pack.SourceUrl,
                     Items = pack.Items, Destination = staging, PackageId = category, OverwritePackage = false };
                 var packaged = await Single(repository, data, client, single, token, reporter, stagedName).ConfigureAwait(false);
                 changed |= packaged is { LibraryChanged: true };

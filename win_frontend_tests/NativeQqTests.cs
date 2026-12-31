@@ -31,7 +31,7 @@ internal static class NativeQqTests
         Put("Emoji/marketface/collection/not-an-image", [1, 2, 3]);
         var data = Directory.CreateDirectory(Path.Combine(fixture, "data")).FullName;
         var commands = new LibraryCommands(Path.Combine(fixture, "no-python"), data);
-        var discover = await commands.Run(new("qq_discover", Value: root), false);
+        var discover = await commands.Run(new CacheCommand(CacheSource.Qq, CacheOperation.Discover, Folder: root), false);
         Require(discover.Result.Sources?.Single() is { Key: "12345", Options.Length: 3 }, "QQ discover");
         var ini = Path.Combine(fixture, "UserDataInfo.ini");
         File.WriteAllText(ini, $"[UserDataSet]\nUserDataSavePath={root}\n", Encoding.Unicode);
@@ -47,33 +47,33 @@ internal static class NativeQqTests
         var personal = await Scan("personal_emoji", [first, second], true);
         var pictures = await Scan("pic", [chat], false);
         var mall = await Scan("marketface", [market], true);
-        LibraryCommand Request(string action, string kind, ExternalSticker[] items) =>
-            new(action, Value: root, Kind: kind, Account: "12345", Items: items);
-        var detail = await commands.Run(Request("qq_detail", "personal_emoji", personal), false);
+        CacheCommand Request(CacheOperation action, string kind, ExternalSticker[] items) =>
+            new(CacheSource.Qq, action, Folder: root, Kind: kind, Account: "12345", Items: items);
+        var detail = await commands.Run(Request(CacheOperation.Detail, "personal_emoji", personal), false);
         Require(detail.Result.Previews?.Single() is { Native.HasMotion: true, Animation: null }, "QQ APNG detail");
-        var tiles = await commands.Run(Request("qq_previews", "marketface", mall), false);
+        var tiles = await commands.Run(Request(CacheOperation.Previews, "marketface", mall), false);
         Require(tiles.Result.Previews?.Single() is { Still.IsFrozen: true, Animation: null }, "QQ marketface tile must cross threads without a PNG round trip");
-        var mallDetail = await commands.Run(Request("qq_detail", "marketface", mall), false);
+        var mallDetail = await commands.Run(Request(CacheOperation.Detail, "marketface", mall), false);
         Require(mallDetail.Result.Previews?.Single() is { Native: { HasMotion: true } frames, Animation: null, Still.IsFrozen: true } &&
             frames.Current.IsFrozen && frames.Advance() && frames.Current.IsFrozen,
             "QQ marketface animation must deliver predecoded frames, not compressed bytes for UI-thread decoding");
         var destination = Directory.CreateDirectory(Path.Combine(fixture, "exports")).FullName;
         File.WriteAllText(Path.Combine(destination, "chat.png"), "existing");
-        var export = await commands.Run(Request("qq_export", "pic", pictures) with { Destination = destination }, false);
+        var export = await commands.Run(Request(CacheOperation.Export, "pic", pictures) with { Destination = destination }, false);
         Require(export.Result.Count == 1 && File.ReadAllText(Path.Combine(destination, "chat.png")) == "existing" &&
             File.ReadAllBytes(Path.Combine(destination, "chat_1.png")).SequenceEqual(png), "QQ export without overwrite");
-        var imported = await commands.Run(Request("qq_import", "marketface", mall) with
-            { Paths = [market], Category = "QQ 新分类" }, true);
+        var imported = await commands.Run(Request(CacheOperation.Import, "marketface", mall) with
+            { SelectedIds = [market], Category = "QQ 新分类" }, true);
         Require(imported.Result.Count == 1 && imported.Snapshot?.Categories.Single().IconPath == imported.Snapshot?.Images.Single().Path &&
             File.ReadAllBytes(imported.Snapshot!.Images.Single().Path).SequenceEqual(gif), "QQ marketface import and auto icon");
         var toRecycle = new List<string>();
-        var recycle = QqStickerOperations.Run(data, Request("qq_recycle", "personal_emoji", [personal[1], personal[1]]),
+        var recycle = QqStickerOperations.Run(data, Request(CacheOperation.Recycle, "personal_emoji", [personal[1], personal[1]]),
             CancellationToken.None, null, toRecycle.Add);
         Require(recycle is { Count: 1, Failed: 0 } && toRecycle.SequenceEqual(new[] { second }) && File.Exists(second),
             $"QQ recycle guard: {recycle?.Count}/{recycle?.Failed}; {recycle?.Error} {string.Join("; ", recycle?.Warnings ?? [])}; paths {string.Join("; ", toRecycle)} vs {second}");
         toRecycle.Clear();
         File.SetLastWriteTimeUtc(chat, DateTime.UtcNow.AddDays(-1));
-        recycle = QqStickerOperations.Run(data, Request("qq_recycle", "pic", pictures), CancellationToken.None, null, toRecycle.Add);
+        recycle = QqStickerOperations.Run(data, Request(CacheOperation.Recycle, "pic", pictures), CancellationToken.None, null, toRecycle.Add);
         Require(recycle is { Count: 0, Failed: 1 } && toRecycle.Count == 0 && File.Exists(chat), "QQ refuses a changed file");
 
         string Put(string relative, byte[] bytes)
@@ -87,7 +87,7 @@ internal static class NativeQqTests
         async Task<ExternalSticker[]> Scan(string kind, string[] paths, bool animated)
         {
             var progress = new Capture();
-            var native = await commands.Run(new("qq_scan", Value: root, Account: "12345", Kind: kind), false, progress: progress);
+            var native = await commands.Run(new CacheCommand(CacheSource.Qq, CacheOperation.Scan, Folder: root, Account: "12345", Kind: kind), false, progress: progress);
             var items = native.Result.Items ?? throw new InvalidOperationException("Missing QQ scan results.");
             Require(items.Select(item => item.Id).SequenceEqual(paths) && items.All(item =>
                 item.Animated == animated && item.Width > 0 && item.Height > 0 && item.FileIdentity is not null), $"QQ scan: {kind}");

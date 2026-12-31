@@ -180,7 +180,8 @@ internal static class NativeMigrationBoundaryTests
 
         const string dummyToken = "123456:FAKE_Bot_Token";
         const string name = "SamplePack";
-        var baseRequest = new LibraryCommand("tg_parse", Value: "tg://resolve?domain=addemoji&set=SamplePack", BotToken: dummyToken);
+        var baseRequest = new TelegramCommand(TelegramOperation.Parse, Pack: "tg://resolve?domain=addemoji&set=SamplePack", BotToken: dummyToken);
+        Require(!baseRequest.ToString().Contains(dummyToken), "Formatting a Telegram request must not expose the bot token.");
         HttpMessageHandler CreateHandler() => new Handler((_, uri) =>
         {
             Require(uri.Host == "api.telegram.org" && uri.AbsolutePath.Contains(dummyToken));
@@ -196,8 +197,8 @@ internal static class NativeMigrationBoundaryTests
         var parsed = await TelegramStickerOperations.Run(backend, data, baseRequest, token.Token, null, CreateHandler());
         Require(parsed is { SourceTitle: "***", SourceName: name, Items.Length: 1, SourceUrl: "https://t.me/addemoji/SamplePack" } &&
             parsed.Items[0] is { Label: "***", PreviewId: "thumb_1", Width: 3, Height: 1 }, "Telegram parsing, thumbnail and token redaction");
-        var export = await TelegramStickerOperations.Run(backend, data, baseRequest with { Action = "tg_single_package",
-            Value = parsed!.SourceName, SourceUrl = parsed.SourceUrl, PackageId = "测试收藏夹", Items = parsed.Items, Destination = folder },
+        var export = await TelegramStickerOperations.Run(backend, data, baseRequest with { Operation = TelegramOperation.SinglePackage,
+            Pack = parsed!.SourceName, SourceUrl = parsed.SourceUrl, PackageId = "测试收藏夹", Items = parsed.Items, Destination = folder },
             token.Token, null, CreateHandler());
         Require(export is { Error: null, Skipped: 1, LibraryChanged: true, Destination: not null }, "native single TG exchange");
         using (var zip = ZipFile.OpenRead(export!.Destination!))
@@ -207,7 +208,7 @@ internal static class NativeMigrationBoundaryTests
             Require(manifest.RootElement.GetProperty("package_id").GetString() == "测试收藏夹" &&
                 source.ReadToEnd() == "https://t.me/addemoji/SamplePack\n", "TG exchange metadata");
         }
-        var batch = await TelegramStickerOperations.Run(backend, data, baseRequest with { Action = "tg_batch_package",
+        var batch = await TelegramStickerOperations.Run(backend, data, baseRequest with { Operation = TelegramOperation.BatchPackage,
             Links = ["SamplePack", "https://t.me/addemoji/SamplePack", "bad link"], Destination = folder },
             token.Token, null, CreateHandler());
         Require(batch is { Count: 2, Failed: 1, LibraryChanged: true, BatchRows.Length: 3 } &&
@@ -215,7 +216,7 @@ internal static class NativeMigrationBoundaryTests
             batch.BatchRows.Where(row => row.Path is not null).Select(row => row.Path).Distinct().Count() == 2, "native ordered TG batch");
         await CheckTelegramKeepsOriginals(backend, folder, png, token.Token);
         var redirects = 0;
-        var redirectFailure = await TelegramStickerOperations.Run(backend, data, baseRequest with { Action = "tg_test_connection" }, token.Token, null,
+        var redirectFailure = await TelegramStickerOperations.Run(backend, data, baseRequest with { Operation = TelegramOperation.TestConnection }, token.Token, null,
             new Handler((_, _) =>
             {
                 redirects++;
@@ -232,7 +233,7 @@ internal static class NativeMigrationBoundaryTests
         byte[] webm = [0x1a, 0x45, 0xdf, 0xa3, 0x80];
         var data = Path.Combine(folder, "originals-library");
         var output = Directory.CreateDirectory(Path.Combine(folder, "telegram-saves")).FullName;
-        var request = new LibraryCommand("tg_download", Value: "MixedMedia", Kind: "files", OutputFormat: "auto",
+        var request = new TelegramCommand(TelegramOperation.Download, Pack: "MixedMedia", Kind: "files", OutputFormat: "auto",
             Destination: output, ZipOutput: true, Items: [new("broken", 0, "", null, true, 512, 512)], BotToken: "1234:synthetic");
         HttpMessageHandler Transport() => new Handler((_, url) =>
         {
@@ -252,7 +253,7 @@ internal static class NativeMigrationBoundaryTests
         var files = await TelegramStickerOperations.Run(backend, data, request, token, null, Transport());
         Require(files is { Count: 1, Failed: 0, Destination: not null, Warnings.Length: 1 }, "TG files must save original bytes if conversion fails");
         using (var zip = ZipFile.OpenRead(files!.Destination!)) CheckBytes(zip, "MixedMedia_001.webm");
-        var packaged = await TelegramStickerOperations.Run(backend, data, request with { Action = "tg_batch_package",
+        var packaged = await TelegramStickerOperations.Run(backend, data, request with { Operation = TelegramOperation.BatchPackage,
             Links = ["MixedMedia", "OnlyOriginal"] }, token, null, Transport());
         Require(packaged is { Count: 2, Failed: 0, BatchRows.Length: 2 }, "TG batch must save both mixed and originals-only ZIPs");
         for (int i = 0; i < 2; i++)
@@ -276,7 +277,7 @@ internal static class NativeMigrationBoundaryTests
 
     internal static async Task CheckPackagedTelegramDefaults(bool embedded)
     {
-        var request = new LibraryCommand("tg_test_connection");
+        var request = new TelegramCommand(TelegramOperation.TestConnection);
         var defaults = TelegramConnectionDefaults.Resolve(request, _ => null);
         if (!embedded)
         {
@@ -312,7 +313,7 @@ internal static class NativeMigrationBoundaryTests
             TelegramConnectionDefaults.ProxyVariable => hiddenProxy,
             _ => null,
         };
-        var request = new LibraryCommand("tg_test_connection", BotToken: " ");
+        var request = new TelegramCommand(TelegramOperation.TestConnection, BotToken: " ");
         int attempts = 0;
         using (var client = TelegramStickerClient.Create(request, out var validation, new Handler((_, url) =>
         {

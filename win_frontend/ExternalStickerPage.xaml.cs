@@ -22,7 +22,7 @@ public partial class ExternalStickerPage : UserControl
 {
     private readonly bool telegram;
     private readonly bool wechat;
-    private readonly string prefix;
+    private CacheSource Source => wechat ? CacheSource.WeChat : CacheSource.Qq;
     private readonly FluentMenuPalette palette;
     private readonly Func<LibraryCommand, bool, CancellationToken, IProgress<LibraryProgress>?,
         Task<(LibraryResult Result, LibrarySnapshot? Snapshot)>> run;
@@ -54,7 +54,7 @@ public partial class ExternalStickerPage : UserControl
     internal ExternalStickerPage(bool telegram, FluentMenuPalette palette, LibraryCommands commands,
         Action<LibrarySnapshot, string?> accept, Func<string, string?> chooseFolder,
         IEnumerable<Category> categories, string? current, Func<string?>? askCategory = null,
-        Action<LibraryCommand>? openBatch = null, TelegramPackagePrompts? packagePrompts = null,
+        Action<TelegramCommand>? openBatch = null, TelegramPackagePrompts? packagePrompts = null,
         StickerPageFolders? folders = null, StickerPageDetails? details = null, bool wechat = false)
         : this(telegram, palette, commands.Run, accept, chooseFolder, categories, current, askCategory, openBatch,
             packagePrompts, folders, details, wechat) { }
@@ -64,12 +64,11 @@ public partial class ExternalStickerPage : UserControl
             Task<(LibraryResult Result, LibrarySnapshot? Snapshot)>> run,
         Action<LibrarySnapshot, string?> accept, Func<string, string?> chooseFolder,
         IEnumerable<Category> categories, string? current, Func<string?>? askCategory = null,
-        Action<LibraryCommand>? openBatch = null, TelegramPackagePrompts? packagePrompts = null,
+        Action<TelegramCommand>? openBatch = null, TelegramPackagePrompts? packagePrompts = null,
         StickerPageFolders? folders = null, StickerPageDetails? details = null, bool wechat = false)
     {
         this.telegram = telegram;
         this.wechat = wechat;
-        prefix = telegram ? "tg" : wechat ? "wx" : "qq";
         this.palette = palette;
         this.run = run;
         this.accept = accept;
@@ -99,7 +98,7 @@ public partial class ExternalStickerPage : UserControl
             if (openBatch is not null)
                 ButtonIn(Options, UiLanguage.T("批量打包"), () =>
                 {
-                    if (!busy && !left) openBatch(Request("batch_package") with { Value = null });
+                    if (!busy && !left) openBatch(TelegramRequest(TelegramOperation.BatchPackage) with { Pack = null });
                 });
             sourceLink.TextChanged += (_, _) => ClearResults();
             apiProxy.TextChanged += (_, _) => ClearResults();
@@ -244,7 +243,7 @@ public partial class ExternalStickerPage : UserControl
         directory = null;
         sources = [];
         SetQQOptions();
-        await Execute(new($"{prefix}_discover", Value: folder), UiLanguage.T(wechat ? "正在查找微信缓存…" : "正在查找 QQ 缓存…"), LeavePolicy.CancelOnLeave, result =>
+        await Execute(new CacheCommand(Source, CacheOperation.Discover, folder), UiLanguage.T(wechat ? "正在查找微信缓存…" : "正在查找 QQ 缓存…"), LeavePolicy.CancelOnLeave, result =>
         {
             directory = result.Destination;
             sources = result.Sources ?? [];
@@ -282,29 +281,31 @@ public partial class ExternalStickerPage : UserControl
         Status.Text = directory;
     }
 
-    private LibraryCommand Request(string action, ExternalSticker[]? items = null) => telegram
-        ? new($"tg_{action}", Value: packName, Items: items, BotToken: token!.Password,
-            ApiProxy: apiProxy!.Text, NetworkProxy: networkProxy!.Text)
-        : new($"{prefix}_{action}", Value: directory, Items: items, Account: account?.Value, Kind: kind?.Value ?? "");
+    private TelegramCommand TelegramRequest(TelegramOperation operation, ExternalSticker[]? items = null) =>
+        new(operation, Pack: packName, Items: items, BotToken: token!.Password,
+            ApiProxy: apiProxy!.Text, NetworkProxy: networkProxy!.Text);
+
+    private CacheCommand CacheRequest(CacheOperation operation, ExternalSticker[]? items = null) =>
+        new(Source, operation, Folder: directory, Items: items, Account: account?.Value, Kind: kind?.Value ?? "");
 
     internal async Task Scan()
     {
         if (busy || left || telegram || kind is null || cleanup is not null) return;
         ClearResults();
-        await Execute(Request("scan"), UiLanguage.T(wechat ? "正在扫描微信缓存…" : "正在扫描 QQ 缓存…"), LeavePolicy.CancelOnLeave, SetResults);
+        await Execute(CacheRequest(CacheOperation.Scan), UiLanguage.T(wechat ? "正在扫描微信缓存…" : "正在扫描 QQ 缓存…"), LeavePolicy.CancelOnLeave, SetResults);
     }
 
     internal async Task Parse()
     {
         if (busy || left || !telegram) return;
         ClearResults();
-        await Execute(Request("parse") with { Value = sourceLink!.Text }, UiLanguage.T("正在解析贴纸包…"), LeavePolicy.CancelOnLeave, SetResults);
+        await Execute(TelegramRequest(TelegramOperation.Parse) with { Pack = sourceLink!.Text }, UiLanguage.T("正在解析贴纸包…"), LeavePolicy.CancelOnLeave, SetResults);
     }
 
     internal async Task TestConnection()
     {
         if (busy || left || !telegram) return;
-        await Execute(Request("test_connection"), UiLanguage.T("正在测试连通性…"), LeavePolicy.CancelOnLeave,
+        await Execute(TelegramRequest(TelegramOperation.TestConnection), UiLanguage.T("正在测试连通性…"), LeavePolicy.CancelOnLeave,
             _ => Status.Text = UiLanguage.T("Telegram 连接成功。"));
     }
 
@@ -382,7 +383,7 @@ public partial class ExternalStickerPage : UserControl
         bool overwrite = File.Exists(path);
         if (overwrite && !packagePrompts.ConfirmOverwrite(path)) return;
         bool exported = false;
-        await Execute(Request("single_package", stickers) with
+        await Execute(TelegramRequest(TelegramOperation.SinglePackage, stickers) with
         {
             PackageId = id, Destination = folder, SourceUrl = packUrl, OverwritePackage = overwrite
         }, UiLanguage.T("正在导出资源包…"), LeavePolicy.FinishBeforeLeaving, result =>
@@ -403,12 +404,12 @@ public partial class ExternalStickerPage : UserControl
         string? destination = null;
         if (!import && (destination = SelectOutputFolder()) is null) return;
         string? target = !import ? null : telegram ? $"TG_{packName}" : category?.Value;
-        var command = telegram
-            ? Request("download", items) with { Destination = destination, Kind = import ? "library" : "files",
+        LibraryCommand command = telegram
+            ? TelegramRequest(TelegramOperation.Download, items) with { Destination = destination, Kind = import ? "library" : "files",
                 OutputFormat = import ? "auto" : format!.Value, ZipOutput = !import && zip!.IsChecked == true }
             : import
-                ? Request("import") with { Category = target, Paths = items.Select(item => item.Id).ToArray() }
-                : Request("export", items) with { Destination = destination, OutputFormat = format?.Value };
+                ? CacheRequest(CacheOperation.Import) with { Category = target, SelectedIds = items.Select(item => item.Id).ToArray() }
+                : CacheRequest(CacheOperation.Export, items) with { Destination = destination, OutputFormat = format?.Value };
         bool exporting = !import && !telegram;
         var activity = import ? UiLanguage.T("正在导入…") : exporting ? UiLanguage.T("正在导出…") : UiLanguage.T("正在下载…");
         var policy = exporting ? LeavePolicy.CancelAndWait : LeavePolicy.FinishBeforeLeaving;
@@ -459,7 +460,8 @@ public partial class ExternalStickerPage : UserControl
             if (result.Error is { } error)
                 Status.Text = string.Join("\n", new[] { error }.Concat(result.Warnings ?? []));
             else complete(result);
-            RecordLog(activity, (command.Action is "tg_parse" or "qq_scan" or "wx_scan") && result.Error is null);
+            RecordLog(activity, result.Error is null && (command is TelegramCommand { Operation: TelegramOperation.Parse }
+                or CacheCommand { Operation: CacheOperation.Scan }));
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {

@@ -13,8 +13,8 @@ namespace SuzuEmojy.Windows;
 
 public partial class TelegramBatchPage : UserControl
 {
-    private readonly LibraryCommand requestTemplate;
-    private readonly Func<LibraryCommand, bool, CancellationToken, IProgress<LibraryProgress>?,
+    private readonly TelegramCommand requestTemplate;
+    private readonly Func<TelegramCommand, bool, CancellationToken, IProgress<LibraryProgress>?,
         Task<(LibraryResult Result, LibrarySnapshot? Snapshot)>> run;
     private readonly Action<LibrarySnapshot> accept;
     private readonly Action<string>? rememberFolder;
@@ -23,7 +23,7 @@ public partial class TelegramBatchPage : UserControl
     internal OperationScope PageWork => work;
     internal bool IsRunning => work.IsBusy;
 
-    internal TelegramBatchPage(LibraryCommand request, Func<LibraryCommand, bool, CancellationToken, IProgress<LibraryProgress>?,
+    internal TelegramBatchPage(TelegramCommand request, Func<TelegramCommand, bool, CancellationToken, IProgress<LibraryProgress>?,
         Task<(LibraryResult Result, LibrarySnapshot? Snapshot)>> run, Func<string, string?> chooseFolder,
         Action<LibrarySnapshot> accept, Action<string> showDetails, string? savedFolder = null, Action<string>? rememberFolder = null)
     {

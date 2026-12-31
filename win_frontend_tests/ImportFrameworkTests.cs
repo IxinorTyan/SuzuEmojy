@@ -37,7 +37,7 @@ internal static class ImportFrameworkTests
         heartbeat.Start();
         try
         {
-            var response = await commands.Run(new("wx_discover"), false);
+            var response = await commands.Run(new CacheCommand(CacheSource.WeChat, CacheOperation.Discover), false);
             Require(response.Result.Error is null && ticks >= 3, "Actual provider discovery blocked the UI.");
         }
         finally { heartbeat.Stop(); await commands.ReleaseWeChat(); }
@@ -71,11 +71,16 @@ internal static class ImportFrameworkTests
             try { await queued; throw new Exception("Queued command ignored cancellation."); }
             catch (OperationCanceledException) { }
             Require(!queuedRan, "Cancelled queued command executed.");
-            foreach (string prefix in new[] { "qq", "tg", "wx" })
+            foreach (var (tiles, detail) in new (LibraryCommand, LibraryCommand)[]
             {
-                var previews = LibraryCommandScheduler.Lane(new(prefix + "_previews"));
+                (new CacheCommand(CacheSource.Qq, CacheOperation.Previews), new CacheCommand(CacheSource.Qq, CacheOperation.Detail)),
+                (new CacheCommand(CacheSource.WeChat, CacheOperation.Previews), new CacheCommand(CacheSource.WeChat, CacheOperation.Detail)),
+                (new TelegramCommand(TelegramOperation.Previews), new TelegramCommand(TelegramOperation.Detail))
+            })
+            {
+                var previews = LibraryCommandScheduler.Lane(tiles);
                 Require(previews == CommandLane.Thumbnails &&
-                    LibraryCommandScheduler.Lane(new(prefix + "_detail")) == CommandLane.Inspector, "Provider bypassed shared lanes.");
+                    LibraryCommandScheduler.Lane(detail) == CommandLane.Inspector, "Provider bypassed shared lanes.");
                 Require(await scheduler.Run(previews, () => 3, CancellationToken.None) == 3,
                     "Preview was blocked behind a library write.");
             }
@@ -147,11 +152,17 @@ internal static class ImportFrameworkTests
             var page = new ExternalStickerPage(prefix == "tg", new FluentMenuPalette(fixture),
                 async (command, _, token, _) =>
                 {
-                    if (command.Action.EndsWith("_discover", StringComparison.Ordinal))
+                    Require(prefix switch
+                    {
+                        "qq" => command is CacheCommand { Source: CacheSource.Qq },
+                        "wx" => command is CacheCommand { Source: CacheSource.WeChat },
+                        _ => command is TelegramCommand
+                    }, "A media request was routed to the wrong provider.");
+                    if (command is CacheCommand { Operation: CacheOperation.Discover })
                         return (empty with { Sources = [new("fixture", [new("all", "all")])], Destination = Path.GetTempPath() }, null);
-                    if (command.Action.EndsWith("_scan", StringComparison.Ordinal) || command.Action == "tg_parse")
+                    if (command is CacheCommand { Operation: CacheOperation.Scan } or TelegramCommand { Operation: TelegramOperation.Parse })
                         return (empty with { Items = Enumerable.Range(0, 50).Select(i => new ExternalSticker("id_" + i, i, "fixture", Width: 80, Height: 80)).ToArray() }, null);
-                    if (command.Action.EndsWith("_previews", StringComparison.Ordinal))
+                    if (command is CacheCommand { Operation: CacheOperation.Previews } or TelegramCommand { Operation: TelegramOperation.Previews })
                     {
                         previewEntered++;
                         try { await Task.Delay(Timeout.Infinite, token); }

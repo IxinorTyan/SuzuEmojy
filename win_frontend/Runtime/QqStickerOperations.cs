@@ -12,20 +12,20 @@ internal static class QqStickerOperations
 {
     private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
 
-    internal static LibraryResult? Run(string data, LibraryCommand request, CancellationToken token,
+    internal static LibraryResult? Run(string data, CacheCommand request, CancellationToken token,
         IProgress<LibraryProgress>? progress, Action<string>? recycle = null)
     {
         try
         {
-            var (folder, kind) = QqCacheScanner.ResolveFolder(request, request.Action == "qq_recycle");
+            var (folder, kind) = QqCacheScanner.ResolveFolder(request, request.Operation == CacheOperation.Recycle);
             bool market = string.Equals(kind, "marketface", StringComparison.OrdinalIgnoreCase);
-            return request.Action switch
+            return request.Operation switch
             {
-                "qq_previews" => Preview(folder, kind, market, request.Items, false, token),
-                "qq_detail" => Preview(folder, kind, market, request.Items, true, token),
-                "qq_recycle" => Recycle(data, folder, kind, market, request.Items, token, progress, recycle ?? WindowsRecycleBin.Recycle),
-                "qq_export" => Export(data, folder, kind, market, request, token, progress),
-                "qq_import" => Import(data, folder, kind, market, request, token, progress),
+                CacheOperation.Previews => Preview(folder, kind, market, request.Items, false, token),
+                CacheOperation.Detail => Preview(folder, kind, market, request.Items, true, token),
+                CacheOperation.Recycle => Recycle(data, folder, kind, market, request.Items, token, progress, recycle ?? WindowsRecycleBin.Recycle),
+                CacheOperation.Export => Export(data, folder, kind, market, request, token, progress),
+                CacheOperation.Import => Import(data, folder, kind, market, request, token, progress),
                 _ => throw new ArgumentException("未知的 QQ 操作")
             };
         }
@@ -132,13 +132,13 @@ internal static class QqStickerOperations
         }
     }
 
-    private static LibraryResult? Export(string data, string folder, string kind, bool market, LibraryCommand request,
+    private static LibraryResult? Export(string data, string folder, string kind, bool market, CacheCommand request,
         CancellationToken token, IProgress<LibraryProgress>? progress)
     {
         if (string.IsNullOrEmpty(request.Destination)) return Empty with { Error = "请选择导出目录" };
         var target = RuntimePrimitives.ExistingPath(request.Destination!);
         if (!Directory.Exists(target) || RuntimePrimitives.IsWithin(Path.GetFullPath(data), target) ||
-            RuntimePrimitives.IsWithin(RuntimePrimitives.ExistingPath(request.Value!), target))
+            RuntimePrimitives.IsWithin(RuntimePrimitives.ExistingPath(request.Folder!), target))
             return Empty with { Error = "请选择图库和 QQ 缓存以外的目录" };
         if (Directory.Exists(data) && RuntimePrimitives.IsWithin(RuntimePrimitives.ExistingPath(data), target))
             return Empty with { Error = "请选择图库和 QQ 缓存以外的目录" };
@@ -201,7 +201,7 @@ internal static class QqStickerOperations
             Cancelled = completed < paths.Length ? 1 : 0 };
     }
 
-    private static LibraryResult? Import(string data, string folder, string kind, bool market, LibraryCommand request,
+    private static LibraryResult? Import(string data, string folder, string kind, bool market, CacheCommand request,
         CancellationToken token, IProgress<LibraryProgress>? progress)
     {
         var working = Path.Combine(Path.GetTempPath(), $"suzu-qq-{Guid.NewGuid():N}");
@@ -211,7 +211,7 @@ internal static class QqStickerOperations
         try
         {
             Directory.CreateDirectory(working);
-            foreach (var path in (request.Paths ?? []).Distinct(LibraryImagePaths.Comparer))
+            foreach (var path in (request.SelectedIds ?? []).Distinct(LibraryImagePaths.Comparer))
             {
                 token.ThrowIfCancellationRequested();
                 try

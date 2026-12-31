@@ -43,55 +43,56 @@ internal sealed class WeChatStickerOperations : IDisposable
     private string Working => working ??= Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
         "suzu-wechat-" + Guid.NewGuid().ToString("N"))).FullName;
 
-    internal LibraryResult Run(string data, LibraryCommand command, string? ffmpeg,
+    internal LibraryResult Run(string data, LibraryCommand request, string? ffmpeg,
         CancellationToken token, IProgress<LibraryProgress>? progress)
     {
         try
         {
-            if (command.Action == "wx_discover")
+            if (request is WeChatDropImport drop)
+                return ImportDrop(data, drop.Files, drop.Category, ffmpeg, token, progress);
+            var command = (CacheCommand)request;
+            if (command.Operation == CacheOperation.Discover)
             {
-                var accounts = discover(command.Value);
-                return Empty with { Destination = command.Value ?? (accounts.FirstOrDefault() is { } first
+                var accounts = discover(command.Folder);
+                return Empty with { Destination = command.Folder ?? (accounts.FirstOrDefault() is { } first
                         ? System.IO.Path.GetDirectoryName(first.Path) : null),
                     Sources = accounts.Select(account => new ExternalAccount(account.Name,
                         [new("all", "全部表情"), new("chat", "聊天表情"), new("personal", "个人表情"), new("store", "商店表情")])).ToArray() };
             }
-            if (command.Action is "wx_previews" or "wx_detail")
+            if (command.Operation is CacheOperation.Previews or CacheOperation.Detail)
             {
                 var previews = new List<ExternalPreview>();
-                foreach (var item in (command.Items ?? []).Take(command.Action == "wx_detail" ? 1 : 18))
+                foreach (var item in (command.Items ?? []).Take(command.Operation == CacheOperation.Detail ? 1 : 18))
                 {
                     token.ThrowIfCancellationRequested();
                     if (!assets.TryGetValue(item.Id, out var asset)) continue;
-                    string path = command.Action == "wx_detail" ? Materialize(asset, "auto", ffmpeg, token) : asset.Preview;
+                    string path = command.Operation == CacheOperation.Detail ? Materialize(asset, "auto", ffmpeg, token) : asset.Preview;
                     using var stream = File.OpenRead(path);
                     previews.Add(StickerPreviewMedia.Read(item.Id, stream, Path.GetExtension(path).TrimStart('.'),
-                        command.Action == "wx_detail", token));
+                        command.Operation == CacheOperation.Detail, token));
                 }
                 return Empty with { Previews = previews.ToArray() };
             }
-            if (command.Action == "wx_scan")
+            if (command.Operation == CacheOperation.Scan)
             {
-                var account = discover(command.Value).Single(a => a.Name == command.Account);
+                var account = discover(command.Folder).Single(a => a.Name == command.Account);
                 var (ids, warnings) = Scan(account, command.Kind, ffmpeg, token, progress);
                 return Empty with { Count = ids.Length, Failed = warnings.Length, Warnings = warnings,
                     Items = ids.Select((id, i) => Describe(assets[id], i)).ToArray() };
             }
-            if (command is WeChatDropImport drop)
-                return ImportDrop(data, drop.Files, drop.Category, ffmpeg, token, progress);
-            if (command.Action == "wx_import")
-                return Import(data, command.Paths ?? [], command.Category, ffmpeg, token, progress);
-            if (command.Action == "wx_export") return Export(data, command, ffmpeg, token, progress);
+            if (command.Operation == CacheOperation.Import)
+                return Import(data, command.SelectedIds ?? [], command.Category, ffmpeg, token, progress);
+            if (command.Operation == CacheOperation.Export) return Export(data, command, ffmpeg, token, progress);
             throw new ArgumentException("未知的微信操作");
         }
         catch (Exception error) when (MediaFailure(error)) { return Empty with { Error = error.Message }; }
     }
 
-    private LibraryResult Export(string data, LibraryCommand command, string? ffmpeg,
+    private LibraryResult Export(string data, CacheCommand command, string? ffmpeg,
         CancellationToken token, IProgress<LibraryProgress>? progress)
     {
         string destination = Path.GetFullPath(command.Destination!);
-        if (RuntimePrimitives.IsWithin(data, destination) || discover(command.Value)
+        if (RuntimePrimitives.IsWithin(data, destination) || discover(command.Folder)
             .Any(account => RuntimePrimitives.IsWithin(Path.GetDirectoryName(account.Path)!, destination)))
             throw new ArgumentException("请选择图库和微信数据目录以外的导出目录");
         Directory.CreateDirectory(destination);

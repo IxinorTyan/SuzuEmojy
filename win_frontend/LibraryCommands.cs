@@ -9,15 +9,26 @@ using System.Threading.Tasks;
 
 namespace SuzuEmojy.Windows;
 
-internal record LibraryCommand(string Action, string[]? Paths = null, string? Category = null,
-    string? Value = null, string? Destination = null,
-    int Limit = 30, string Kind = "all",
-    string? Account = null, ExternalSticker[]? Items = null, string? BotToken = null, string? ApiProxy = null,
-    string? OutputFormat = null, bool ZipOutput = false, string[]? Links = null, string? CancelFile = null,
-    string? PackageId = null, string? SourceUrl = null, bool OverwritePackage = false, string? NetworkProxy = null)
+internal abstract record LibraryCommand(string Action, string[]? Paths = null)
 {
     public sealed override string ToString() => Action;
 }
+
+internal sealed record AnimationPreview(string ImagePath, int Pixels) : LibraryCommand("preview_animation");
+internal sealed record WallpaperChange(string? Source) : LibraryCommand(Source is null ? "clear_wallpaper" : "set_wallpaper");
+
+internal enum CacheSource { Qq, WeChat }
+internal enum CacheOperation { Discover, Scan, Previews, Detail, Import, Export, Recycle }
+internal sealed record CacheCommand(CacheSource Source, CacheOperation Operation, string? Folder = null,
+    string? Account = null, string Kind = "all", ExternalSticker[]? Items = null, string[]? SelectedIds = null,
+    string? Category = null, string? Destination = null, string? OutputFormat = null) : LibraryCommand("cache");
+
+internal enum TelegramOperation { TestConnection, Parse, Previews, Detail, Download, SinglePackage, BatchPackage }
+internal sealed record TelegramCommand(TelegramOperation Operation, string? Pack = null,
+    string? BotToken = null, string? ApiProxy = null, string? NetworkProxy = null,
+    ExternalSticker[]? Items = null, string? Destination = null, string Kind = "all", string? OutputFormat = null,
+    bool ZipOutput = false, string[]? Links = null, string? PackageId = null, string? SourceUrl = null,
+    bool OverwritePackage = false) : LibraryCommand("telegram");
 
 internal sealed record MembershipEdit : LibraryCommand
 {
@@ -224,10 +235,10 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
                     cancellation, progress, Converter()) ?? Unavailable;
                 return (imported, reload && imported.Error is null ? await LibrarySnapshot.ReadAsync(data) : null);
             }
-            if (command.Action.StartsWith("wx_", StringComparison.Ordinal))
+            if (command is WeChatDropImport or CacheCommand { Source: CacheSource.WeChat })
             {
                 var wx = wechat.Run(data, command, Converter(), cancellation, progress);
-                return (wx, reload && (command is WeChatDropImport || command.Action == "wx_import") && wx.Error is null
+                return (wx, reload && (command is WeChatDropImport or CacheCommand { Operation: CacheOperation.Import }) && wx.Error is null
                     ? await LibrarySnapshot.ReadAsync(data) : null);
             }
             if (command is LinkImport link)
@@ -240,9 +251,9 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
                 var claimed = InboxLibraryImport.Run(data, inbox.Files, cancellation, progress, Converter()) ?? Unavailable;
                 return (claimed, reload && (claimed.Count > 0 || claimed.Skipped > 0) ? await LibrarySnapshot.ReadAsync(data) : null);
             }
-            if (command.Action.StartsWith("tg_", StringComparison.Ordinal))
+            if (command is TelegramCommand tg)
             {
-                var telegram = await TelegramStickerOperations.Run(repository, data, command, cancellation, progress) ?? Unavailable;
+                var telegram = await TelegramStickerOperations.Run(repository, data, tg, cancellation, progress) ?? Unavailable;
                 return (telegram, reload && telegram.LibraryChanged ? await LibrarySnapshot.ReadAsync(data) : null);
             }
             var outcome = WindowsLibraryRuntime.TryRun(data, command, cancellation, progress);

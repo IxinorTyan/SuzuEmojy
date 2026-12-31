@@ -141,8 +141,7 @@ public partial class MainWindow
     {
         // A slider may have just committed its latest value as the picker opened.
         while (savingSettings) await settingsSave;
-        var action = path is null ? "clear_wallpaper" : "set_wallpaper";
-        var result = await RunAction(new(action, Value: path), UiLanguage.T("背景图片"), inlineErrors: true);
+        var result = await RunAction(new WallpaperChange(path), UiLanguage.T("背景图片"), inlineErrors: true);
         if (result?.Error is { } error) ReportIssue(UiLanguage.T("背景图片"), error, MessageBoxImage.Warning, inline: true);
         return result is { Error: null };
     }

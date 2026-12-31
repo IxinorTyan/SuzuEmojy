@@ -38,39 +38,29 @@ internal static class WindowsLibraryRuntime
                 return new(ExchangeV1Split.TryRun(data, split.Archive, split.Folder, token, progress));
             case PackageImport import:
                 return new(ExchangeV1Import.TryRun(data, import.Archive, token, progress), CanReload: true);
-        }
-        switch (command.Action)
-        {
-            case "preview_animation":
+            case AnimationPreview preview:
                 var images = RuntimePrimitives.ExistingPath(Path.GetFullPath(Path.Combine(data, "images")));
-                var paths = LibraryImagePaths.Validate(images, command.Paths ?? [], token);
-                if (paths.Count != 1) throw new ArgumentException("动画预览需要一张图库图片");
+                var path = LibraryImagePaths.Validate(images, [preview.ImagePath], token)[0];
                 if (NativeWebp.Available)
                 {
-                    using var original = QqCacheScanner.Open(paths[0]);
+                    using var original = QqCacheScanner.Open(path);
                     if (NativeWebp.IsWebp(original))
                     {
-                        var frames = NativeWebp.Preview(NativeWebp.Read(original, token), command.Limit, token);
+                        var frames = NativeWebp.Preview(NativeWebp.Read(original, token), preview.Pixels, token);
                         return new(new(0, 0, 0, null, null, null, null,
                             Animation: frames is null ? null : new(null, 0, frames)));
                     }
                 }
-                return ApngDecoder.TryPreview(paths[0], command.Limit, token, out var animation)
+                return ApngDecoder.TryPreview(path, preview.Pixels, token, out var animation)
                     ? new(new(0, 0, 0, null, null, null, null, Animation: animation))
                     : default;
-            case "qq_discover":
-            case "qq_scan":
-                return new(QqCacheScanner.TryRun(command, token, progress));
-            case "qq_previews":
-            case "qq_detail":
-            case "qq_recycle":
-            case "qq_export":
-            case "qq_import":
-                var qq = QqStickerOperations.Run(data, command, token, progress);
-                return new(qq, CanReload: command.Action == "qq_import" && qq is { Error: null });
-            case "set_wallpaper":
-            case "clear_wallpaper":
-                var wallpaper = ManagedWallpaper.TryRun(data, command.Value, command.Action == "clear_wallpaper", token);
+            case CacheCommand { Source: CacheSource.Qq } cache:
+                if (cache.Operation is CacheOperation.Discover or CacheOperation.Scan)
+                    return new(QqCacheScanner.TryRun(cache, token, progress));
+                var qq = QqStickerOperations.Run(data, cache, token, progress);
+                return new(qq, CanReload: cache.Operation == CacheOperation.Import && qq is { Error: null });
+            case WallpaperChange change:
+                var wallpaper = ManagedWallpaper.TryRun(data, change.Source, token);
                 return new(wallpaper, CanReload: wallpaper is { Error: null });
             default:
                 return default;

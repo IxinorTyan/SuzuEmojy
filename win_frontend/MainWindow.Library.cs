@@ -151,7 +151,7 @@ public partial class MainWindow
                     ImagesResized?.Invoke();
                 }
                 string? arrival = optimistic is null && response.Result.Count > 0 ? (command as MembershipEdit)?.To : null;
-                AcceptSnapshot(snapshot, nextCategory, command.Action is "settings" or "set_wallpaper" or "clear_wallpaper",
+                AcceptSnapshot(snapshot, nextCategory, command is WallpaperChange,
                     preserveSelection: background || preserveGallery || reordering, orderAction: orderAction,
                     animateEdit: animateEdit, arrival: arrival);
             }

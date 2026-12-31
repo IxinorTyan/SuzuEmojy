@@ -13,7 +13,7 @@ internal static class ManagedWallpaper
     private static readonly LibraryResult Empty = new(0, 0, 0, null, null, null, null);
     private const int MaxEdge = 2560, MaxPixels = 4_000_000, MaxSourcePixels = 64_000_000;
 
-    internal static LibraryResult? TryRun(string data, string? path, bool clear, CancellationToken token)
+    internal static LibraryResult? TryRun(string data, string? path, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var root = Path.GetFullPath(data);
@@ -23,12 +23,12 @@ internal static class ManagedWallpaper
         try
         {
             RuntimePrimitives.EnsureNotReparse(folder);
-            if (clear)
+            if (path is null)
             {
                 if (Directory.Exists(folder)) File.Delete(target);
                 return Empty;
             }
-            if (path is null || !RuntimePrimitives.IsAbsolutePath(path) || !File.Exists(path))
+            if (!RuntimePrimitives.IsAbsolutePath(path) || !File.Exists(path))
                 return Empty with { Error = "请选择本地图片" };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)

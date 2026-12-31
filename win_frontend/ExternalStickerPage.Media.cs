@@ -130,7 +130,7 @@ public partial class ExternalStickerPage
                 if (batch.Length == 0) break;
                 int version = sourceVersion;
                 using var request = thumbnailReads.Begin();
-                var results = await ReadMedia(Request("previews", batch), request.Token);
+                var results = await ReadMedia(MediaRequest(batch, detail: false), request.Token);
                 if (!request.AcceptsResult || left || busy || mediaSuspended || version != sourceVersion) continue;
                 foreach (var item in batch)
                 {
@@ -204,7 +204,7 @@ public partial class ExternalStickerPage
                 queuedDetail = null;
                 int version = detailVersion;
                 using var request = detailReads.Begin();
-                var media = (await ReadMedia(Request("detail", [item]), request.Token)).FirstOrDefault(result => result.Id == item.Id);
+                var media = (await ReadMedia(MediaRequest([item], detail: true), request.Token)).FirstOrDefault(result => result.Id == item.Id);
                 if (!request.AcceptsResult)
                 {
                     if (version == detailVersion && inspected == item) queuedDetail = item;
@@ -226,6 +226,10 @@ public partial class ExternalStickerPage
         }
         finally { loadingDetail = false; }
     }
+
+    private LibraryCommand MediaRequest(ExternalSticker[] items, bool detail) => telegram
+        ? TelegramRequest(detail ? TelegramOperation.Detail : TelegramOperation.Previews, items)
+        : CacheRequest(detail ? CacheOperation.Detail : CacheOperation.Previews, items);
 
     private async Task<ExternalPreview[]> ReadMedia(LibraryCommand command, CancellationToken token = default)
     {

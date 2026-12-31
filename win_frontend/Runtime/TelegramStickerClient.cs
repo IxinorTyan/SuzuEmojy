@@ -40,7 +40,7 @@ internal sealed class TelegramStickerClient : IDisposable
         http = new(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
-    internal static TelegramStickerClient? Create(LibraryCommand request, out string? error, HttpMessageHandler? handler = null,
+    internal static TelegramStickerClient? Create(TelegramCommand request, out string? error, HttpMessageHandler? handler = null,
         Func<string, string?>? readDefaults = null)
     {
         var (token, proxy) = TelegramConnectionDefaults.Resolve(request, readDefaults ?? Environment.GetEnvironmentVariable);

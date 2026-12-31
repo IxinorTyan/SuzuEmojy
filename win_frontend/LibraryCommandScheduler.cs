@@ -15,9 +15,11 @@ internal sealed class LibraryCommandScheduler
     internal static CommandLane Lane(LibraryCommand command) => command switch
     {
         ImportIndexWarmup => CommandLane.ImportIndex,
-        { Action: "qq_previews" or "tg_previews" or "wx_previews" } => CommandLane.Thumbnails,
-        { Action: "qq_detail" or "tg_detail" or "wx_detail" } => CommandLane.Inspector,
-        { Action: "preview_animation" } => CommandLane.Animation,
+        CacheCommand { Operation: CacheOperation.Previews } or
+            TelegramCommand { Operation: TelegramOperation.Previews } => CommandLane.Thumbnails,
+        CacheCommand { Operation: CacheOperation.Detail } or
+            TelegramCommand { Operation: TelegramOperation.Detail } => CommandLane.Inspector,
+        AnimationPreview => CommandLane.Animation,
         _ => CommandLane.Library
     };
 

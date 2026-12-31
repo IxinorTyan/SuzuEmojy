@@ -22,7 +22,7 @@ internal static class NativeApngTests
         var input = Convert.FromBase64String(Fixture);
         File.WriteAllBytes(path, input);
         var commands = new LibraryCommands(Path.Combine(data, "no-backend"), data);
-        var result = await commands.Run(new("preview_animation", Paths: [path], Limit: 80), reload: false);
+        var result = await commands.Run(new AnimationPreview(path, 80), reload: false);
         var apng = result.Result.Animation!;
         var player = apng.Native!;
         uint clear = 0, blue = 0xa00028c8, over = 0xe8a64922, green = 0xff00ff00;
@@ -46,7 +46,7 @@ internal static class NativeApngTests
                 string.Join(" ", actual.Select(value => value.ToString("X8"))));
             Require(player.Advance(), "Infinite animation ended prematurely.");
         }
-        var small = await commands.Run(new("preview_animation", Paths: [path], Limit: 2), reload: false);
+        var small = await commands.Run(new AnimationPreview(path, 2), reload: false);
         Require(((BitmapSource)small.Result.Animation!.Native!.Current).PixelWidth == 2,
             "The retained APNG preview was not bounded by the requested resolution.");
         Require(File.ReadAllBytes(path).SequenceEqual(input), "The APNG original changed during preview.");
@@ -55,7 +55,7 @@ internal static class NativeApngTests
         // Break the final CRC; no partial result should be published.
         input[^1] ^= 1;
         File.WriteAllBytes(path, input);
-        try { await commands.Run(new("preview_animation", Paths: [path]), reload: false); }
+        try { await commands.Run(new AnimationPreview(path, 30), reload: false); }
         catch (InvalidDataException) { return; }
         throw new InvalidOperationException("Corrupt APNG produced a valid preview.");
     }
