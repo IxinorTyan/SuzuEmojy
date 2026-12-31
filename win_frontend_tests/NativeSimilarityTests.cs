@@ -71,6 +71,7 @@ internal static class NativeSimilarityTests
         LibrarySimilarity.Feature Item(string name, long hash) => new(name, 1, 2, 1, 1, [hash], 0);
         Require(LibrarySimilarity.Group([Item("A", 0), Item("B", 1), Item("C", 3)], 1, token)
             .Single().Select(item => item.Path).SequenceEqual(new[] { "A", "B" }), "Similarity is not a transitive group.");
+        CheckAnimatedThresholds();
         await CheckWarmIndexAndScope(output);
         if (legacy is not null)
         {
@@ -81,6 +82,29 @@ internal static class NativeSimilarityTests
             using var json = JsonDocument.Parse(result);
             Require(json.RootElement.GetProperty("similarity_groups").GetArrayLength() == 1 &&
                 json.RootElement.GetProperty("failed").GetInt32() == 0, "Legacy similarity was unable to consume native cache records.");
+        }
+    }
+
+    private static void CheckAnimatedThresholds()
+    {
+        static LibrarySimilarity.Feature Gif(string name, long[] hashes) => new(name, 1, 2, 1, 1, hashes, 800);
+        var anchor = Gif("A", new long[8]);
+        long mask = 0;
+        for (int threshold = 0; threshold <= 16; threshold++)
+        {
+            // Spread differences across bytes, including the highest bit of a v1 feature.
+            long over = mask | (1L << (62 - 3 * threshold));
+            for (int sample = 0; sample < 8; sample++)
+            {
+                var oneMiss = Enumerable.Repeat(mask, 8).ToArray();
+                oneMiss[sample] = over;
+                var twoMisses = oneMiss.ToArray();
+                twoMisses[(sample + 1) % 8] = over;
+                var groups = LibrarySimilarity.Group([Gif("C", twoMisses), anchor, Gif("B", oneMiss)], threshold, CancellationToken.None);
+                Require(groups is [[{ Path: "A" }, { Path: "B" }]],
+                    $"Expected exactly seven matching samples at threshold {threshold}, miss at {sample}.");
+            }
+            mask = over;
         }
     }
 

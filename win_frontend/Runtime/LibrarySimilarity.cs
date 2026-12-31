@@ -272,16 +272,22 @@ internal static class LibrarySimilarity
     {
         int misses = 0;
         for (int i = 0; i < 8; i++)
-            if (Distance(a[i], b[i]) > threshold && ++misses > 1) return false;
+            if (a[i] != b[i] && Distance(a[i], b[i]) > threshold && ++misses > 1) return false;
         return true;
     }
 
     private static int Distance(long a, long b)
     {
-        ulong remaining = (ulong)(a ^ b);
-        int count = 0;
-        while (remaining != 0) { remaining &= remaining - 1; count++; }
-        return count;
+        ulong bits = (ulong)(a ^ b);
+#if NETFRAMEWORK
+        // Parallel bit count: sum pairs, nibbles, then bytes on runtimes without PopCount.
+        bits -= (bits >> 1) & 0x5555555555555555UL;
+        bits = (bits & 0x3333333333333333UL) + ((bits >> 2) & 0x3333333333333333UL);
+        bits = (bits + (bits >> 4)) & 0x0F0F0F0F0F0F0F0FUL;
+        return (int)(unchecked(bits * 0x0101010101010101UL) >> 56);
+#else
+        return System.Numerics.BitOperations.PopCount(bits);
+#endif
     }
 
     private sealed class Node(long value, int index)
