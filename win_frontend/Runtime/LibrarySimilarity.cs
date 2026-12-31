@@ -33,10 +33,7 @@ internal static class LibrarySimilarity
     private static SimilarityResult Scan(string data, SimilarityScan? match, CancellationToken token,
         IProgress<LibraryProgress>? progress)
     {
-        var snapshot = LibrarySnapshotReader.Read(data, token);
-        var scope = match?.Scope;
-        var paths = snapshot.Images.Where(item => string.IsNullOrEmpty(scope) || item.Categories.Contains(scope!))
-            .Select(item => item.Path).Distinct(StringComparer.Ordinal).OrderBy(path => path, Scalar).ToArray();
+        var paths = ScanPaths(data, match?.Scope, token);
         if (paths.Length == 0) return new([]) { Warnings = [] };
         var cache = Path.Combine(Path.GetFullPath(data), "cache");
         RuntimePrimitives.EnsureNotReparse(cache);
@@ -45,8 +42,8 @@ internal static class LibrarySimilarity
         RuntimePrimitives.EnsureNotReparse(dbPath);
         using var db = WindowsSqlite.OpenForWrite(dbPath);
         db.Execute("CREATE TABLE IF NOT EXISTS similarity_v1 (path TEXT PRIMARY KEY, payload TEXT)", token);
-        var saved = db.Read("SELECT path, payload FROM similarity_v1", 2, token).Where(row => row[0] is not null)
-            .ToDictionary(row => row[0]!, row => row[1], StringComparer.Ordinal);
+        const int readBatch = 256;
+        var saved = new Dictionary<string, string?>(StringComparer.Ordinal);
         var features = new List<Feature>(match is null ? 0 : paths.Length);
         var pending = new List<Feature>(32);
         var warnings = new List<string>();
@@ -54,6 +51,15 @@ internal static class LibrarySimilarity
         for (int i = 0; i < paths.Length; i++)
         {
             token.ThrowIfCancellationRequested();
+            if (i % readBatch == 0)
+            {
+                var batch = new string[Math.Min(readBatch, paths.Length - i)];
+                Array.Copy(paths, i, batch, 0, batch.Length);
+                var slots = string.Join(",", Enumerable.Repeat("?", batch.Length));
+                saved.Clear();
+                foreach (var row in db.Read($"SELECT path, payload FROM similarity_v1 WHERE path IN ({slots})", 2, token, batch))
+                    saved.Add(row[0]!, row[1]);
+            }
             string path = paths[i];
             try
             {
@@ -91,6 +97,25 @@ internal static class LibrarySimilarity
             db.Execute("COMMIT", token);
             pending.Clear();
         }
+    }
+
+    private static string[] ScanPaths(string data, string? scope, CancellationToken token)
+    {
+        var root = Path.GetFullPath(data);
+        if (Directory.Exists(root)) root = RuntimePrimitives.ExistingPath(root);
+        var files = LibrarySnapshotReader.ImageFiles(root, token);
+        if (!string.IsNullOrEmpty(scope))
+        {
+            if (LibrarySnapshotReader.Reserved(scope!)) return [];
+            var groups = new List<(string Name, string? Icon, List<string> Members)>();
+            LibrarySnapshotReader.ReadCategories(root, new(), groups, token);
+            var members = groups.Where(group => group.Name == scope).SelectMany(group => group.Members)
+                .ToHashSet(LibraryImagePaths.Comparer);
+            files.RemoveAll(file => !members.Contains(file.Name));
+        }
+        // ImageFiles uses descending scalar order; scan and report in ascending order.
+        files.Reverse();
+        return files.Select(file => file.Path).ToArray();
     }
 
     private static Feature Extract(string path, FileStream input, long size, long modified, CancellationToken token)

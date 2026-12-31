@@ -138,7 +138,7 @@ QQ 扫描结果的「导入到」旁可以新建并选中图库分组，不改�
 - `LibrarySnapshotReader` 只读打开 SQLite，保留旧 JSON 兼容读取。`LibraryCommands` 的所有入口共用 `LibraryCommandScheduler`：命令包括异步方法首个等待前的同步部分都从后台线程开始；图库写入、缩略图、大图、动画、导入索引预热分为五条各自串行的通道。排队等待支持取消，释放微信运行期资源前等待全部通道结束。微信发布不可变资源记录，缓存转换按资源串行，不把独立预览重新塞入写入队列。原生模块直接接收取消信号并在安全边界结束，已提交的 `similarity-v1.db` 继续可用。
 - `LibraryCommand` 是抽象基类。动画预览用 `AnimationPreview` 指定图库路径和像素尺寸，`WallpaperChange` 传入本地图片路径或用 null 清除背景。QQ 和微信缓存用 `CacheCommand` 区分来源和操作，Telegram 连接、下载和打包参数只属于 `TelegramCommand`。调度器按类型及操作选择预览通道，不解析动作前缀。
 - `LibraryResult` 只保留计数、目标路径、警告、错误、取消数和图库变更状态。目录导入在写入结果上附加扫描统计，部分完成时仍返回已提交的数量和警告。最近记录、查重、动画、来源发现、贴纸列表与预览、回收和批量打包各自返回专用结果。Telegram 包信息随贴纸列表一起返回。
-- `RecentUse` 记录单张图片及历史上限，翻新期间发送的旧路径在写入前映射到新文件名。`SimilarityScan` 指定分组、静图或动图筛选和匹配阈值；启动维护和手动维护只更新特征缓存，不收集全库特征做匹配。`ImportIndexWarmup` 仍在独立通道运行。
+- `RecentUse` 记录单张图片及历史上限，翻新期间发送的旧路径在写入前映射到新文件名。`SimilarityScan` 指定分组、静图或动图筛选和匹配阈值；查重按文件名顺序扫描原图，仅在指定分组时读取归类关系，不构建完整图库快照。按扫描路径每批最多读取 256 条已有特征，未命中的特征仍每 32 条提交一次，末批不足 32 条也会提交。启动维护和手动维护只更新特征缓存，不收集全库特征做匹配。`ImportIndexWarmup` 仍在独立通道运行。
 - `CategoryRemoval` 和 `BatchCategoryRemoval` 只删除分组及归类关系。只有单组删除勾选同时删除图片时才用 `ImageDeletion.WithCategory`，其他分组仍在使用的图片会保留。图库和去重页删除指定图片共用 `ImageDeletion.Selected`。手动缩放用 `ImageResize` 明确传入图片和最长边。
 - `ClipboardImageSource` 解析剪贴板和拖拽数据；`LinkedImageImport` 限制下载协议与响应大小。`ImportQueue` 统一调度手动导入，只接受 `ImageImport`、`LinkImport` 和 `WeChatDropImport`，入队时确定分组和批量状态；公共 `RunImport` 和 `ShowImportResult` 负责进度与结果反馈，不按来源静默。`InboxLibraryImport` 复查并暂存收件箱文件。普通文件、目录、链接、收件箱以及 QQ／TG／微信的图片最终共用 `LocalImageImport` 清洗、转码与 `LibraryResourceIngest` 入库查重。发送缓存回收匹配也在公共入库层完成，不另设微信专用哈希或修改旧图库身份。
 - `PackageImport` 和 `PackageExport` 共用于手动 ZIP 和局域网单向收发。整库导出时 `Selection` 为 null；分别导出用 `CategoryPackageExport` 指定目录和分组，分卷用 `PackageSplit` 指定源包和目录。`FileExport` 只复制原图，不依赖索引恢复。

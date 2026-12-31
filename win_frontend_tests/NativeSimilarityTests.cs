@@ -87,21 +87,40 @@ internal static class NativeSimilarityTests
     private static async Task CheckWarmIndexAndScope(string output)
     {
         var fixture = Path.Combine(output, $"similarity-scope-{Guid.NewGuid():N}");
-        NativeGalleryFixture.Create(fixture, 33, dark: false);
+        NativeGalleryFixture.Create(fixture, 261, dark: false);
         var data = Path.Combine(fixture, "data");
         var warm = LibrarySimilarity.WarmIndex(data, CancellationToken.None);
-        using (var db = WindowsSqlite.OpenIfPresent(Path.Combine(data, "cache", "similarity-v1.db"))!)
+        var token = CancellationToken.None;
+        using (var db = WindowsSqlite.OpenForWrite(Path.Combine(data, "cache", "similarity-v1.db")))
+        {
             Require(warm is { Failed: 0, Groups: [] } &&
-                db.Read("SELECT COUNT(*) FROM similarity_v1", 1, CancellationToken.None).Single()[0] == "33",
+                db.Read("SELECT COUNT(*) FROM similarity_v1", 1, token).Single()[0] == "261",
                 "Index-only maintenance must persist the final partial batch without grouping duplicates.");
+            db.Execute("CREATE TRIGGER reject_rewrite BEFORE INSERT ON similarity_v1 " +
+                "BEGIN SELECT RAISE(ABORT, 'Unexpected cache miss'); END", token);
+        }
+        var all = LibrarySimilarity.Run(data, new SimilarityScan(Filter: SimilarityKind.Animated, Threshold: 0), token, null);
+        Require(all is { Failed: 0, Groups: [{ Length: 53 }] },
+            "A warm scan must reuse cached features across batches and group matching GIFs together.");
 
         var commands = new LibraryCommands(fixture, data);
         var animated = await commands.Run(new SimilarityScan("收藏", SimilarityKind.Animated, 0), false);
-        Require(animated.Result is SimilarityResult { Groups: [[var first, var second, var third]] } &&
-            new[] { first, second, third }.Select(item => Path.GetFileName(item.Path)).SequenceEqual(["0000.gif", "0015.gif", "0030.gif"]),
+        Require(animated.Result is SimilarityResult { Groups: [var matches] } &&
+            matches.Select(item => Path.GetFileName(item.Path)).SequenceEqual(Enumerable.Range(0, 18).Select(i => $"{15 * i:D4}.gif")),
             "A warm scan must apply both the selected category and animated-only filter.");
         var still = await commands.Run(new SimilarityScan("动图", SimilarityKind.Static), false);
         Require(still.Result is SimilarityResult { Groups: [] }, "A static-only scan must exclude animated matches.");
+
+        using (var db = WindowsSqlite.OpenForWrite(Path.Combine(data, "categories.db")))
+        {
+            db.Execute("CREATE TABLE categories(id INTEGER, name TEXT, icon_path TEXT, sort_order INTEGER)", token);
+            db.Execute("CREATE TABLE category_images(category_name TEXT, image_path TEXT)", token);
+            db.Execute("INSERT INTO categories VALUES(1, '收藏', NULL, 0)", token);
+            db.Execute("INSERT INTO category_images VALUES('收藏', 'old/0255.GIF'), ('收藏', '0005.gif'), ('收藏', '0005.GIF')", token);
+        }
+        var scoped = LibrarySimilarity.Run(data, new SimilarityScan("收藏"), token, null);
+        Require(scoped.Groups.Single().Select(item => Path.GetFileName(item.Path)).SequenceEqual(["0005.gif", "0255.gif"]),
+            "SQLite membership must override JSON, resolve old paths and deduplicate names in scan order.");
     }
 
     private static void Require(bool valid, string message)
