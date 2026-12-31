@@ -73,6 +73,7 @@ internal static class NativeSimilarityTests
             .Single().Select(item => item.Path).SequenceEqual(new[] { "A", "B" }), "Similarity is not a transitive group.");
         CheckAnimatedThresholds();
         await CheckWarmIndexAndScope(output);
+        CheckRematch(root);
         if (legacy is not null)
         {
             // Existing Python still consumes the same cache data; independent
@@ -83,6 +84,34 @@ internal static class NativeSimilarityTests
             Require(json.RootElement.GetProperty("similarity_groups").GetArrayLength() == 1 &&
                 json.RootElement.GetProperty("failed").GetInt32() == 0, "Legacy similarity was unable to consume native cache records.");
         }
+    }
+
+    private static void CheckRematch(string root)
+    {
+        var token = CancellationToken.None;
+        var scan = new SimilarityScan(Threshold: 0);
+        var first = LibrarySimilarity.Run(root, scan, token, null);
+        var rematch = scan with { Previous = first.Features, Threshold = 1 };
+        var repeat = LibrarySimilarity.Run(root, rematch with { Threshold = 5 }, token, null);
+        Require(first.Features is not null && ReferenceEquals(first.Features, repeat.Features) &&
+            repeat.Groups.Single().Select(item => Path.GetFileName(item.Path)).SequenceEqual(["0-copy.png", "0.png", "4.png"]),
+            "Raising the threshold must include a previously ungrouped image without rescanning.");
+
+        var copy = Path.Combine(root, "images", "0-copy.png");
+        File.Copy(Path.Combine(root, "images", "1.png"), copy, overwrite: true);
+        var changed = LibrarySimilarity.Run(root, rematch, token, null);
+        Require(changed.Groups.Single().Select(image => Path.GetFileName(image.Path)).SequenceEqual(["0-copy.png", "1.png"]),
+            "Replacing an original must invalidate the previous candidates, including singletons.");
+        File.Delete(copy);
+        var removed = LibrarySimilarity.Run(root, rematch with { Previous = changed.Features }, token, null);
+        Require(removed.Groups.Length == 0, "A removed copy must disappear on rematch.");
+        File.WriteAllText(copy, "broken");
+        var broken = LibrarySimilarity.Run(root, rematch with { Previous = removed.Features }, token, null);
+        Require(broken is { Failed: 1, Warnings.Length: 1 }, "New unreadable files must be reported on rematch.");
+        File.Copy(Path.Combine(root, "images", "0.png"), copy, overwrite: true);
+        var restored = LibrarySimilarity.Run(root, rematch with { Previous = broken.Features }, token, null);
+        Require(restored.Failed == 0 && restored.Groups.Single().SequenceEqual(first.Groups.Single()),
+            "Rematching must retry failed files and restore their groups.");
     }
 
     private static void CheckAnimatedThresholds()
@@ -142,7 +171,7 @@ internal static class NativeSimilarityTests
             db.Execute("INSERT INTO categories VALUES(1, '收藏', NULL, 0)", token);
             db.Execute("INSERT INTO category_images VALUES('收藏', 'old/0255.GIF'), ('收藏', '0005.gif'), ('收藏', '0005.GIF')", token);
         }
-        var scoped = LibrarySimilarity.Run(data, new SimilarityScan("收藏"), token, null);
+        var scoped = LibrarySimilarity.Run(data, new SimilarityScan("收藏") { Previous = ((SimilarityResult)animated.Result).Features }, token, null);
         Require(scoped.Groups.Single().Select(item => Path.GetFileName(item.Path)).SequenceEqual(["0005.gif", "0255.gif"]),
             "SQLite membership must override JSON, resolve old paths and deduplicate names in scan order.");
     }

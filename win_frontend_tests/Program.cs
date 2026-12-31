@@ -1687,9 +1687,16 @@ internal static class Program
             Require(Card(page, "motion-0.gif")?.Mark.IsChecked == false && page.ResultScroll.VerticalOffset > 0,
                 "Clearing selection must not reset the scroll position.");
             Card(page, "motion-0.gif")!.Mark.IsChecked = true;
+            var featureCache = Path.Combine(data, "cache", "similarity-v1.db");
+            File.Move(featureCache, featureCache + ".saved");
             page.Threshold.Value = 5;
             await Until(() => !page.IsScanning && !page.DeleteSelection.IsEnabled && page.Status.Text.StartsWith("扫描完成"));
             await Until(() => page.ThresholdValue.Text == "5" && page.ResultScroll.VerticalOffset == 0);
+            Require(!File.Exists(featureCache) && page.Status.Text.Contains("2 组"),
+                "Adjusting the threshold must regroup unchanged originals without reopening the feature database.");
+            await page.ScanResults(rematching: false);
+            Require(File.Exists(featureCache) && page.Status.Text.Contains("2 组"),
+                "Explicit rescan must still rebuild a missing feature database.");
 
             page.ResultScroll.ScrollToBottom();
             await Until(() => Card(page, "motion-0.gif") is not null);

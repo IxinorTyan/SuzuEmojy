@@ -33,7 +33,10 @@ internal static class LibrarySimilarity
     private static SimilarityResult Scan(string data, SimilarityScan? match, CancellationToken token,
         IProgress<LibraryProgress>? progress)
     {
-        var paths = ScanPaths(data, match?.Scope, token);
+        var files = ScanFiles(data, match?.Scope, token);
+        if (match?.Previous is { } previous && Current(files, previous))
+            return Match(previous, match, token, progress);
+        var paths = files.Select(file => file.FullName).OrderBy(path => path, Scalar).ToArray();
         if (paths.Length == 0) return new([]) { Warnings = [] };
         var cache = Path.Combine(Path.GetFullPath(data), "cache");
         RuntimePrimitives.EnsureNotReparse(cache);
@@ -44,7 +47,7 @@ internal static class LibrarySimilarity
         db.Execute("CREATE TABLE IF NOT EXISTS similarity_v1 (path TEXT PRIMARY KEY, payload TEXT)", token);
         const int readBatch = 256;
         var saved = new Dictionary<string, string?>(StringComparer.Ordinal);
-        var features = new List<Feature>(match is null ? 0 : paths.Length);
+        var features = new Dictionary<string, Feature>(match is null ? 0 : paths.Length, StringComparer.Ordinal);
         var pending = new List<Feature>(32);
         var warnings = new List<string>();
         int failed = 0;
@@ -72,8 +75,7 @@ internal static class LibrarySimilarity
                     feature = Extract(path, input, length, modified, token);
                     pending.Add(feature);
                 }
-                if (match is not null && (match.Filter == SimilarityKind.All || feature.Animated == (match.Filter == SimilarityKind.Animated)))
-                    features.Add(feature);
+                if (match is not null) features.Add(feature.Path, feature);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or
                 NotSupportedException or COMException or OverflowException or ArgumentException or InvalidOperationException)
@@ -85,8 +87,8 @@ internal static class LibrarySimilarity
             progress?.Report(new("scan", i + 1, paths.Length, null));
         }
         Flush();
-        return new(match is null ? [] : Group(features, match.Threshold, token, progress))
-            { Failed = failed, Warnings = warnings.ToArray() };
+        var result = match is null ? new SimilarityResult([]) : Match(features, match, token, progress);
+        return result with { Failed = failed, Warnings = warnings.ToArray() };
 
         void Flush()
         {
@@ -99,23 +101,40 @@ internal static class LibrarySimilarity
         }
     }
 
-    private static string[] ScanPaths(string data, string? scope, CancellationToken token)
+    private static SimilarityResult Match(IReadOnlyDictionary<string, Feature> features, SimilarityScan request,
+        CancellationToken token, IProgress<LibraryProgress>? progress)
+    {
+        var selected = features.Values.Where(feature => request.Filter == SimilarityKind.All ||
+            feature.Animated == (request.Filter == SimilarityKind.Animated)).ToArray();
+        return new(Group(selected, request.Threshold, token, progress)) { Features = features };
+    }
+
+    private static bool Current(IEnumerable<FileInfo> files, IReadOnlyDictionary<string, Feature> previous)
+    {
+        // Directory enumeration already supplies the size and write time used by the v1 cache.
+        int count = 0;
+        foreach (var file in files)
+        {
+            if (!previous.TryGetValue(file.FullName, out var feature) || (file.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                feature.Size != file.Length || feature.MtimeNs / 100 != file.LastWriteTimeUtc.Ticks - RuntimePrimitives.UnixEpoch.Ticks)
+                return false;
+            count++;
+        }
+        return count == previous.Count;
+    }
+
+    private static IEnumerable<FileInfo> ScanFiles(string data, string? scope, CancellationToken token)
     {
         var root = Path.GetFullPath(data);
         if (Directory.Exists(root)) root = RuntimePrimitives.ExistingPath(root);
-        var files = LibrarySnapshotReader.ImageFiles(root, token);
-        if (!string.IsNullOrEmpty(scope))
-        {
-            if (LibrarySnapshotReader.Reserved(scope!)) return [];
-            var groups = new List<(string Name, string? Icon, List<string> Members)>();
-            LibrarySnapshotReader.ReadCategories(root, new(), groups, token);
-            var members = groups.Where(group => group.Name == scope).SelectMany(group => group.Members)
-                .ToHashSet(LibraryImagePaths.Comparer);
-            files.RemoveAll(file => !members.Contains(file.Name));
-        }
-        // ImageFiles uses descending scalar order; scan and report in ascending order.
-        files.Reverse();
-        return files.Select(file => file.Path).ToArray();
+        var files = LibrarySnapshotReader.EnumerateImages(root, token);
+        if (string.IsNullOrEmpty(scope)) return files;
+        if (LibrarySnapshotReader.Reserved(scope!)) return [];
+        var groups = new List<(string Name, string? Icon, List<string> Members)>();
+        LibrarySnapshotReader.ReadCategories(root, new(), groups, token);
+        var members = groups.Where(group => group.Name == scope).SelectMany(group => group.Members)
+            .ToHashSet(LibraryImagePaths.Comparer);
+        return files.Where(file => members.Contains(file.Name));
     }
 
     private static Feature Extract(string path, FileStream input, long size, long modified, CancellationToken token)

@@ -67,18 +67,20 @@ internal static class LibrarySnapshotReader
             stickers.ToArray(), ReadRecent(root, byName, token), ReadWallpaper(root));
     }
 
-    internal static List<(string Path, string Name)> ImageFiles(string root, CancellationToken token)
+    internal static IEnumerable<FileInfo> EnumerateImages(string root, CancellationToken token)
     {
         var directory = Path.Combine(root, "images");
-        var paths = new List<(string Path, string Name)>();
-        if (Directory.Exists(directory))
+        if (!Directory.Exists(directory)) yield break;
+        foreach (var file in new DirectoryInfo(directory).EnumerateFiles())
         {
-            foreach (var file in new DirectoryInfo(directory).EnumerateFiles())
-            {
-                token.ThrowIfCancellationRequested();
-                if (IsStoredImage(file)) paths.Add((file.FullName, file.Name));
-            }
+            token.ThrowIfCancellationRequested();
+            if (IsStoredImage(file)) yield return file;
         }
+    }
+
+    internal static List<(string Path, string Name)> ImageFiles(string root, CancellationToken token)
+    {
+        var paths = EnumerateImages(root, token).Select(file => (Path: file.FullName, file.Name)).ToList();
         paths.Sort((a, b) => CompareNames(b.Name, a.Name));
         return paths;
     }

@@ -35,6 +35,7 @@ public partial class SimilarityPage : UserControl
     private SimilarityImage[][] groups = [];
     private Entry[] entries = [];
     private int pictureIndex;
+    private IReadOnlyDictionary<string, LibrarySimilarity.Feature>? features;
     private bool hasScanned, left, settingMark;
     internal bool IsDeleting => work.BlocksLeave;
     internal bool IsScanning => work.IsBusy && !work.BlocksLeave;
@@ -121,6 +122,7 @@ public partial class SimilarityPage : UserControl
     internal void Leave()
     {
         left = true;
+        features = null;
         rematch.Stop();
         CancelThumbnails();
         masonry.Dispose();
@@ -131,6 +133,7 @@ public partial class SimilarityPage : UserControl
     {
         rematch.Stop();
         hasScanned = false;
+        features = null;
         Scan.Content = UiLanguage.T("开始扫描");
         Status.ToolTip = null;
         Status.Text = UiLanguage.T("范围已变更，请点击开始扫描。");
@@ -150,6 +153,8 @@ public partial class SimilarityPage : UserControl
         rematch.Stop();
         if (Busy || left || Confirming || Reviewing || (rematching && !hasScanned)) return;
         using var operation = work.Begin(LeavePolicy.CancelOnLeave);
+        var previous = rematching ? features : null;
+        features = null;
         hasScanned = false;
         selected.Clear();
         Status.ToolTip = null;
@@ -164,12 +169,14 @@ public partial class SimilarityPage : UserControl
                 "static" => SimilarityKind.Static,
                 _ => SimilarityKind.All
             };
-            var response = await commands.Run(new SimilarityScan(scope.Value, filter, (int)Threshold.Value),
+            var response = await commands.Run(new SimilarityScan(scope.Value, filter, (int)Threshold.Value) { Previous = previous },
                 reload: false, cancellation: operation.Token, progress: operation.Progress(SetProgress));
             operation.Token.ThrowIfCancellationRequested();
             if (left) return;
             var result = response.Result;
-            ReplaceGroups(result is SimilarityResult scan ? scan.Groups : []);
+            var scan = result as SimilarityResult;
+            features = scan?.Features;
+            ReplaceGroups(scan?.Groups ?? []);
             hasScanned = true;
             Scan.Content = UiLanguage.T("重新扫描");
             Status.Text = UiLanguage.F("扫描完成：{0} 组疑似相似图片 · {1} 张图片", groups.Length, entries.Length)
@@ -252,6 +259,7 @@ public partial class SimilarityPage : UserControl
         Progress.Begin("", "");
         Status.ToolTip = null;
         Status.Text = UiLanguage.T("正在删除所选图片…");
+        features = null;
         bool refreshMatches = false;
         try
         {

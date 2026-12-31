@@ -89,7 +89,10 @@ internal sealed record RecentUse : LibraryCommand
 
 internal enum SimilarityKind { All, Static, Animated }
 internal sealed record SimilarityScan(string? Scope = null, SimilarityKind Filter = SimilarityKind.All, int Threshold = 6)
-    : LibraryCommand("similarity");
+    : LibraryCommand("similarity")
+{
+    internal IReadOnlyDictionary<string, LibrarySimilarity.Feature>? Previous { get; init; }
+}
 
 internal sealed record StartupMaintenance() : LibraryCommand("startup_maintenance");
 internal sealed record ManualMaintenance() : LibraryCommand("maintain_library");
@@ -116,7 +119,10 @@ internal record LibraryResult(int Count = 0, int Skipped = 0, int Failed = 0, st
     string[]? Warnings = null, string? Error = null, int Cancelled = 0, bool LibraryChanged = false);
 
 internal sealed record RecentResult(string[] Names) : LibraryResult;
-internal sealed record SimilarityResult(SimilarityImage[][] Groups) : LibraryResult;
+internal sealed record SimilarityResult(SimilarityImage[][] Groups) : LibraryResult
+{
+    internal IReadOnlyDictionary<string, LibrarySimilarity.Feature>? Features { get; init; }
+}
 internal sealed record AnimationResult(PreviewAnimation? Animation) : LibraryResult;
 internal sealed record FolderImportResult : LibraryResult
 {
