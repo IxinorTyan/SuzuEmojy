@@ -21,8 +21,8 @@ internal static class NativeDeletionTests
         File.WriteAllText(Path.Combine(root, "hashes.json"), """{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":"仅属于甲.png","共享.png":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}""");
         var commands = new LibraryCommands(Path.Combine(root, "missing"), root);
         await commands.Run(new KeywordEdit([only, shared], KeywordChange.Replace, "已标记"), false);
-        await commands.Run(new("recent", [only]), false);
-        await commands.Run(new("recent", [shared]), false);
+        await commands.Run(new RecentUse(only), false);
+        await commands.Run(new RecentUse(shared), false);
         await commands.Run(new ImageOrderEdit.Subset([only, shared]), false);
         try
         {

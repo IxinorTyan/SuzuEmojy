@@ -18,7 +18,7 @@ internal static class LibraryEdits
 
     internal static bool Handles(LibraryCommand command) => command is
         CategoryCreation or CategoryRename or CategoryIconEdit or CategoryRemoval or BatchCategoryRemoval or
-        MembershipEdit or KeywordEdit or ImageOrderEdit or CategoryOrderEdit or { Action: "recent" };
+        MembershipEdit or KeywordEdit or ImageOrderEdit or CategoryOrderEdit or RecentUse;
 
     internal static LibraryResult Run(string data, LibraryCommand command, CancellationToken token)
     {
@@ -40,9 +40,9 @@ internal static class LibraryEdits
             case ImageOrderEdit order:
                 EditOrder(root, order, names, token);
                 break;
-            case { Action: "recent" }:
-                if (names.Length != 1 || command.Limit is < 0 or > LibrarySnapshot.MaxRecentLimit) throw new ArgumentException("无效的最近使用记录");
-                recent = AddRecent(root, names[0], command.Limit, token);
+            case RecentUse use:
+                if (names.Length != 1 || use.HistoryLimit is < 0 or > LibrarySnapshot.MaxRecentLimit) throw new ArgumentException("无效的最近使用记录");
+                recent = AddRecent(root, names[0], use.HistoryLimit, token);
                 break;
             default:
                 changed = EditCategories(root, command, names, token);

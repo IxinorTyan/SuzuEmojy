@@ -73,9 +73,10 @@ internal static class ImportFrameworkTests
             Require(!queuedRan, "Cancelled queued command executed.");
             foreach (string prefix in new[] { "qq", "tg", "wx" })
             {
-                Require(LibraryCommandScheduler.Lane(prefix + "_previews") == CommandLane.Thumbnails &&
-                    LibraryCommandScheduler.Lane(prefix + "_detail") == CommandLane.Inspector, "Provider bypassed shared lanes.");
-                Require(await scheduler.Run(LibraryCommandScheduler.Lane(prefix + "_previews"), () => 3, CancellationToken.None) == 3,
+                var previews = LibraryCommandScheduler.Lane(new(prefix + "_previews"));
+                Require(previews == CommandLane.Thumbnails &&
+                    LibraryCommandScheduler.Lane(new(prefix + "_detail")) == CommandLane.Inspector, "Provider bypassed shared lanes.");
+                Require(await scheduler.Run(previews, () => 3, CancellationToken.None) == 3,
                     "Preview was blocked behind a library write.");
             }
             var thumbnailEntered = NewCompletion<bool>(); var releaseThumbnail = NewCompletion<bool>();

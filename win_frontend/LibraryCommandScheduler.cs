@@ -12,12 +12,12 @@ internal sealed class LibraryCommandScheduler
 {
     private readonly SemaphoreSlim[] lanes = [new(1), new(1), new(1), new(1), new(1)];
 
-    internal static CommandLane Lane(string action) => action switch
+    internal static CommandLane Lane(LibraryCommand command) => command switch
     {
-        "warm_import_indexes" => CommandLane.ImportIndex,
-        "qq_previews" or "tg_previews" or "wx_previews" => CommandLane.Thumbnails,
-        "qq_detail" or "tg_detail" or "wx_detail" => CommandLane.Inspector,
-        "preview_animation" => CommandLane.Animation,
+        ImportIndexWarmup => CommandLane.ImportIndex,
+        { Action: "qq_previews" or "tg_previews" or "wx_previews" } => CommandLane.Thumbnails,
+        { Action: "qq_detail" or "tg_detail" or "wx_detail" } => CommandLane.Inspector,
+        { Action: "preview_animation" } => CommandLane.Animation,
         _ => CommandLane.Library
     };
 

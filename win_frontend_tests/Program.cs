@@ -2821,7 +2821,7 @@ internal static class Program
             Require(window.Gallery.Items.Count == 1 && window.GalleryNotice.Heading.Text == "导入完成" && File.Exists(png),
                 "File drops on the clipboard must still import without consuming the source.");
             var category = window.Categories.Children.OfType<Button>().Single(item => Equals(item.ToolTip, "网页图片"));
-            category.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ModifiedClick(category, ModifierKeys.None);
 
             using var server = new LoopbackListener();
             server.Start();
@@ -4200,7 +4200,8 @@ internal static class Program
             var excluded = allA.Where(card => !bNames.Contains(Name(card))).Select(card => Thumbnail(card).Source).ToHashSet();
             Switch("乙");
             Require(Cards().Contains(common), "Category switching must not clear the old scene synchronously.");
-            await Frame();
+            // Observe the queued reflow before dispatcher idle can outlast the exit animation.
+            await Dispatcher.Yield(DispatcherPriority.Render);
             Require(Cards().Contains(common) && ReferenceEquals(Thumbnail(common).Source, sharedBitmap) &&
                 Cards().All(card => bNames.Contains(Name(card))), "Category reflow must reuse the shared card and show only matching interactive cards.");
             if (SystemParameters.ClientAreaAnimation)
@@ -4216,7 +4217,7 @@ internal static class Program
             await WaitForCards(window, 80);
 
             Switch("空分类");
-            await Frame();
+            await Dispatcher.Yield(DispatcherPriority.Render);
             Require(window.Gallery.Items.Count == 0 && window.Gallery.ActiveCards == 0 &&
                 (!SystemParameters.ClientAreaAnimation || window.GalleryMotion.Children.Count > 0),
                 "Switching to a genuinely empty category should still play the exit animation.");

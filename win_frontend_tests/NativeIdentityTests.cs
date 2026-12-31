@@ -64,8 +64,8 @@ internal static class NativeIdentityTests
             db.Execute("CREATE TABLE image_features(image_path TEXT PRIMARY KEY, md5 TEXT, phash TEXT)", token);
             db.Execute("INSERT INTO image_features VALUES (?, ?, ?)", token, Path.GetFileName(still), "legacy-byte-hash", "legacy-phash");
         }
-        Require((await command.Run(new("warm_indexes"), false)).Result.Count == 2, "Startup did not warm native v1 identities.");
-        Require((await command.Run(new("warm_indexes"), false)).Result.Count == 0, "Unchanged original was decoded again.");
+        Require((await command.Run(new IdentityWarmup(), false)).Result.Count == 2, "Startup did not warm native v1 identities.");
+        Require((await command.Run(new IdentityWarmup(), false)).Result.Count == 0, "Unchanged original was decoded again.");
         if (legacyBackend is not null)
         {
             var legacy = await PythonBridge.Request(legacyBackend, "services.gallery_commands", """{"action":"warm_indexes"}""", root, token, null);
@@ -81,8 +81,8 @@ internal static class NativeIdentityTests
                 "An original APNG must be excluded, not hashed as a static frame.");
         }
         File.Copy(still, apng, overwrite: true);
-        Require((await command.Run(new("warm_indexes"), false)).Result.Count == 1, "A changed file was skipped due to an old APNG receipt.");
-        Require((await command.Run(new("warm_indexes"), false)).Result.Count == 0, "The updated receipt did not persist.");
+        Require((await command.Run(new IdentityWarmup(), false)).Result.Count == 1, "A changed file was skipped due to an old APNG receipt.");
+        Require((await command.Run(new IdentityWarmup(), false)).Result.Count == 0, "The updated receipt did not persist.");
         var legacyRoot = Path.Combine(root, "JSON only");
         var legacyImages = Directory.CreateDirectory(Path.Combine(legacyRoot, "images")).FullName;
         File.Copy(still, Path.Combine(legacyImages, Path.GetFileName(still)));

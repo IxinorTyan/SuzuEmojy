@@ -159,10 +159,10 @@ internal static class NativeLibraryMaintenance
         if (!buildIndexes) return Empty with { Destination = backup, LibraryChanged = true };
         progress?.Report(new("index", 0, paths.Length, null));
         var keys = LibraryIndexWarmup.Run(root, token);
-        var similarity = LibrarySimilarity.TryRun(root, new("similarity"), token, null, indexOnly: true);
+        var similarity = LibrarySimilarity.WarmIndex(root, token);
         progress?.Report(new("index", paths.Length, paths.Length, null));
         return Empty with { Count = keys.Count, Destination = backup, LibraryChanged = true,
-            Failed = similarity?.Failed ?? 0, Warnings = similarity?.Warnings };
+            Failed = similarity.Failed, Warnings = similarity.Warnings };
     }
 
     private static void Migrate(WindowsSqlite db, Dictionary<string, JsonElement> legacy, bool history, CancellationToken token)

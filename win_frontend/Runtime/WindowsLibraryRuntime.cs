@@ -14,6 +14,18 @@ internal static class WindowsLibraryRuntime
         if (LibraryEdits.Handles(command)) return new(LibraryEdits.Run(data, command, token), CanReload: true);
         switch (command)
         {
+            case IdentityWarmup:
+                var warmup = LibraryIndexWarmup.Run(data, token);
+                return new(new(warmup.Count, 0, 0, null, null, null, null));
+            case ImportIndexWarmup importIndex:
+                var temp = importIndex.Startup ? Path.GetTempPath() : null;
+                return new(new(LibraryImportIndex.Warm(data, token, temp), 0, 0, null, null, null, null));
+            case SimilarityScan scan:
+                return new(LibrarySimilarity.Run(data, scan, token, progress));
+            case ManualMaintenance or StartupMaintenance:
+                var repaired = command is StartupMaintenance ? NativeLibraryMaintenance.RunOnce(data, token) :
+                    NativeLibraryMaintenance.TryRun(data, token, progress);
+                return new(repaired, CanReload: repaired is { LibraryChanged: true });
             case ImageResize resize:
                 return new(LibraryResize.Run(data, resize, token, progress), CanReload: true);
             case ImageDeletion deletion:
@@ -46,19 +58,6 @@ internal static class WindowsLibraryRuntime
                 return ApngDecoder.TryPreview(paths[0], command.Limit, token, out var animation)
                     ? new(new(0, 0, 0, null, null, null, null, Animation: animation))
                     : default;
-            case "warm_indexes":
-                var warmup = LibraryIndexWarmup.Run(data, token);
-                return new(new(warmup.Count, 0, 0, null, null, null, null));
-            case "warm_import_indexes":
-                var temp = command.Value == "startup" ? Path.GetTempPath() : null;
-                return new(new(LibraryImportIndex.Warm(data, token, temp), 0, 0, null, null, null, null));
-            case "similarity":
-                return new(LibrarySimilarity.TryRun(data, command, token, progress));
-            case "maintain_library":
-            case "startup_maintenance":
-                var repaired = command.Action == "startup_maintenance" ? NativeLibraryMaintenance.RunOnce(data, token) :
-                    NativeLibraryMaintenance.TryRun(data, token, progress);
-                return new(repaired, CanReload: repaired is { LibraryChanged: true });
             case "qq_discover":
             case "qq_scan":
                 return new(QqCacheScanner.TryRun(command, token, progress));

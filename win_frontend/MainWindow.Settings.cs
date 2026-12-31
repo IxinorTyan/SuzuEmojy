@@ -119,7 +119,7 @@ public partial class MainWindow
         progress.Begin(title, UiLanguage.T("正在备份…"));
         try
         {
-            var response = await commands.Run(new("maintain_library"), reload: true, progress: operation.Progress(update =>
+            var response = await commands.Run(new ManualMaintenance(), reload: true, progress: operation.Progress(update =>
                 progress.Report(update with { Detail = update.Detail ?? (update.Phase switch
                 {
                     "migration" => UiLanguage.T("正在迁移旧数据…"), "cleanup" => UiLanguage.T("正在清理失效记录…"),

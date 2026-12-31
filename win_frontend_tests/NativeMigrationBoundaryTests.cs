@@ -134,7 +134,7 @@ internal static class NativeMigrationBoundaryTests
             db.Execute("CREATE TABLE image_features(image_path TEXT PRIMARY KEY, md5 TEXT, phash TEXT)", token.Token);
             db.Execute("INSERT INTO image_features VALUES ('live.png', 'old-bytes', 'old-phash'), ('dead.png', 'dead', null)", token.Token);
         }
-        var maintained = await new LibraryCommands(backend, oldRoot).Run(new("maintain_library"), true, token.Token);
+        var maintained = await new LibraryCommands(backend, oldRoot).Run(new ManualMaintenance(), true, token.Token);
         Require(maintained.Result is { Count: 1, LibraryChanged: true, Destination: not null } &&
             maintained.Snapshot?.Categories.Single().Name == "Old", "migrate JSON and repair existing DB");
         Require(File.ReadAllBytes(original).SequenceEqual(png) &&
@@ -145,7 +145,7 @@ internal static class NativeMigrationBoundaryTests
         using (var db = WindowsSqlite.OpenIfPresent(Path.Combine(oldRoot, "features.db"))!)
             Require(db.Read("SELECT image_path, md5, phash FROM image_features", 3, token.Token).Single()
                 .SequenceEqual(new[] { "live.png", "old-bytes", "old-phash" }), "maintenance preserves old hash columns and removes dead rows");
-        Require((await new LibraryCommands(backend, oldRoot).Run(new("warm_indexes"), false, token.Token)).Result.Count == 0,
+        Require((await new LibraryCommands(backend, oldRoot).Run(new IdentityWarmup(), false, token.Token)).Result.Count == 0,
             "maintenance leaves a durable startup receipt");
         var oldSnapshot = LibrarySnapshotReader.Read(oldRoot, token.Token);
         Require(StartupLibraryMigration.ShouldReportMaintenance(oldRoot, oldSnapshot, refurbish: false),
@@ -413,7 +413,7 @@ internal static class NativeMigrationBoundaryTests
         var original = Path.Combine(install.Data, "images", "甲.png");
         var before = await LibrarySnapshot.ReadAsync(install.Data, token);
         var commands = new LibraryCommands(install.Root, install.Data);
-        var first = await commands.Run(new("startup_maintenance"), reload: true, token);
+        var first = await commands.Run(new StartupMaintenance(), reload: true, token);
         var after = first.Snapshot!;
         Require(first.Result is { Error: null, Destination: not null } && after is not null, "A copied old data folder must migrate in place.");
         Require(after!.Images.Select(image => image.Name).SequenceEqual(new[] { "甲.png", "乙.png" }) &&
@@ -425,7 +425,7 @@ internal static class NativeMigrationBoundaryTests
         using (var db = WindowsSqlite.OpenIfPresent(Path.Combine(install.Data, "features.db"))!)
             Require(db.Read("SELECT md5, dhash, phash FROM image_features WHERE image_path = '甲.png'", 3, token).Single()
                 .SequenceEqual(new[] { "old-md5", "old-dhash", "old-phash" }), "Old hashes must survive the drop-in upgrade.");
-        Require((await commands.Run(new("startup_maintenance"), reload: true, token)).Result is { LibraryChanged: false, Destination: null } &&
+        Require((await commands.Run(new StartupMaintenance(), reload: true, token)).Result is { LibraryChanged: false, Destination: null } &&
             !Directory.Exists(Path.Combine(previous, "maintenance-backups")) &&
             File.ReadAllText(Path.Combine(reserved, ".windows-library-maintenance-v1")) == "stale receipt",
             "Only the copied gallery should migrate, and only once; no stale migration receipt may carry over.");

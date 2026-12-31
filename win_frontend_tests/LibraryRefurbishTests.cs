@@ -289,7 +289,7 @@ internal static class LibraryRefurbishTests
         Require(!File.Exists(oldName) && original["tall.gif"].SequenceEqual(File.ReadAllBytes(sendPath)) &&
             commands.CaptureRefurbishingImage(oldName, token) == sendPath,
             "An already sent or selected original must remain usable even after its live filename changes.");
-        var recent = (await commands.Run(new("recent", [oldName]), reload: false)).Result.Recent;
+        var recent = (await commands.Run(new RecentUse(oldName), reload: false)).Result.Recent;
         Require(recent?.FirstOrDefault() == "tall_2.png", "A sticker sent during cleanup must record the renamed live entry.");
         var backup = Path.Combine(Directory.GetDirectories(backups, "refurbish-v1-*").Single(), "original");
         Require(File.Exists(receipt) && original.All(item => item.Value.SequenceEqual(File.ReadAllBytes(Path.Combine(backup, "images", item.Key)))) &&

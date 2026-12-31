@@ -11,7 +11,7 @@ namespace SuzuEmojy.Windows;
 
 internal record LibraryCommand(string Action, string[]? Paths = null, string? Category = null,
     string? Value = null, string? Destination = null,
-    int Limit = 30, string Kind = "all", int Threshold = 6, bool ReportProgress = false,
+    int Limit = 30, string Kind = "all",
     string? Account = null, ExternalSticker[]? Items = null, string? BotToken = null, string? ApiProxy = null,
     string? OutputFormat = null, bool ZipOutput = false, string[]? Links = null, string? CancelFile = null,
     string? PackageId = null, string? SourceUrl = null, bool OverwritePackage = false, string? NetworkProxy = null)
@@ -68,6 +68,22 @@ internal abstract record ImageDeletion : LibraryCommand
 }
 
 internal sealed record ImageResize(string[] Sources, int MaxSide) : LibraryCommand("resize");
+
+internal sealed record RecentUse : LibraryCommand
+{
+    internal RecentUse(string path, int historyLimit = 30) : base("recent", [path]) => HistoryLimit = historyLimit;
+    internal string ImagePath => Paths![0];
+    internal int HistoryLimit { get; }
+}
+
+internal enum SimilarityKind { All, Static, Animated }
+internal sealed record SimilarityScan(string? Scope = null, SimilarityKind Filter = SimilarityKind.All, int Threshold = 6)
+    : LibraryCommand("similarity");
+
+internal sealed record StartupMaintenance() : LibraryCommand("startup_maintenance");
+internal sealed record ManualMaintenance() : LibraryCommand("maintain_library");
+internal sealed record IdentityWarmup() : LibraryCommand("warm_indexes");
+internal sealed record ImportIndexWarmup(bool Startup) : LibraryCommand("warm_import_indexes");
 
 internal sealed record InboxImport(InboxFile[] Files) : LibraryCommand("import_inbox");
 internal sealed record FileExport(string[] Sources, string Folder) : LibraryCommand("export_files");
@@ -182,7 +198,7 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
     internal Task<(LibraryResult Result, LibrarySnapshot? Snapshot)> Run(LibraryCommand command, bool reload,
         CancellationToken cancellation = default, IProgress<LibraryProgress>? progress = null)
     {
-        var lane = LibraryCommandScheduler.Lane(command.Action);
+        var lane = LibraryCommandScheduler.Lane(command);
         return scheduler.Run(lane, Execute, cancellation);
 
         async Task<(LibraryResult Result, LibrarySnapshot? Snapshot)> Execute()
@@ -196,9 +212,9 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
             }
             if (lane == CommandLane.Library)
                 IndexEditRecovery.Recover(data);
-            if (command.Action == "recent" && command.Paths is { Length: 1 } paths && refurbishedNames is { } names &&
-                !File.Exists(paths[0]) && names.TryGetValue(Path.GetFileName(paths[0]), out var renamed))
-                command = command with { Paths = [Path.Combine(Path.GetDirectoryName(paths[0])!, renamed)] };
+            if (command is RecentUse recent && refurbishedNames is { } names && !File.Exists(recent.ImagePath) &&
+                names.TryGetValue(Path.GetFileName(recent.ImagePath), out var renamed))
+                command = new RecentUse(Path.Combine(Path.GetDirectoryName(recent.ImagePath)!, renamed), recent.HistoryLimit);
             string? Converter() => StickerVideoConverter.Find(repository);
             if (command is ImageImport images)
             {

@@ -22,7 +22,7 @@ internal static class SendRoundtripTests
             byte[] originalBytes = File.ReadAllBytes(original);
             string identity = ResourceIdentityV1.TryRead(original, CancellationToken.None)!;
             var commands = new LibraryCommands(root, data);
-            await commands.Run(new("warm_indexes"), false);
+            await commands.Run(new IdentityWarmup(), false);
             string?[] receipt;
             using (var db = WindowsSqlite.OpenIfPresent(Path.Combine(data, "features.db"))!)
                 receipt = db.Read("SELECT md5, sync_key, file_size, mtime_ns FROM image_features WHERE image_path = ?", 4,

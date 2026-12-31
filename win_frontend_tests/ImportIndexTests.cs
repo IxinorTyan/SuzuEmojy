@@ -65,7 +65,7 @@ internal static class ImportIndexTests
         var scheduler = new LibraryCommandScheduler();
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var background = scheduler.Run(LibraryCommandScheduler.Lane("warm_import_indexes"), async () =>
+        var background = scheduler.Run(LibraryCommandScheduler.Lane(new ImportIndexWarmup(Startup: true)), async () =>
         { entered.SetResult(true); await release.Task; return 1; }, token);
         await entered.Task;
         try

@@ -17,7 +17,7 @@ internal static class NativeSimilarityTests
         var images = Directory.CreateDirectory(Path.Combine(root, "images")).FullName;
         var file = Path.Combine(images, "sample.gif");
         File.Copy(original, file);
-        var result = (await new LibraryCommands(root, root).Run(new("similarity"), false)).Result;
+        var result = (await new LibraryCommands(root, root).Run(new SimilarityScan(), false)).Result;
         Require(result is { Error: null, Failed: 0 }, "Native animated similarity did not read the GIF.");
         using var db = WindowsSqlite.OpenIfPresent(Path.Combine(root, "cache", "similarity-v1.db"))!;
         using var payload = JsonDocument.Parse(db.Read("SELECT payload FROM similarity_v1 WHERE path = ?", 1,
@@ -65,12 +65,13 @@ internal static class NativeSimilarityTests
         }
         File.Copy(Path.Combine(images, "0.png"), Path.Combine(images, "0-copy.png"));
         var commands = new LibraryCommands(Path.Combine(root, "missing"), root);
-        var groups = (await commands.Run(new("similarity", Threshold: 0), reload: false)).Result.SimilarityGroups!;
+        var groups = (await commands.Run(new SimilarityScan(Threshold: 0), reload: false)).Result.SimilarityGroups!;
         Require(groups.Length == 1 && groups[0].Length == 2 &&
             groups[0].SequenceEqual(groups[0].OrderBy(image => image.Path, StringComparer.Ordinal)), "Native grouping did not keep anchor ordering.");
         LibrarySimilarity.Feature Item(string name, long hash) => new(name, 1, 2, 1, 1, [hash], 0);
         Require(LibrarySimilarity.Group([Item("A", 0), Item("B", 1), Item("C", 3)], 1, token)
             .Single().Select(item => item.Path).SequenceEqual(new[] { "A", "B" }), "Similarity is not a transitive group.");
+        await CheckWarmIndexAndScope(output);
         if (legacy is not null)
         {
             // Existing Python still consumes the same cache data; independent
@@ -81,6 +82,26 @@ internal static class NativeSimilarityTests
             Require(json.RootElement.GetProperty("similarity_groups").GetArrayLength() == 1 &&
                 json.RootElement.GetProperty("failed").GetInt32() == 0, "Legacy similarity was unable to consume native cache records.");
         }
+    }
+
+    private static async Task CheckWarmIndexAndScope(string output)
+    {
+        var fixture = Path.Combine(output, $"similarity-scope-{Guid.NewGuid():N}");
+        NativeGalleryFixture.Create(fixture, 33, dark: false);
+        var data = Path.Combine(fixture, "data");
+        var warm = LibrarySimilarity.WarmIndex(data, CancellationToken.None);
+        using (var db = WindowsSqlite.OpenIfPresent(Path.Combine(data, "cache", "similarity-v1.db"))!)
+            Require(warm is { Failed: 0, SimilarityGroups: [] } &&
+                db.Read("SELECT COUNT(*) FROM similarity_v1", 1, CancellationToken.None).Single()[0] == "33",
+                "Index-only maintenance must persist the final partial batch without grouping duplicates.");
+
+        var commands = new LibraryCommands(fixture, data);
+        var animated = await commands.Run(new SimilarityScan("收藏", SimilarityKind.Animated, 0), false);
+        Require(animated.Result.SimilarityGroups is [[var first, var second, var third]] &&
+            new[] { first, second, third }.Select(item => Path.GetFileName(item.Path)).SequenceEqual(["0000.gif", "0015.gif", "0030.gif"]),
+            "A warm scan must apply both the selected category and animated-only filter.");
+        var still = await commands.Run(new SimilarityScan("动图", SimilarityKind.Static), false);
+        Require(still.Result.SimilarityGroups is [], "A static-only scan must exclude animated matches.");
     }
 
     private static void Require(bool valid, string message)

@@ -118,10 +118,10 @@ internal static class NativeEditTests
             await runtime.Run(new ImageOrderEdit.Edge([first, third], Front: false), false);
         await runtime.Run(new ImageOrderEdit.Anchor(first, second, after: false), false);
 
-        var recent = (await runtime.Run(new("recent", [first], Limit: 3), false)).Result.Recent!;
+        var recent = (await runtime.Run(new RecentUse(first, 3), false)).Result.Recent!;
         Require(recent.SequenceEqual(new[] { Path.GetFileName(first), Path.GetFileName(second), Path.GetFileName(third) }),
             "Promoting a JSON-only recent history dropped its existing order.");
-        var smaller = (await runtime.Run(new("recent", [third], Limit: 2), true));
+        var smaller = (await runtime.Run(new RecentUse(third, 2), true));
         Require(smaller.Result.Recent!.SequenceEqual(smaller.Snapshot!.Recent) &&
             smaller.Result.Recent!.SequenceEqual(new[] { Path.GetFileName(third), Path.GetFileName(first) }),
             $"DB and recently used result disagree after promoting an entry. Expected: {Path.GetFileName(third)}, {Path.GetFileName(first)}; " +
@@ -136,7 +136,7 @@ internal static class NativeEditTests
             db.Execute("INSERT INTO recent_history VALUES (1, ?, '2020-01-01')", CancellationToken.None, Path.GetFileName(second));
         }
         var reopened = await new LibraryCommands(Path.Combine(root, "missing"), legacy)
-            .Run(new("recent", [Path.Combine(fixtures.FullName, Path.GetFileName(first))], Limit: 2), true);
+            .Run(new RecentUse(Path.Combine(fixtures.FullName, Path.GetFileName(first)), 2), true);
         Require(reopened.Snapshot!.Recent.SequenceEqual(new[] { Path.GetFileName(first), Path.GetFileName(second) }),
             "The old used_at table was not migrated in place.");
         await CheckLegacyRecentLimit(root);
@@ -191,7 +191,7 @@ internal static class NativeEditTests
             "The legacy recent limit or history was truncated on read.");
         var newest = Path.Combine(images, "new.png");
         File.WriteAllBytes(newest, [1, 2, 3]);
-        var result = await runtime.Run(new("recent", [newest], Limit: before.RecentLimit), true);
+        var result = await runtime.Run(new RecentUse(newest, before.RecentLimit), true);
         var expected = new[] { "new.png" }.Concat(names).ToArray();
         Require(result.Result.Recent!.SequenceEqual(expected) && result.Snapshot!.Recent.SequenceEqual(expected),
             "Sending a sticker must preserve all 800 legacy recent entries.");
@@ -200,7 +200,7 @@ internal static class NativeEditTests
         Require((await runtime.SaveSettings(new System.Collections.Generic.Dictionary<string, object> { ["recent_limit"] = 999 }))["recent_limit"].GetInt32() == 999,
             "The legacy maximum must be accepted by settings persistence.");
         await Fails(() => runtime.SaveSettings(new System.Collections.Generic.Dictionary<string, object> { ["recent_limit"] = 1000 }));
-        await Fails(() => runtime.Run(new("recent", [newest], Limit: 1000), false));
+        await Fails(() => runtime.Run(new RecentUse(newest, 1000), false));
     }
 
     private static void CheckIndexCrashRecovery(string output)

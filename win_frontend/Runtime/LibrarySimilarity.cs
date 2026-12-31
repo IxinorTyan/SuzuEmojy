@@ -21,12 +21,21 @@ internal static class LibrarySimilarity
         internal SimilarityImage Image() => new(Path, Width, Height, Size, Duration, Animated);
     }
 
-    internal static LibraryResult? TryRun(string data, LibraryCommand request, CancellationToken token,
-        IProgress<LibraryProgress>? progress, bool indexOnly = false)
+    internal static LibraryResult Run(string data, SimilarityScan request, CancellationToken token,
+        IProgress<LibraryProgress>? progress)
     {
         if (request.Threshold is < 0 or > 16) throw new ArgumentException("匹配阈值必须为 0–16");
+        return Scan(data, request, token, progress);
+    }
+
+    internal static LibraryResult WarmIndex(string data, CancellationToken token) => Scan(data, null, token, null);
+
+    private static LibraryResult Scan(string data, SimilarityScan? match, CancellationToken token,
+        IProgress<LibraryProgress>? progress)
+    {
         var snapshot = LibrarySnapshotReader.Read(data, token);
-        var paths = snapshot.Images.Where(item => string.IsNullOrEmpty(request.Category) || item.Categories.Contains(request.Category!))
+        var scope = match?.Scope;
+        var paths = snapshot.Images.Where(item => string.IsNullOrEmpty(scope) || item.Categories.Contains(scope!))
             .Select(item => item.Path).Distinct(StringComparer.Ordinal).OrderBy(path => path, Scalar).ToArray();
         if (paths.Length == 0) return new(0, 0, 0, null, [], [], null);
         var cache = Path.Combine(Path.GetFullPath(data), "cache");
@@ -38,7 +47,7 @@ internal static class LibrarySimilarity
         db.Execute("CREATE TABLE IF NOT EXISTS similarity_v1 (path TEXT PRIMARY KEY, payload TEXT)", token);
         var saved = db.Read("SELECT path, payload FROM similarity_v1", 2, token).Where(row => row[0] is not null)
             .ToDictionary(row => row[0]!, row => row[1], StringComparer.Ordinal);
-        var features = new List<Feature>(paths.Length);
+        var features = new List<Feature>(match is null ? 0 : paths.Length);
         var pending = new List<Feature>(32);
         var warnings = new List<string>();
         int failed = 0;
@@ -57,7 +66,7 @@ internal static class LibrarySimilarity
                     feature = Extract(path, input, length, modified, token);
                     pending.Add(feature);
                 }
-                if (feature is not null && (request.Kind == "all" || feature.Animated == (request.Kind == "animated")))
+                if (match is not null && (match.Filter == SimilarityKind.All || feature.Animated == (match.Filter == SimilarityKind.Animated)))
                     features.Add(feature);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or
@@ -70,7 +79,7 @@ internal static class LibrarySimilarity
             progress?.Report(new("scan", i + 1, paths.Length, null));
         }
         Flush();
-        return new(0, 0, failed, null, warnings.ToArray(), indexOnly ? [] : Group(features, request.Threshold, token, progress), null);
+        return new(0, 0, failed, null, warnings.ToArray(), match is null ? [] : Group(features, match.Threshold, token, progress), null);
 
         void Flush()
         {

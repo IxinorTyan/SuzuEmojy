@@ -158,7 +158,13 @@ public partial class SimilarityPage : UserControl
         ReplaceGroups([]);
         try
         {
-            var response = await commands.Run(new("similarity", Category: scope.Value, Kind: kind.Value, Threshold: (int)Threshold.Value),
+            var filter = kind.Value switch
+            {
+                "animated" => SimilarityKind.Animated,
+                "static" => SimilarityKind.Static,
+                _ => SimilarityKind.All
+            };
+            var response = await commands.Run(new SimilarityScan(scope.Value, filter, (int)Threshold.Value),
                 reload: false, cancellation: operation.Token, progress: operation.Progress(SetProgress));
             operation.Token.ThrowIfCancellationRequested();
             if (left) return;

@@ -34,7 +34,7 @@ public partial class MainWindow
     internal async Task RecordRecent(Sticker sticker, int limit)
     {
         if (commands is null) return;
-        var response = await commands.Run(new("recent", [sticker.Path], Limit: limit), reload: false);
+        var response = await commands.Run(new RecentUse(sticker.Path, limit), reload: false);
         if (response.Result.Recent is { } recent)
         {
             // Recents used to piggyback on a later settings-triggered gallery reload.
