@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -20,6 +21,7 @@ internal static class LanSyncTests
         Require(LanSyncHost.Hex(LanSyncHost.Commitment((byte)'C', fixturePin, fixtureClient)) ==
             "7ffe81c74fe822411040290bd5572399577bffec5474b33a7973945177358cc0", "Commitment vector differs.");
         CheckReconciliation();
+        CheckRepeatedPartialSync();
         CheckDiskRecovery(output);
         CheckAboutContents();
         CheckToolbarFocusStyle();
@@ -144,7 +146,10 @@ internal static class LanSyncTests
         Require(button.Focusable && button.FocusVisualStyle is not null &&
             button.Template.FindName("Surface", button) is System.Windows.Controls.Border
                 { Background: System.Windows.Media.SolidColorBrush { Color.A: 0 } } &&
-            button.Template.Triggers.OfType<System.Windows.Trigger>().Select(trigger => trigger.Property)
+            button.Template.Triggers.OfType<System.Windows.Trigger>()
+                .Where(trigger => trigger.Setters.OfType<System.Windows.Setter>()
+                    .Any(setter => setter.Property == System.Windows.Controls.Border.BackgroundProperty))
+                .Select(trigger => trigger.Property)
                 .SequenceEqual([System.Windows.UIElement.IsMouseOverProperty]),
             "Toolbar buttons must retain keyboard focus feedback without painting focus as a selected background.");
     }
@@ -188,32 +193,32 @@ internal static class LanSyncTests
         var groupAndroid = new SyncCategory(a, "同名", new("text", "✅"));
         var soloWindows = new SyncResource(aKey, ["a", "x"], [w]);
         var soloAndroid = new SyncResource(bKey, [], [a]);
-        var first = LanSyncMerge.Reconcile(null, new([groupWin], [soloWindows]), new([groupAndroid], [soloAndroid]));
+        var first = SyncMerge.Reconcile(null, new([groupWin], [soloWindows]), new([groupAndroid], [soloAndroid]));
         Require(first.Library.Resources.Length == 2 && first.Library.Categories.Single().Icon == groupAndroid.Icon &&
-            first.Android[w] == a, "First sync did not merge complementary libraries or preserve category aliases.");
+            first.OtherBindings[w] == a, "First sync did not merge complementary libraries or preserve category aliases.");
         var @base = first.Library;
-        var removed = LanSyncMerge.Reconcile(@base,
+        var removed = SyncMerge.Reconcile(@base,
             new([groupWin with { Name = "改名", Icon = groupAndroid.Icon }], [new(aKey, ["a", "电脑"], [w]), new(cKey, [], [])]),
             new(@base.Categories, [new(aKey, ["x", "手机"], []), @base.Resources[1]]));
         var merged = removed.Library.Resources.Single(r => r.Key == aKey);
         Require(removed.Library.Resources.All(r => r.Key != bKey) && merged.Categories.Length == 0 &&
             merged.Keywords.OrderBy(x => x).SequenceEqual(new[] { "手机", "电脑" }.OrderBy(x => x)) &&
             removed.Library.Categories.Single().Name == "改名", "Deletes, independent keyword removal, or rename did not reconcile.");
-        Require(LanSyncMerge.Reconcile(removed.Library, removed.Library, removed.Library).Library.Resources.Length == 2,
+        Require(SyncMerge.Reconcile(removed.Library, removed.Library, removed.Library).Library.Resources.Length == 2,
             "A repeated sync resurrected a deletion.");
 
         var ordered = new SyncLibrary([], [new(aKey, [], []), new(bKey, [], []), new(cKey, [], [])]);
         var flipped = ordered with { Resources = ordered.Resources.Reverse().ToArray() };
-        Require(LanSyncMerge.Reconcile(ordered, ordered, flipped).Library.Resources[0].Key == cKey,
+        Require(SyncMerge.Reconcile(ordered, ordered, flipped).Library.Resources[0].Key == cKey,
             "An Android-only gallery reorder was not propagated.");
         var conflictingOrder = ordered with { Resources = [ordered.Resources[1], ordered.Resources[0], ordered.Resources[2]] };
-        Require(LanSyncMerge.Reconcile(ordered, flipped, conflictingOrder).Library.Resources.Select(r => r.Key)
+        Require(SyncMerge.Reconcile(ordered, flipped, conflictingOrder).Library.Resources.Select(r => r.Key)
                 .SequenceEqual(flipped.Resources.Select(r => r.Key)), "Conflicting gallery order must follow Windows.");
         var deleted = ordered with { Resources = [ordered.Resources[0], ordered.Resources[1]] };
         var edited = ordered with { Resources = [ordered.Resources[0], ordered.Resources[1], new(cKey, ["new"], [])] };
-        Require(LanSyncMerge.Reconcile(ordered, deleted, edited).Library.Resources.All(r => r.Key != cKey) &&
-            LanSyncMerge.Reconcile(ordered, edited, deleted).Library.Resources.Single(r => r.Key == cKey).Keywords.SequenceEqual(["new"]) &&
-            LanSyncMerge.Reconcile(ordered, ordered, deleted).Library.Resources.All(r => r.Key != cKey),
+        Require(SyncMerge.Reconcile(ordered, deleted, edited).Library.Resources.All(r => r.Key != cKey) &&
+            SyncMerge.Reconcile(ordered, edited, deleted).Library.Resources.Single(r => r.Key == cKey).Keywords.SequenceEqual(["new"]) &&
+            SyncMerge.Reconcile(ordered, ordered, deleted).Library.Resources.All(r => r.Key != cKey),
             "Delete-vs-edit must follow Windows; a phone-only deletion still applies.");
 
         var miku = new SyncCategory(w, "Miku", new("text", "🎵"));
@@ -221,38 +226,63 @@ internal static class LanSyncTests
         var folderBase = new SyncLibrary([miku, other], [new(aKey, [], [w])]);
         var desktop = folderBase with { Categories = [miku with { Icon = null }, other] };
         var phone = folderBase with { Categories = [miku with { Icon = new("text", "📱") }, other with { Name = "手机改名" }] };
-        var iconMerge = LanSyncMerge.Reconcile(folderBase, desktop, phone).Library;
+        var iconMerge = SyncMerge.Reconcile(folderBase, desktop, phone).Library;
         Require(iconMerge.Categories.Single(c => c.Id == w).Icon is null &&
             iconMerge.Categories.Single(c => c.Id == a).Name == "手机改名" &&
-            LanSyncMerge.Reconcile(folderBase, folderBase, phone).Library.Categories[0].Icon == phone.Categories[0].Icon,
+            SyncMerge.Reconcile(folderBase, folderBase, phone).Library.Categories[0].Icon == phone.Categories[0].Icon,
             "Conflicting Miku icon should follow Windows, even when cleared; phone-only edits must still merge.");
         var desktopRename = folderBase with { Categories = [miku with { Name = "共用名" }, other] };
         var phoneRename = folderBase with { Categories = [miku with { Name = "手机名" }, other with { Name = "共用名" }] };
-        var resolved = LanSyncMerge.Reconcile(folderBase, desktopRename, phoneRename);
-        Require(resolved.Library.Categories.SequenceEqual(desktopRename.Categories) && resolved.Android.Count == 2,
+        var resolved = SyncMerge.Reconcile(folderBase, desktopRename, phoneRename);
+        Require(resolved.Library.Categories.SequenceEqual(desktopRename.Categories) && resolved.OtherBindings.Count == 2,
             "A Windows rename must win its own conflict and keep both folders when another name collides.");
         var newId = new string('3', 32);
         var phoneNew = folderBase with { Categories = [miku, other, new(newId, "共用名", null)],
             Resources = [..folderBase.Resources, new(bKey, [], [newId])] };
-        var collision = LanSyncMerge.Reconcile(folderBase, desktopRename, phoneNew);
+        var collision = SyncMerge.Reconcile(folderBase, desktopRename, phoneNew);
         Require(collision.Library.Categories.Single(c => c.Id == newId).Name == "共用名 (2)" &&
             collision.Library.Resources.Single(r => r.Key == bKey).Categories.SequenceEqual([newId]),
             "A colliding phone-only folder needs a unique name without losing its resources.");
         var folderDeleted = new SyncLibrary([other], [new(aKey, [], [])]);
-        var repairedFolder = LanSyncMerge.Reconcile(folderBase, desktop, folderDeleted).Library;
+        var repairedFolder = SyncMerge.Reconcile(folderBase, desktop, folderDeleted).Library;
         Require(repairedFolder.Categories.Any(c => c.Id == w && c.Icon is null) &&
             repairedFolder.Resources.Single().Categories.SequenceEqual([w]) &&
-            LanSyncMerge.Reconcile(folderBase, folderDeleted, phone).Library.Categories.All(c => c.Id != w),
+            SyncMerge.Reconcile(folderBase, folderDeleted, phone).Library.Categories.All(c => c.Id != w),
             "Folder delete-vs-edit must follow Windows, preserving its members when the folder survives.");
-        var firstConflict = LanSyncMerge.Reconcile(null, new([miku], []),
+        var firstConflict = SyncMerge.Reconcile(null, new([miku], []),
             new([miku with { Id = a, Icon = new("text", "📱") }], []));
-        Require(firstConflict.Library.Categories.Single() == miku && firstConflict.Android[w] == a,
+        Require(firstConflict.Library.Categories.Single() == miku && firstConflict.OtherBindings[w] == a,
             "First sync must use the Windows icon when both existing Miku folders have one.");
+        var partial = SyncMerge.Reconcile(folderBase, folderDeleted, folderBase, held: [aKey]).Library;
+        var retained = SyncHistory.RetainBaseline(partial, folderBase, [aKey]);
+        Require(partial.Resources.Length == 0 && partial.Categories.Any(c => c.Id == w) &&
+            retained.Resources.Single().Categories.SequenceEqual([w]),
+            "An unreadable image must defer folder deletion and retain its last known membership.");
+        var unsorted = folderBase with { Resources = [new(aKey, ["新", "a"], [a, w])] };
+        var canonical = SyncMerge.Reconcile(null, unsorted, unsorted).Library;
+        Require(canonical.Resources.Single().Keywords.SequenceEqual(["a", "新"]) &&
+            canonical.Resources.Single().Categories.SequenceEqual([w, a]) && !SyncAssets.Needed(unsorted, canonical).Any,
+            "Equal but unsorted inputs must still yield canonical metadata without requesting images.");
         var predecessor = new SyncCheckpoint(w, ordered);
         var latest = new SyncCheckpoint(a, flipped);
-        Require(LanReconciliation.MatchBaseline(new(latest, predecessor), w) == predecessor &&
-            LanReconciliation.MatchBaseline(new(latest, predecessor), a) == latest &&
-            LanReconciliation.MatchBaseline(new(latest, null), null) is null, "Interrupted sync cannot resume from the common checkpoint.");
+        Require(SyncHistory.MatchBaseline(new(latest, predecessor), w) == predecessor &&
+            SyncHistory.MatchBaseline(new(latest, predecessor), a) == latest &&
+            SyncHistory.MatchBaseline(new(latest, null), null) is null, "Interrupted sync cannot resume from the common checkpoint.");
+    }
+
+    private static void CheckRepeatedPartialSync()
+    {
+        var original = new SyncLibrary([], Enumerable.Range(0, 35_000)
+            .Select(i => new SyncResource("p:" + i.ToString("x32"), [], [])).ToArray());
+        HashSet<string> held = [original.Resources[0].Key];
+        var readable = original.Without(held);
+        var replaced = new SyncLibrary([], [.. readable.Resources, new("p:" + new string('f', 32), [], [])]);
+        var merged = SyncMerge.Reconcile(original, replaced, readable, held: held).Library;
+        var checkpoint = SyncHistory.RetainBaseline(merged, original, held);
+        // The checkpoint includes one extra recovery row, never sent over the wire.
+        var retry = SyncMerge.Reconcile(checkpoint, merged, merged, previouslyHeld: held, held: held).Library;
+        Require(checkpoint.Resources.Length == 35_001 && retry.Resources.Select(r => r.Key)
+            .SequenceEqual(replaced.Resources.Select(r => r.Key)), "A repeated partial sync at the resource limit lost the common baseline.");
     }
 
     private static async Task ServeReconciliationFixture(string output)

@@ -117,7 +117,7 @@ public partial class MainWindow
     {
         if (LibraryBusy || commands is null || (background && inboxWork.IsBusy)) return null;
         bool reordering = command.Action is "order" or "order_anchor" or "order_edge" or "category_order";
-        bool animateEdit = command.Action is "create_category" or "remove_category" or "remove_categories" or "add" or "move" or "remove" or
+        bool animateEdit = command.Membership is not null || command.Action is "create_category" or "remove_category" or "remove_categories" or
             "delete" or "import_zip" or "import_inbox";
         var orderAction = command.Action is "order_anchor" or "order_edge" ? "order" : reordering ? command.Action : null;
         var optimistic = reload && !background ? LibraryEditPreview.For(command) : null;
@@ -151,7 +151,7 @@ public partial class MainWindow
                     gallery.InvalidateThumbnails();
                     ImagesResized?.Invoke();
                 }
-                string? arrival = optimistic is null && command.Action is ("add" or "move") && response.Result.Count > 0 ? command.Value : null;
+                string? arrival = optimistic is null && response.Result.Count > 0 ? command.Membership?.To : null;
                 AcceptSnapshot(snapshot, nextCategory, command.Action is "settings" or "set_wallpaper" or "clear_wallpaper",
                     preserveSelection: background || preserveGallery || reordering, orderAction: orderAction,
                     animateEdit: animateEdit, arrival: arrival);

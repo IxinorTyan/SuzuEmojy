@@ -10,9 +10,6 @@ using static SuzuEmojy.Windows.LibrarySnapshotReader;
 
 namespace SuzuEmojy.Windows;
 
-internal sealed record SyncCheckpoint(string Revision, SyncLibrary Library, string[]? Held = null);
-internal sealed record SyncHistory(SyncCheckpoint Latest, SyncCheckpoint? Previous);
-
 internal sealed class LanSyncWindowsLibrary(string data)
 {
     private static readonly StringComparer Names = LibraryImagePaths.Comparer;
@@ -49,7 +46,7 @@ internal sealed class LanSyncWindowsLibrary(string data)
             finally { RuntimePrimitives.DiscardTemporaryFile(temp); }
         }
         var device = File.ReadAllText(DeviceFile);
-        if (!LanSyncMerge.IsId(device)) throw new IOException("电脑同步设备标识无效。");
+        if (!SyncLibrary.IsId(device)) throw new IOException("电脑同步设备标识无效。");
         Recover(token);
         return device;
     }
@@ -147,7 +144,7 @@ internal sealed class LanSyncWindowsLibrary(string data)
             var (key, failed) = checkedImages[i];
             if (failed) skipped.Add(sticker.Name);
             if (key is null) continue;
-            var tags = LanSyncMerge.Words(sticker.Keywords);
+            var tags = SyncLibrary.Words(sticker.Keywords);
             var memberships = sticker.Categories.Select(name => ids[name]).OrderBy(id => id, StringComparer.Ordinal).ToArray();
             if (resources.TryGetValue(key, out var old))
             {
@@ -162,7 +159,7 @@ internal sealed class LanSyncWindowsLibrary(string data)
             }
         }
         var snapshot = new SyncLibrary(categories.ToArray(), resources.Values.ToArray());
-        LanSyncMerge.Validate(snapshot);
+        SyncLibrary.Validate(snapshot);
         return new(snapshot, folders, paths, iconFiles, library.Images.Select(s => s.Name).ToArray(), skipped.ToArray());
     }
 
@@ -391,7 +388,7 @@ internal sealed class LanSyncWindowsLibrary(string data)
         if (!Directory.Exists(Staging)) return;
         foreach (var stage in Directory.EnumerateDirectories(Staging))
         {
-            if (!LanSyncMerge.IsId(Path.GetFileName(stage))) continue;
+            if (!SyncLibrary.IsId(Path.GetFileName(stage))) continue;
             RuntimePrimitives.EnsureNotReparse(stage);
             if (File.Exists(Path.Combine(stage, "changes.json"))) RecoverStage(stage, token);
             CleanStage(stage);
@@ -402,7 +399,7 @@ internal sealed class LanSyncWindowsLibrary(string data)
     {
         var changes = JsonSerializer.Deserialize<FileChanges>(File.ReadAllText(Path.Combine(stage, "changes.json")))
             ?? throw new IOException("无法恢复上次同步。");
-        if (!LanSyncMerge.IsId(changes.Peer) || changes.Revision != Path.GetFileName(stage) ||
+        if (!SyncLibrary.IsId(changes.Peer) || changes.Revision != Path.GetFileName(stage) ||
             changes.ExistingMirrors is null || changes.ExistingMirrors.Any(name => !MirrorFiles.Contains(name)) ||
             changes.Adding.Concat(changes.Removing).Any(name => !LibraryResourceIngest.ValidName(name) || Name(name) != name))
             throw new IOException("上次同步的恢复记录无效。");

@@ -18,10 +18,10 @@ internal static class LibraryEdits
 
     internal static bool Handles(LibraryCommand command) => command.Action switch
     {
-        "create_category" or "rename_category" or "category_icon" or "category_order" or "remove_categories" or "add" or "move" or "remove" or
+        "create_category" or "rename_category" or "category_icon" or "category_order" or "remove_categories" or
             "tags" or "add_tags" or "remove_tags" or "order" or "order_anchor" or "order_edge" or "recent" => true,
         "remove_category" => !command.DeleteImages,
-        _ => false
+        _ => command.Membership is not null
     };
 
     internal static LibraryResult Run(string data, LibraryCommand command, CancellationToken token)
@@ -174,9 +174,9 @@ internal static class LibraryEdits
                 }
                 if (request.Action == "remove_categories") changed = removedRows.Length;
                 break;
-            case "add": case "remove": case "move":
-                var source = request.Action == "add" ? null : Require(request.Category);
-                var destination = request.Action == "remove" ? null : Require(value);
+            case var _ when request.Membership is { } edit:
+                var source = edit.From is null ? null : Require(edit.From);
+                var destination = edit.To is null ? null : Require(edit.To);
                 var affected = new HashSet<string>(FileNames);
                 if (source is not null)
                 {

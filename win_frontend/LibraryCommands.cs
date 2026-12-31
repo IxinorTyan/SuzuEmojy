@@ -18,6 +18,14 @@ internal sealed record LibraryCommand(string Action, string[]? Paths = null, str
     InboxFile[]? InboxFiles = null, string? PackageId = null, string? SourceUrl = null, bool OverwritePackage = false,
     string? NetworkProxy = null, WeChatDropFile[]? WeChatFiles = null, string? WeChatResourceId = null)
 {
+    internal (string? From, string? To)? Membership => Action switch
+    {
+        "add" => (null, Value ?? ""),
+        "move" => (Category ?? "", Value ?? ""),
+        "remove" => (Category ?? "", null),
+        _ => null
+    };
+
     public override string ToString() => Action;
 }
 

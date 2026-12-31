@@ -335,7 +335,7 @@ internal static class LibraryRefurbishTests
         Require(StartupLibraryRefurbish.RunOnce(source, token) && PixelSize(synced) == (1200, 600) && PixelSize(local) == (360, 720),
             "The automatic migration must keep the previously published key and still resize unrelated images.");
         var after = new LanSyncWindowsLibrary(source).Read(device, peer, token).Library;
-        var mixed = LanSyncMerge.Reconcile(published, after, published).Library;
+        var mixed = SyncMerge.Reconcile(published, after, published).Library;
         Require(mixed.Resources.Length == 2 && mixed.Resources.Count(item => item.Key == key) == 1 &&
             LocalImageImport.TryRun(source, [synced], null, token, null) is { Count: 0, Skipped: 1 },
             "An old peer must see the same resource without replacement or duplication, and local reimports must find it.");

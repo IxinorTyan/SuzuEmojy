@@ -55,6 +55,14 @@ internal static class NativeEditTests
             afterOrder.Images.Single(x => x.Path == second).Categories.SequenceEqual(new[] { "新收藏", "另一个" }) &&
             afterOrder.Images.Single(x => x.Path == first).Categories.SequenceEqual(new[] { renamed.Trim() }),
             "Category membership, icon, or ordering changed across a move.");
+        var batch = new LibraryCommand("add", [second, first], Category: renamed.Trim(), Value: "新收藏");
+        var preview = LibraryEditPreview.For(batch)!.Apply(afterOrder);
+        var saved = await runtime.Run(batch, true);
+        Require(saved.Result.Count == 1 && preview.Images.Select(x => x.Path).SequenceEqual(afterOrder.Images.Select(x => x.Path)) &&
+            preview.Images.All(x => x.Categories.SequenceEqual(saved.Snapshot!.Images.Single(y => y.Path == x.Path).Categories)) &&
+            preview.Images.Single(x => x.Path == first).Categories.SequenceEqual(["新收藏", renamed.Trim()]),
+            "A batch add must preview the persisted sidebar order, preserving existing memberships and gallery order.");
+        await runtime.Run(new("remove", [first], Category: "新收藏"), false);
         await runtime.Run(new("category_icon", Category: "新收藏"), false);
 
         await runtime.Run(new("add_tags", [first], Value: "新词 保留 新词"), false);

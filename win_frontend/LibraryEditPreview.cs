@@ -22,8 +22,8 @@ internal sealed class LibraryEditPreview
         if (command.Paths is { } requested) paths = new(requested, LibraryImagePaths.Comparer);
     }
 
-    internal static LibraryEditPreview? For(LibraryCommand command) => command.Action is
-        "order" or "order_anchor" or "order_edge" or "category_order" or "add" or "move" or "remove" ? new(command) : null;
+    internal static LibraryEditPreview? For(LibraryCommand command) => command.Membership is not null ||
+        command.Action is "order" or "order_anchor" or "order_edge" or "category_order" ? new(command) : null;
 
     internal LibrarySnapshot Apply(LibrarySnapshot snapshot)
     {
@@ -64,19 +64,26 @@ internal sealed class LibraryEditPreview
 
     private void ApplyMembership()
     {
-        var from = command.Action == "add" ? null : command.Category;
-        var to = command.Action == "remove" ? null : command.Value;
-        if (to is not null && !categories.Any(category => category.Name == to)) return;
+        var (from, to) = command.Membership!.Value;
+        var order = categories.Select((category, index) => (category.Name, index))
+            .ToDictionary(entry => entry.Name, entry => entry.index);
+        if ((from is not null && !order.ContainsKey(from)) || (to is not null && !order.ContainsKey(to))) return;
         var original = images;
         for (int i = 0; i < original.Length; ++i)
         {
             var item = original[i];
             if (!paths!.Contains(item.Path)) continue;
-            bool leaving = from is not null && item.Categories.Contains(from);
+            bool leaving = from is not null && from != to && item.Categories.Contains(from);
             bool joining = to is not null && !item.Categories.Contains(to);
             if (!leaving && !joining) continue;
             var membership = leaving ? item.Categories.Where(name => name != from).ToArray() : item.Categories;
-            if (joining) membership = [.. membership, to!];
+            if (joining)
+            {
+                // The saved snapshot lists memberships in sidebar order.
+                int index = Array.FindIndex(membership, name => order[name] > order[to!]);
+                if (index < 0) index = membership.Length;
+                membership = [.. membership.Take(index), to!, .. membership.Skip(index)];
+            }
             if (ReferenceEquals(images, original)) images = (Sticker[])original.Clone();
             images[i] = item with { Categories = membership };
             Arrival = to;

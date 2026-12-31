@@ -127,13 +127,15 @@ QQ 扫描结果的「导入到」旁可以新建并选中图库分组，不改�
 - 页面任务通过 `OperationScope` 声明离页策略：只读扫描用 `CancelOnLeave`，不可中断的写入用 `FinishBeforeLeaving`，可安全收尾的 QQ 导出和 TG 批量写入用 `CancelAndWait`。宿主管理返回时的取消／阻拦和整栈退出预检。租约拥有 `OperationProgressDispatch`，以约 33 ms 为间隔合并进度、保留各批量行的标题和终态，并过滤取消或结束后的迟到回调；页面不单独实现节流。`OperationProgress` 只负责显示和发出取消请求。
 - `PreferenceState` 分开维护本地预览、待写设置和已保存快照。较早的保存回复不覆盖更新的滚轮预览，失败时恢复已保存值。快捷面板尺寸和主题原地更新，不因设置保存丢掉搜索；自身的缩略图尺寸读取有效值，其他设置仍读取已保存的快照。
 - 新建分组、重命名、分组选择和确认窗口共用 `FluentDialog`，与页面共享 `FluentFields`；导入导出动作卡片与设置页共用 `SettingCard`。两者不依赖 Qt 界面，分组写入仍走 `LibraryCommands`。
+- 拖放、单张和批量归类共用 `LibraryCommand.Membership`：添加只指定目标，移出只指定来源，移动同时指定两者。`LibraryEditPreview` 预览与 `LibraryEdits` 落库共用该解释。图的分组列表按侧栏排列，分组内图片按全库排列；改归属不改全库顺序。回归入口：`--native-edit-tests <输出目录>`。
+- 局域网同步由 `LanReconciliation` 选择电脑为冲突优先侧并收发消息，`LanSyncWindowsLibrary` 读写本机文件和索引。清单校验及缺失资源计算在 `SyncLibrary.cs`，三方合并在 `SyncMerge`，共同版本选择与坏图记录保留在 `SyncHistory`。本轮跳过的旧记录只用于恢复，不计入有效清单上限。回归入口：`--lan-sync-tests <输出目录>`。
 - QQ、TG 和微信共用 `ExternalStickerPage` 的 `VirtualMasonry` 瀑布流、详细预览和选择。缩略图与大图各用一个 `LatestRequestScope` 管理替换、取消和结果归属；重新扫描、页面挂起、写入和离页统一取消旧读取，恢复后只加载当前视口。来源模块负责缓存扫描或下载，不自行管理页面生命周期。TG 单包和批量打包共用原文件下载、清洗入库和 v1 ZIP 组装。
 - `StickerPreview` 统一主面板和快速面板的圆角悬停预览，使用随浅深主题变化的淡细描边。只要主面板仍在鼠标下可见，即使它不在前台也能悬停预览，不夺取焦点；快捷窗口的失焦收起行为不变。`InlineNotice` 提供不抢焦点、自动消失的图库内提示。
 - `Desktop/DesktopSession.cs` 组装托盘、快捷键和点击复制。全局快捷键由单独的不可见消息窗口接收，不依赖主面板是否显示。`PanelWake` 保管当次快捷唤出的目标，`AutoPaste` 验证目标后才交给 Win32 输入层。
 - 两个面板共用 `FluentTheme`、`VirtualGallery`、`PreviewPopup` 和 `StickerSendMedia`。`QuickPanelResults` 管理快速搜索与会话最近使用。
 - `GallerySearchBox` 共用输入、延迟提交、清除和键盘操作，面板仍决定各自的搜索范围。`PanelAppearance` 按变化项更新主题、字体、壁纸和预览，主面板传入滑块的实时预览值，快捷面板读取保存后的值。
 - `FilePreviewLoader` 为悬浮预览和去重页大图管理本地文件首帧、动图播放和请求替换。`OperationProgress` 的紧凑模式复用去重页现有的取消按钮和进度条位置；可取消扫描、不可中断删除的规则仍由页面负责。
-- `LibrarySnapshotReader` 只读打开 SQLite，保留旧 JSON 兼容读取。`LibraryCommands` 的所有入口共用 `LibraryCommandScheduler`：命令包括异步方法首个等待前的同步部分都从后台线程开始；图库写入、缩略图、大图、动画分为四条各自串行的通道。排队等待支持取消，释放微信运行期资源前等待全部通道结束。微信发布不可变资源记录，缓存转换按资源串行，不把独立预览重新塞入写入队列。原生模块直接接收取消信号并在安全边界结束，已提交的 `similarity-v1.db` 继续可用。
+- `LibrarySnapshotReader` 只读打开 SQLite，保留旧 JSON 兼容读取。`LibraryCommands` 的所有入口共用 `LibraryCommandScheduler`：命令包括异步方法首个等待前的同步部分都从后台线程开始；图库写入、缩略图、大图、动画、导入索引预热分为五条各自串行的通道。排队等待支持取消，释放微信运行期资源前等待全部通道结束。微信发布不可变资源记录，缓存转换按资源串行，不把独立预览重新塞入写入队列。原生模块直接接收取消信号并在安全边界结束，已提交的 `similarity-v1.db` 继续可用。
 - `ClipboardImageSource` 解析剪贴板和拖拽数据；`LinkedImageImport` 限制下载协议与响应大小。`ImportQueue` 统一调度手动导入，按文件或微信载荷数量区分单张与批量；公共 `RunImport` 和 `ShowImportResult` 负责进度与结果反馈，不按来源静默。`InboxLibraryImport` 复查并暂存收件箱文件。普通文件、目录、链接、收件箱以及 QQ／TG／微信的图片最终共用 `LocalImageImport` 清洗、转码与 `LibraryResourceIngest` 入库查重。发送缓存回收匹配也在公共入库层完成，不另设微信专用哈希或修改旧图库身份。
 
 ## 不弹窗的验证
