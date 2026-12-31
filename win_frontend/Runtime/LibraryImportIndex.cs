@@ -188,7 +188,8 @@ internal sealed class LibraryImportIndex
 
     internal static int Warm(string root, CancellationToken token, string? startupTemp = null)
     {
-        if (!Directory.Exists(Path.Combine(root, "images"))) return 0;
+        var images = Path.GetFullPath(Path.Combine(root, "images"));
+        if (!Directory.Exists(images)) return 0;
         var cached = Read(root, token);
         using var db = OpenWriter(root, token);
         var updated = new HashSet<string>(LibraryImagePaths.Comparer);
@@ -200,26 +201,33 @@ internal sealed class LibraryImportIndex
         using var sha = unusedSends.Count == 0 ? null : SHA256.Create();
         // No transaction is held while reading or decoding image bytes. The
         // background lane publishes short, independent derived-index updates.
-        foreach (var file in LibrarySnapshotReader.EnumerateImages(root, token))
+        foreach (var file in RuntimePrimitives.DirectoryEntries(images, token))
         {
-            if ((file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            token.ThrowIfCancellationRequested();
+            if ((file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
+                !LibrarySnapshotReader.IsImageName(file.Name)) continue;
+            var path = Path.Combine(images, file.Name);
             Entry entry;
-            bool changed = !cached.Files.TryGetValue(file.Name, out var previous) || !Current(file, previous);
+            bool changed = !cached.Files.TryGetValue(file.Name, out var previous) ||
+                (file.Revision is null ? !Current(new FileInfo(path), previous) : file.Revision != previous.Revision);
             if (changed)
             {
-                using var input = File.Open(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
-                entry = Inspect(input, token);
+                // A foreground deletion can move the file after the directory was read.
+                FileStream input;
+                try { input = File.OpenRead(path); }
+                catch (FileNotFoundException) { continue; }
+                using (input) entry = Inspect(input, token);
             }
             else entry = previous!;
-            if (file.Extension.ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" &&
+            if (Path.GetExtension(file.Name).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" &&
                 (!cached.Androids.TryGetValue(file.Name, out var android) || android.Revision != entry.Revision))
-                missingAndroid.Add((entry.IndexedName ?? file.Name, file.FullName));
+                missingAndroid.Add((entry.IndexedName ?? file.Name, path));
 
-            live?.Add(file.FullName);
+            live?.Add(path);
             Sent? sent = null;
             if (sha is not null && unusedSends.Count > 0)
             {
-                string gif = StaticGifCache.CachePath(file.FullName, entry.Revision, sendCache, sha);
+                string gif = StaticGifCache.CachePath(path, entry.Revision, sendCache, sha);
                 bool found = unusedSends.Remove(gif);
                 cached.Sends.TryGetValue(file.Name, out var saved);
                 if (saved?.SourceRevision == entry.Revision) unusedSends.Remove(Path.GetFullPath(saved.GifPath));
@@ -227,7 +235,7 @@ internal sealed class LibraryImportIndex
                     sent = InspectSend(entry.Revision, gif, token);
             }
             if (!changed && sent is null) continue;
-            pending.Add((file, entry, sent));
+            pending.Add((new FileInfo(path), entry, sent));
             if (pending.Count == 30) Flush();
         }
         Flush();

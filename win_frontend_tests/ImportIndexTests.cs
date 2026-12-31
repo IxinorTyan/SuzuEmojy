@@ -24,6 +24,13 @@ internal static class ImportIndexTests
             (file.Revision is null || file.Revision == pair.Value.Revision)),
             "Directory enumeration lost entries or produced versions different from open handles.");
         string png = Directory.GetFiles(Path.Combine(data, "images"), "*.png").First();
+        if (entries[Path.GetFileName(png)].Revision is not null)
+        {
+            // On NTFS an unchanged original can be checked without opening it, even on startup.
+            var temp = Directory.CreateDirectory(Path.Combine(root, "startup-temp")).FullName;
+            using var locked = File.Open(png, FileMode.Open, FileAccess.Read, FileShare.None);
+            Require(LibraryImportIndex.Warm(data, token, temp) == 0, "Startup reopened an unchanged original.");
+        }
         // Resume with only a partial final batch missing, including a case-only rename.
         using (var db = WindowsSqlite.OpenForWrite(Path.Combine(data, "features.db")))
             db.Execute($"DELETE FROM {LibraryImportIndex.AndroidTable} WHERE image_path = ?", token, Path.GetFileName(png));
