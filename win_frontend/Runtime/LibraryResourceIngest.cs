@@ -31,22 +31,31 @@ internal static class LibraryResourceIngest
         var gifContents = new GifContentMatch(root, token);
         var occupied = new HashSet<string>(FileNames);
         var cached = ReadVerifiedKeys(root, token);
+        var refreshed = new List<(string Name, string Key, string Revision)>();
         if (Directory.Exists(images))
         {
-            foreach (var path in Directory.EnumerateFileSystemEntries(images).OrderBy(path => path, FileNames))
+            foreach (var file in RuntimePrimitives.DirectoryEntries(images, token).OrderBy(file => file.Name, FileNames))
             {
                 token.ThrowIfCancellationRequested();
-                occupied.Add(Path.GetFileName(path));
-                if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) continue;
-                using var source = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                string? key;
-                if (cached.TryGetValue(Path.GetFileName(path), out var receipt) &&
-                    receipt.Size == source.Length && receipt.Modified == Modified(source))
-                    key = receipt.Key;
-                else key = ResourceIdentityV1.TryRead(source, token);
+                occupied.Add(file.Name);
+                if ((file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) continue;
+                var path = Path.Combine(images, file.Name);
+                bool known = cached.TryGetValue(file.Name, out var receipt);
+                if (known && file.Revision is not null && file.Revision == receipt.Revision)
+                {
+                    Remember(receipt.Key, path, file.Revision);
+                    continue;
+                }
+                using var source = File.OpenRead(path);
+                var revision = RuntimePrimitives.Revision(source.SafeFileHandle);
+                var key = known && revision == receipt.Revision ? receipt.Key : ResourceIdentityV1.TryRead(source, token);
                 if (key is not null)
                 {
-                    Remember(key, path, source);
+                    Remember(key, path, revision);
+                    // Bind legacy hints and same-size/time replacements to the file actually read.
+                    if (known && revision != receipt.Revision && receipt.Size == source.Length &&
+                        receipt.Modified == Modified(source) && !IsApng(source))
+                        refreshed.Add((file.Name, key, revision));
                 }
                 else if (LooksLikePng(source) && !IsApng(source))
                     return null; // Don't duplicate a PNG the legacy codec might identify.
@@ -59,6 +68,9 @@ internal static class LibraryResourceIngest
         using var db = LibraryDatabases.TryOpen(root, recent: false, token, out _);
         if (db is null) return null;
         InboxLibraryImport.EnsureFolders(root);
+        foreach (var item in refreshed)
+            db.Execute("UPDATE image_features SET sync_key = ?, sync_key_revision = ? WHERE image_path = ?",
+                token, item.Key, item.Revision, item.Name);
         foreach (var row in db.Read("SELECT image_path FROM image_features", 1, token)) occupied.Add(Name(row[0]));
         var savedGroups = db.Read("SELECT name, icon_path, sort_order FROM category.categories ORDER BY sort_order, id", 3, token);
         var savedByName = savedGroups.ToLookup(row => row[0], StringComparer.Ordinal);
@@ -169,13 +181,13 @@ internal static class LibraryResourceIngest
                     var destination = Path.Combine(images, name);
                     CopyAsset(item.Asset, destination);
                     using var saved = File.OpenRead(destination);
-                    var modified = Modified(saved);
-                    db.Execute("INSERT INTO image_features(image_path, md5, quality_score, sync_key, file_size, mtime_ns) VALUES (?, ?, ?, ?, ?, ?)",
-                        persist, name, item.Md5, item.Quality, item.SyncKey, saved.Length, modified);
+                    var entry = LibraryImportIndex.Inspect(saved, persist, item.Md5);
+                    db.Execute("INSERT INTO image_features(image_path, md5, quality_score, sync_key, file_size, mtime_ns, sync_key_revision) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        persist, name, item.Md5, item.Quality, item.SyncKey, entry.Size, entry.Modified, entry.Revision);
                     if (!plan.Promote)
                         db.Execute("INSERT INTO gallery_order.item_orders VALUES (?, ?)", persist, name, nextOrder++);
-                    LibraryImportIndex.Record(db, name, LibraryImportIndex.Inspect(saved, persist, item.Md5), persist);
-                    Remember(item.SyncKey, destination, saved);
+                    LibraryImportIndex.Record(db, name, entry, persist);
+                    Remember(item.SyncKey, destination, entry.Revision);
                     order.Add(name);
                     added++;
                 }
@@ -245,11 +257,11 @@ internal static class LibraryResourceIngest
         progress?.Report(new(phase, added + duplicates, plan.Resources.Length, plan.Promote ? null : "导入完成"));
         return new(added, duplicates, Cancelled: cancelled ? 1 : 0);
 
-        void Remember(string key, string path, FileStream stream)
+        void Remember(string key, string path, string revision)
         {
             if (!existing.TryGetValue(key, out var candidates)) existing.Add(key, candidates = []);
             if (plan.Promote || candidates.Count == 0)
-                candidates.Add(new(path, RuntimePrimitives.Revision(stream.SafeFileHandle)));
+                candidates.Add(new(path, revision));
         }
 
         Existing? FindDuplicate(IngestResource item)
@@ -338,18 +350,20 @@ internal static class LibraryResourceIngest
     private const string KeyFormat = "^[pf]:[0-9a-f]{32}$";
     private static long Modified(FileStream stream) =>
         checked((RuntimePrimitives.LastWriteTimeUtc(stream.SafeFileHandle).Ticks - RuntimePrimitives.UnixEpoch.Ticks) * 100);
-    internal static Dictionary<string, (string Key, long Size, long Modified)> ReadVerifiedKeys(string root, CancellationToken token)
+    internal static Dictionary<string, (string Key, long Size, long Modified, string? Revision)> ReadVerifiedKeys(string root, CancellationToken token)
     {
-        var receipts = new Dictionary<string, (string, long, long)>(FileNames);
+        var receipts = new Dictionary<string, (string, long, long, string?)>(FileNames);
         try
         {
             using var db = WindowsSqlite.OpenIfPresent(Path.Combine(root, "features.db"));
-            if (db is not null)
-                foreach (var row in db.Read("SELECT image_path, sync_key, file_size, mtime_ns FROM image_features WHERE sync_key IS NOT NULL", 4, token))
-                    if (row[0] is { } name && row[1] is { } key && System.Text.RegularExpressions.Regex.IsMatch(key, KeyFormat) &&
-                        long.TryParse(row[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out long size) &&
-                        long.TryParse(row[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out long modified))
-                        receipts[name] = (key, size, modified);
+            if (db is null) return receipts;
+            string revision = db.Read("PRAGMA table_info(image_features)", 2, token)
+                .Any(column => column[1] == "sync_key_revision") ? "sync_key_revision" : "NULL";
+            foreach (var row in db.Read($"SELECT image_path, sync_key, file_size, mtime_ns, {revision} FROM image_features WHERE sync_key IS NOT NULL", 5, token))
+                if (row[0] is { } name && row[1] is { } key && System.Text.RegularExpressions.Regex.IsMatch(key, KeyFormat) &&
+                    long.TryParse(row[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out long size) &&
+                    long.TryParse(row[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out long modified))
+                    receipts[name] = (key, size, modified, row[4]);
         }
         catch (LibrarySqliteException) { } // Older feature DBs have no receipt columns.
         return receipts;

@@ -84,6 +84,42 @@ internal static class NativeExchangeTests
         var repeated = await importer.Run(new PackageImport(all), reload: true);
         Require(repeated.Result.Count == 0 && repeated.Result.Skipped == 2 && repeated.Snapshot!.Images.Length == 2,
             "Repeating a complete import did not preserve deduplication.");
+        foreach (string state in new[] { "indexed", "warmed", "no-digest", "no-index" })
+        {
+            var restoreRoot = Path.Combine(folder, "替换后还原-" + state);
+            var restore = new LibraryCommands(Path.Combine(folder, "missing-backend"), restoreRoot);
+            var before = await restore.Run(new PackageImport(all), reload: true);
+            var original = before.Snapshot!.Images.Single(image => image.Name.EndsWith(".gif")).Path;
+            var modified = File.GetLastWriteTimeUtc(original);
+            var expected = File.ReadAllBytes(gif);
+            var bytes = File.ReadAllBytes(original);
+            File.Move(original, Path.Combine(restoreRoot, "saved.gif"));
+            bytes[13] ^= 1; // Different palette, same file size and timestamp.
+            File.WriteAllBytes(original, bytes);
+            File.SetLastWriteTimeUtc(original, modified);
+            using (var db = WindowsSqlite.OpenForWrite(Path.Combine(restoreRoot, "features.db")))
+            {
+                if (state == "no-digest") db.Execute("UPDATE image_features SET md5 = NULL, sync_key_revision = NULL", CancellationToken.None);
+                if (state == "no-index") db.Execute($"DELETE FROM {LibraryImportIndex.FilesTable}", CancellationToken.None);
+            }
+            if (state is "warmed" or "no-digest") LibraryImportIndex.Warm(restoreRoot, CancellationToken.None);
+            var replacement = Path.Combine(folder, "replacement-" + state + ".zip");
+            await restore.Run(new PackageExport(replacement), reload: false);
+            var existing = await restore.Run(new PackageImport(replacement), reload: false);
+            Require(existing.Result is { Count: 0, Skipped: 2 }, $"Reimporting the replacement created a copy ({state}).");
+            var restored = await restore.Run(new PackageImport(all), reload: true);
+            Require(restored.Result is { Count: 1, Skipped: 1 } && restored.Snapshot!.Images.Length == 3 &&
+                File.ReadAllBytes(original).SequenceEqual(bytes) &&
+                restored.Snapshot.Images.Any(image => File.ReadAllBytes(image.Path).SequenceEqual(expected)),
+                $"A same-size/time replacement hid a missing ZIP original ({state}).");
+            using (var db = WindowsSqlite.OpenIfPresent(Path.Combine(restoreRoot, "features.db"))!)
+            using (var file = File.OpenRead(original))
+                Require(db.Read("SELECT sync_key_revision FROM image_features WHERE image_path = ?", 1, CancellationToken.None,
+                    Path.GetFileName(original)).Single()[0] == RuntimePrimitives.Revision(file.SafeFileHandle),
+                    "The replacement did not acquire its own durable version.");
+            var again = await restore.Run(new PackageImport(all), reload: false);
+            Require(again.Result is { Count: 0, Skipped: 2 }, "An obsolete key hid the restored candidate.");
+        }
         var rolledBack = Path.Combine(folder, "拒绝中的还原库");
         Directory.CreateDirectory(rolledBack);
         // Failure late in publishing the mirrors must not leave duplicate or half-indexed files.

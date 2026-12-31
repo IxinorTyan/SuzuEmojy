@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -44,8 +46,58 @@ internal static class RuntimePrimitives
     {
         if (!GetFileInformationByHandle(handle, out var file))
             throw new IOException("无法读取文件状态。", new Win32Exception(Marshal.GetLastWin32Error()));
-        return $"{file.LastWriteHigh:x8}{file.LastWriteLow:x8}:{file.SizeHigh:x8}{file.SizeLow:x8}:" +
-            $"{file.Volume:x8}{file.IndexHigh:x8}{file.IndexLow:x8}";
+        return FormatRevision(((long)file.LastWriteHigh << 32) | file.LastWriteLow,
+            ((long)file.SizeHigh << 32) | file.SizeLow, file.Volume, ((ulong)file.IndexHigh << 32) | file.IndexLow);
+    }
+
+    private static string FormatRevision(long modified, long size, uint volume, ulong id) =>
+        $"{modified:x16}:{size:x16}:{volume:x8}{id:x16}";
+
+    internal readonly record struct DirectoryEntry(string Name, FileAttributes Attributes, string? Revision);
+
+    // FILE_ID_BOTH_DIR_INFO is followed by FileNameLength bytes of UTF-16.
+    private const int DirectoryHeaderSize = 104;
+    [StructLayout(LayoutKind.Explicit, Size = DirectoryHeaderSize)]
+    private struct DirectoryHeader
+    {
+        [FieldOffset(0)] internal int NextEntryOffset;
+        [FieldOffset(24)] internal long LastWrite;
+        [FieldOffset(40)] internal long Size;
+        [FieldOffset(56)] internal FileAttributes Attributes;
+        [FieldOffset(60)] internal int FileNameLength;
+        [FieldOffset(96)] internal ulong FileId;
+    }
+
+    internal static IEnumerable<DirectoryEntry> DirectoryEntries(string path, CancellationToken token)
+    {
+        // NTFS exposes the same 64-bit file index here as GetFileInformationByHandle.
+        using var directory = CreateFileW(path, 1, 7, 0, 3, 0x02000000, 0); // FILE_LIST_DIRECTORY
+        var fs = new StringBuilder(32);
+        if (!path.StartsWith(@"\\", StringComparison.Ordinal) && !directory.IsInvalid &&
+            GetVolumeInformationByHandleW(directory, 0, 0, out uint volume, out _, out _, fs, 32)
+            && fs.ToString() == "NTFS")
+        {
+            var entries = new List<DirectoryEntry>();
+            var buffer = new byte[64 * 1024];
+            while (GetFileInformationByHandleEx(directory, 10, buffer, (uint)buffer.Length)) // FileIdBothDirectoryInfo
+            {
+                token.ThrowIfCancellationRequested();
+                int offset = 0;
+                while (true)
+                {
+                    var header = MemoryMarshal.Read<DirectoryHeader>(buffer.AsSpan(offset));
+                    var name = MemoryMarshal.Cast<byte, char>(buffer.AsSpan(offset + DirectoryHeaderSize, header.FileNameLength)).ToString();
+                    if (name is not ("." or ".."))
+                        entries.Add(new(name, header.Attributes,
+                            FormatRevision(header.LastWrite, header.Size, volume, header.FileId)));
+                    if (header.NextEntryOffset == 0) break;
+                    offset += header.NextEntryOffset;
+                }
+            }
+            if (Marshal.GetLastWin32Error() == 18) return entries; // ERROR_NO_MORE_FILES
+        }
+        return new DirectoryInfo(path).EnumerateFileSystemInfos().Select(file =>
+            new DirectoryEntry(file.Name, file.Attributes, null));
     }
 
     // Compatible with the existing QQ recycle guard's Windows stat receipt.
@@ -147,6 +199,11 @@ internal static class RuntimePrimitives
     private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out FileIdInformation information, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, [Out] byte[] buffer, uint size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool GetVolumeInformationByHandleW(SafeFileHandle file, nint name, uint length,
+        out uint serial, out uint componentLength, out uint flags, StringBuilder fileSystem, uint capacity);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern bool MoveFileExW(string source, string target, uint flags);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]

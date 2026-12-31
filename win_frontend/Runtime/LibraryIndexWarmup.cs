@@ -13,7 +13,7 @@ internal static class LibraryIndexWarmup
     private const int ApngRuleVersion = 1;
     internal readonly record struct Outcome(int Count);
     private readonly record struct Receipt(long Size, long Modified);
-    private readonly record struct Pending(FileInfo File, Receipt Receipt, string? Key);
+    private readonly record struct Pending(FileInfo File, Receipt Receipt, string? Key, string? Revision = null);
 
     internal static Outcome Run(string data, CancellationToken token)
     {
@@ -54,7 +54,7 @@ internal static class LibraryIndexWarmup
                 if (file.Extension.Equals(".png", StringComparison.OrdinalIgnoreCase) && ApngDecoder.HasAnimationControl(image))
                     pending.Add(new(file, before, null));
                 else if (ResourceIdentityV1.TryRead(image, token) is { } key)
-                    pending.Add(new(file, before, key));
+                    pending.Add(new(file, before, key, RuntimePrimitives.Revision(image.SafeFileHandle)));
                 else
                     pending.Add(new(file, before, null));
             }
@@ -77,8 +77,8 @@ internal static class LibraryIndexWarmup
                 if (record.Key is { } key)
                 {
                     db.Execute("INSERT OR IGNORE INTO image_features(image_path) VALUES (?)", token, name);
-                    db.Execute("UPDATE image_features SET sync_key = ?, file_size = ?, mtime_ns = ? WHERE image_path = ?",
-                        token, key, size, mtime, name);
+                    db.Execute("UPDATE image_features SET sync_key = ?, sync_key_revision = ?, file_size = ?, mtime_ns = ? WHERE image_path = ?",
+                        token, key, record.Revision, size, mtime, name);
                     db.Execute("DELETE FROM sync_key_checks WHERE image_path = ?", token, name);
                     count++;
                 }
@@ -98,6 +98,7 @@ internal static class LibraryIndexWarmup
             "quality_score REAL DEFAULT 0.0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)", token);
         var columns = new HashSet<string?>(db.Read("PRAGMA table_info(image_features)", 2, token).Select(row => row[1]), StringComparer.Ordinal);
         if (!columns.Contains("sync_key")) db.Execute("ALTER TABLE image_features ADD COLUMN sync_key TEXT", token);
+        if (!columns.Contains("sync_key_revision")) db.Execute("ALTER TABLE image_features ADD COLUMN sync_key_revision TEXT", token);
         if (!columns.Contains("file_size")) db.Execute("ALTER TABLE image_features ADD COLUMN file_size INTEGER", token);
         if (!columns.Contains("mtime_ns")) db.Execute("ALTER TABLE image_features ADD COLUMN mtime_ns INTEGER", token);
         db.Execute("CREATE INDEX IF NOT EXISTS idx_features_sync_key ON image_features(sync_key)", token);

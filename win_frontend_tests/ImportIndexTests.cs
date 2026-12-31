@@ -18,6 +18,11 @@ internal static class ImportIndexTests
         Require(LibraryImportIndex.Warm(data, token) == 240, "Old-library indexing missed files.");
         Console.WriteLine($"Import DB: one-time fixture indexing = {timer.ElapsedMilliseconds} ms.");
         Require(LibraryImportIndex.Warm(data, token) == 0, "Restart maintenance rebuilt unchanged file identities.");
+        var entries = RuntimePrimitives.DirectoryEntries(Path.Combine(data, "images"), token).ToDictionary(entry => entry.Name);
+        var indexed = LibraryImportIndex.Read(data, token).Files;
+        Require(entries.Count == indexed.Count && indexed.All(pair => entries.TryGetValue(pair.Key, out var file) &&
+            (file.Revision is null || file.Revision == pair.Value.Revision)),
+            "Directory enumeration lost entries or produced versions different from open handles.");
         string png = Directory.GetFiles(Path.Combine(data, "images"), "*.png").First();
         // Resume with only a partial final batch missing, including a case-only rename.
         using (var db = WindowsSqlite.OpenForWrite(Path.Combine(data, "features.db")))

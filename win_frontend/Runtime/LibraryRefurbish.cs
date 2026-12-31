@@ -232,7 +232,7 @@ internal static class LibraryRefurbish
             foreach (var item in cleaned)
             {
                 db.Execute("INSERT OR IGNORE INTO image_features(image_path) VALUES (?)", token, item.After);
-                db.Execute("UPDATE image_features SET md5 = ?, dhash = NULL, phash = NULL, sync_key = ?, file_size = ?, mtime_ns = ? WHERE image_path = ?",
+                db.Execute("UPDATE image_features SET md5 = ?, dhash = NULL, phash = NULL, sync_key = ?, sync_key_revision = NULL, file_size = ?, mtime_ns = ? WHERE image_path = ?",
                     token, item.FileMd5, item.PixelKey, item.Size, item.Modified, item.After);
                 db.Execute("DELETE FROM sync_key_checks WHERE image_path = ?", token, item.After);
                 if (!inPlace) continue;
