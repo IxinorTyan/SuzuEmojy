@@ -258,6 +258,16 @@ internal static class LanSyncTests
         Require(partial.Resources.Length == 0 && partial.Categories.Any(c => c.Id == w) &&
             retained.Resources.Single().Categories.SequenceEqual([w]),
             "An unreadable image must defer folder deletion and retain its last known membership.");
+        var withHeld = folderBase with { Resources = [.. folderBase.Resources, new(bKey, [], [])] };
+        var phoneDeleted = new SyncLibrary([other], [new(bKey, [], [])]);
+        var deferred = SyncMerge.Reconcile(withHeld, withHeld, phoneDeleted, held: [bKey]).Library;
+        Require(deferred.Categories.Contains(miku) && deferred.Resources.Length == 0,
+            "Deferring a folder deletion resurrected an unchanged image deleted on the phone.");
+        Require(SyncMerge.Reconcile(withHeld, withHeld, folderDeleted, incomplete: true).Library.Resources.Single().Categories.SequenceEqual([w]),
+            "An incomplete scan removed membership from an image that survived on both devices.");
+        var unlinked = withHeld with { Resources = [new(aKey, [], []), new(bKey, [], [])] };
+        Require(SyncMerge.Reconcile(withHeld, unlinked, phoneDeleted, held: [bKey]).Library.Resources.Single().Key == aKey,
+            "Deferring a folder deletion hid a real Windows membership edit.");
         var unsorted = folderBase with { Resources = [new(aKey, ["新", "a"], [a, w])] };
         var canonical = SyncMerge.Reconcile(null, unsorted, unsorted).Library;
         Require(canonical.Resources.Single().Keywords.SequenceEqual(["a", "新"]) &&
@@ -283,6 +293,15 @@ internal static class LanSyncTests
         var retry = SyncMerge.Reconcile(checkpoint, merged, merged, previouslyHeld: held, held: held).Library;
         Require(checkpoint.Resources.Length == 35_001 && retry.Resources.Select(r => r.Key)
             .SequenceEqual(replaced.Resources.Select(r => r.Key)), "A repeated partial sync at the resource limit lost the common baseline.");
+        try
+        {
+            SyncLibrary.Validate(checkpoint);
+            throw new InvalidOperationException("Recovery rows must not raise the live resource limit.");
+        }
+        catch (InvalidDataException) { }
+        var recovered = SyncMerge.Reconcile(checkpoint, original, original, previouslyHeld: held).Library;
+        Require(recovered.Resources.Select(r => r.Key).SequenceEqual(original.Resources.Select(r => r.Key)),
+            "Recovery at the resource limit lost the restored image or gallery order.");
     }
 
     private static async Task ServeReconciliationFixture(string output)

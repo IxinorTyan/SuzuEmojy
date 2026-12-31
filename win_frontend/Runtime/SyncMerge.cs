@@ -21,12 +21,12 @@ internal sealed record SyncMerge(SyncLibrary Library, Dictionary<string, string>
             baseline = baseline?.Without(held);
         }
         // A checkpoint can contain extra recovery rows beyond the live resource limit.
-        if (baseline is not null) SyncLibrary.Validate(baseline);
-        // A skipped image may still belong to a folder missing on one side.
-        if (baseline is not null && (incomplete || held is { Count: > 0 }))
-            baseline = WithoutUnsafeFolderDeletes(baseline, preferred, other);
+        if (baseline is not null) SyncLibrary.Validate(baseline, previouslyHeld);
         var old = baseline ?? SyncLibrary.Empty;
-        var oldCategories = old.Categories.ToDictionary(c => c.Id);
+        // Defer unsafe folder deletes without changing the membership used by Edited.
+        var folders = incomplete || held is { Count: > 0 }
+            ? WithoutUnsafeFolderDeletes(old, preferred, other) : old.Categories;
+        var oldCategories = folders.ToDictionary(c => c.Id);
         var preferredIds = preferred.Categories.ToDictionary(c => c.Id, c => c.Id);
         var otherIds = other.Categories.ToDictionary(c => c.Id, c => c.Id);
         var unmatched = preferred.Categories.Where(c => !oldCategories.ContainsKey(c.Id)).ToDictionary(c => c.Name);
@@ -84,7 +84,10 @@ internal sealed record SyncMerge(SyncLibrary Library, Dictionary<string, string>
                     resources.Add(key, kept with { Categories = kept.Categories.Where(categoriesById.ContainsKey).ToArray() });
                 continue;
             }
-            var categories = Set(prior?.Categories, left.Categories, right.Categories);
+            var priorLinks = prior?.Categories;
+            if (priorLinks is not null && folders.Length != old.Categories.Length)
+                priorLinks = Array.FindAll(priorLinks, oldCategories.ContainsKey);
+            var categories = Set(priorLinks, left.Categories, right.Categories);
             if (restoreMembers.Count > 0)
                 categories = categories.Union(left.Categories.Where(restoreMembers.Contains))
                     .OrderBy(id => id, StringComparer.Ordinal).ToArray();
@@ -93,7 +96,7 @@ internal sealed record SyncMerge(SyncLibrary Library, Dictionary<string, string>
             resources.Add(key, new(key, Set(prior?.Keywords, left.Keywords, right.Keywords),
                 categories));
         }
-        var catOrder = Order(old.Categories.Select(c => c.Id), preferred.Categories.Select(c => c.Id),
+        var catOrder = Order(folders.Select(c => c.Id), preferred.Categories.Select(c => c.Id),
             other.Categories.Select(c => c.Id), categoriesById.Keys);
         // During a partial round each endpoint keeps held items in its own
         // slots. Their positions are not a common baseline after recovery.
@@ -115,15 +118,13 @@ internal sealed record SyncMerge(SyncLibrary Library, Dictionary<string, string>
             .Where(pair => categoriesById.ContainsKey(pair.Value)).ToDictionary(pair => pair.Value, pair => pair.Key);
     }
 
-    private static SyncLibrary WithoutUnsafeFolderDeletes(SyncLibrary baseline, SyncLibrary preferred, SyncLibrary other)
+    private static SyncCategory[] WithoutUnsafeFolderDeletes(SyncLibrary baseline, SyncLibrary preferred, SyncLibrary other)
     {
         // Treat a folder still present on either side as retained, without
         // replacing its live metadata with the checkpoint's old version.
         var first = preferred.Categories.Select(c => c.Id).ToHashSet();
         var second = other.Categories.Select(c => c.Id).ToHashSet();
-        var retained = baseline.Categories.Where(c => first.Contains(c.Id) == second.Contains(c.Id)).ToArray();
-        var ids = retained.Select(c => c.Id).ToHashSet();
-        return new(retained, baseline.Resources.Select(r => r with { Categories = r.Categories.Where(ids.Contains).ToArray() }).ToArray());
+        return baseline.Categories.Where(c => first.Contains(c.Id) == second.Contains(c.Id)).ToArray();
     }
 
     private static SyncLibrary Remap(SyncLibrary library, Dictionary<string, string> ids) => new(

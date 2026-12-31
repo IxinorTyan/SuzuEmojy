@@ -19,11 +19,13 @@ internal sealed record SyncLibrary(SyncCategory[] Categories, SyncResource[] Res
     internal static bool IsId(string? value) => value is not null && Id.IsMatch(value);
     internal static bool IsKey(string? value) => value is not null && Key.IsMatch(value);
 
-    internal static void Validate(SyncLibrary? library)
+    internal static void Validate(SyncLibrary? library, ISet<string>? recoveryKeys = null)
     {
         void Require(bool condition) { if (!condition) throw new InvalidDataException("同步清单无效。"); }
         if (library?.Categories is null || library.Resources is null) throw new InvalidDataException("同步清单无效。");
-        Require(library.Categories.Length <= 10_000 && library.Resources.Length <= 35_000);
+        Require(library.Categories.Length <= 10_000);
+        if (library.Resources.Length > 35_000)
+            Require(recoveryKeys is not null && library.Resources.Count(r => r is null || !recoveryKeys.Contains(r.Key)) <= 35_000);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var c in library.Categories)
