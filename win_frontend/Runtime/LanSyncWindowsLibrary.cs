@@ -100,19 +100,17 @@ internal sealed class LanSyncWindowsLibrary(string data)
         using var state = WindowsSqlite.OpenIfPresent(Path.Combine(Root, "features.db"));
         var bindings = ReadState(state, "bindings:" + peer, token) is { } jsonBindings
             ? JsonSerializer.Deserialize<Dictionary<string, string>>(jsonBindings)! : new();
-        using var categoryDb = WindowsSqlite.OpenIfPresent(Path.Combine(Root, "categories.db"));
-        var rowIds = categoryDb?.Read("SELECT name, id FROM categories", 2, token)
-            .ToDictionary(row => row[0]!, row => "db:" + row[1]) ?? new();
+        var rowIds = new Dictionary<string, string>();
         var groups = new List<(string Name, string? Icon, List<string> Members)>();
-        ReadCategories(Root, ReadObject(Root, "category_icons.json"), groups, token);
+        ReadCategories(Root, ReadObject(Root, "category_icons.json"), groups, token, rowIds);
         var folders = new Dictionary<string, Folder>();
         var categories = new List<SyncCategory>();
         var iconFiles = new Dictionary<string, string>();
-        var library = LibrarySnapshotReader.Read(Root, token);
+        var images = ReadImages(Root, groups, token, out _);
         foreach (var (name, icon, members) in groups.Where(g => !Reserved(g.Name)))
         {
             token.ThrowIfCancellationRequested();
-            var local = rowIds.GetValueOrDefault(name) ?? "legacy:" + name;
+            var local = rowIds.TryGetValue(name, out var rowId) ? "db:" + rowId : "legacy:" + name;
             var id = bindings.GetValueOrDefault(local) ?? LanSyncHost.Hex(LanSyncHost.Hash(Encoding.UTF8.GetBytes(device + ":" + local))).Substring(0, 32);
             folders.Add(id, new(local, name, icon, members.ToArray()));
             SyncIcon? portable = null;
@@ -135,12 +133,12 @@ internal sealed class LanSyncWindowsLibrary(string data)
         var paths = new Dictionary<string, List<string>>();
         var resources = new Dictionary<string, SyncResource>();
         var skipped = new List<string>();
-        var checkedImages = LanSyncWorkers.Map(library.Images.Length, i =>
-            ReadImage(library.Images[i], token), token);
+        var checkedImages = LanSyncWorkers.Map(images.Length, i =>
+            ReadImage(images[i], token), token);
         for (int i = 0; i < checkedImages.Length; i++)
         {
             token.ThrowIfCancellationRequested();
-            var sticker = library.Images[i];
+            var sticker = images[i];
             var (key, failed) = checkedImages[i];
             if (failed) skipped.Add(sticker.Name);
             if (key is null) continue;
@@ -160,7 +158,7 @@ internal sealed class LanSyncWindowsLibrary(string data)
         }
         var snapshot = new SyncLibrary(categories.ToArray(), resources.Values.ToArray());
         SyncLibrary.Validate(snapshot);
-        return new(snapshot, folders, paths, iconFiles, library.Images.Select(s => s.Name).ToArray(), skipped.ToArray());
+        return new(snapshot, folders, paths, iconFiles, images.Select(s => s.Name).ToArray(), skipped.ToArray());
     }
 
     private static (string? Key, bool Failed) ReadImage(Sticker sticker, CancellationToken token)

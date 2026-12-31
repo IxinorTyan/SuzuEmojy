@@ -21,15 +21,10 @@ internal static class LibrarySnapshotReader
     {
         var root = Path.GetFullPath(data);
         if (Directory.Exists(root)) root = RuntimePrimitives.ExistingPath(root);
-        var paths = OrderedImages(root, token);
-        var byName = new Dictionary<string, (string Path, string Name)>(FileNames);
-        foreach (var item in paths) byName[item.Name] = item;
-
-        var icons = ReadObject(root, "category_icons.json");
         var groups = new List<(string Name, string? Icon, List<string> Members)>();
-        ReadCategories(root, icons, groups, token);
+        ReadCategories(root, ReadObject(root, "category_icons.json"), groups, token);
+        var images = ReadImages(root, groups, token, out var byName);
         var categories = new List<Category>();
-        var membership = new Dictionary<string, List<string>>(FileNames);
         foreach (var group in groups)
         {
             if (Reserved(group.Name)) continue;
@@ -41,30 +36,61 @@ internal static class LibrarySnapshotReader
                 icon = null;
             }
             categories.Add(new(group.Name, icon, iconPath));
-            var seen = new HashSet<string>(FileNames);
-            foreach (var name in group.Members)
-            {
-                if (!byName.ContainsKey(name) || !seen.Add(name)) continue;
-                if (!membership.TryGetValue(name, out var list)) membership.Add(name, list = new());
-                list.Add(group.Name);
-            }
-        }
-
-        var keywords = new Dictionary<string, string>(FileNames);
-        foreach (var (path, value) in ReadObject(root, "metadata.json")) keywords[Name(path)] = Keyword(value);
-        foreach (var row in Rows(root, "metadata.db", "SELECT image_path, keywords FROM image_metadata", 2, token))
-            keywords[Name(row[0])] = row[1] ?? "";
-        var stickers = new List<Sticker>(paths.Count);
-        foreach (var file in paths)
-        {
-            token.ThrowIfCancellationRequested();
-            stickers.Add(new(file.Path, file.Name, keywords.GetValueOrDefault(file.Name) ?? "",
-                membership.TryGetValue(file.Name, out var list) ? list.ToArray() : [],
-                AnimatedFormats.Contains(Path.GetExtension(file.Name))));
         }
 
         return new(ReadObject(root, "config.json"), LibraryPalettes.Create(), categories.ToArray(),
-            stickers.ToArray(), ReadRecent(root, byName, token), ReadWallpaper(root));
+            images, ReadRecent(root, byName, token), ReadWallpaper(root));
+    }
+
+    internal static Sticker[] ReadImages(string root, List<(string Name, string? Icon, List<string> Members)> groups,
+        CancellationToken token, out Dictionary<string, (string Path, string Name)> byName)
+    {
+        var paths = OrderedImages(root, token, null, out byName);
+        var membership = new Dictionary<string, List<string>>(FileNames);
+        foreach (var group in groups)
+        {
+            if (Reserved(group.Name)) continue;
+            foreach (var name in group.Members)
+            {
+                if (!byName.ContainsKey(name)) continue;
+                if (!membership.TryGetValue(name, out var list)) membership.Add(name, list = new());
+                // Each group is visited once, so duplicate links repeat the last group.
+                if (list.Count == 0 || list[list.Count - 1] != group.Name) list.Add(group.Name);
+            }
+        }
+
+        var keywords = ReadKeywords(root, byName, token);
+        var stickers = new Sticker[paths.Count];
+        for (int i = 0; i < paths.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var file = paths[i];
+            stickers[i] = new(file.Path, file.Name, keywords.GetValueOrDefault(file.Name) ?? "",
+                membership.TryGetValue(file.Name, out var list) ? list.ToArray() : [],
+                AnimatedFormats.Contains(Path.GetExtension(file.Name)));
+        }
+        return stickers;
+    }
+
+    private static Dictionary<string, string> ReadKeywords(string root,
+        Dictionary<string, (string Path, string Name)> byName, CancellationToken token)
+    {
+        var rows = Rows(root, "metadata.db", "SELECT image_path, keywords FROM image_metadata", 2, token);
+        var keywords = new Dictionary<string, string>(rows.Count, FileNames);
+        // Row counts alone cannot prove coverage: old paths may be stale or aliases.
+        if (rows.Count >= byName.Count)
+        {
+            ApplyDatabase();
+            if (byName.Keys.All(keywords.ContainsKey)) return keywords;
+        }
+        foreach (var (path, value) in ReadObject(root, "metadata.json")) keywords[Name(path)] = Keyword(value);
+        ApplyDatabase();
+        return keywords;
+
+        void ApplyDatabase()
+        {
+            foreach (var row in rows) keywords[Name(row[0])] = row[1] ?? "";
+        }
     }
 
     internal static IEnumerable<FileInfo> EnumerateImages(string root, CancellationToken token)
@@ -94,34 +120,43 @@ internal static class LibrarySnapshotReader
     private static bool IsStoredImage(FileInfo file) => IsImageName(file.Name) &&
         ((file.Attributes & FileAttributes.ReparsePoint) == 0 || File.Exists(file.FullName));
 
-    internal static List<(string Path, string Name)> OrderedImages(string root, CancellationToken token, WindowsSqlite? db = null)
+    internal static List<(string Path, string Name)> OrderedImages(string root, CancellationToken token, WindowsSqlite? db = null) =>
+        OrderedImages(root, token, db, out _);
+
+    private static List<(string Path, string Name)> OrderedImages(string root, CancellationToken token, WindowsSqlite? db,
+        out Dictionary<string, (string Path, string Name)> byName)
     {
-        var paths = ImageFiles(root, token);
-        var byName = new Dictionary<string, (string Path, string Name)>(FileNames);
-        foreach (var item in paths) byName[item.Name] = item;
+        var paths = EnumerateImages(root, token).Select(file => (Path: file.FullName, file.Name)).ToList();
+        byName = new(paths.Count, FileNames);
+        // Match the last entry of the former descending sort for case-only aliases.
+        foreach (var item in paths)
+            if (!byName.TryGetValue(item.Name, out var previous) || CompareNames(item.Name, previous.Name) < 0)
+                byName[item.Name] = item;
 
         const string query = "SELECT image_path FROM item_orders ORDER BY sort_order ASC";
         var order = db?.Read(query, 1, token) ?? Rows(root, "order.db", query, 1, token);
-        var ordered = (order.Count > 0 ? order.Select(row => row[0]) : ReadNames(root, "order.json"))
-            .Select(Name).Distinct(FileNames).ToArray();
-        var alreadyOrdered = new HashSet<string>(ordered, FileNames);
-        var sorted = new List<(string Path, string Name)>(paths.Count);
-        foreach (var file in paths)
-            if (!alreadyOrdered.Contains(file.Name)) sorted.Add(file);
-        foreach (var name in ordered)
-            if (byName.TryGetValue(name, out var file)) sorted.Add(file);
-        return sorted;
+        var ordered = new List<(string Path, string Name)>(Math.Min(order.Count, paths.Count));
+        var seen = new HashSet<string>(FileNames);
+        foreach (var path in order.Count > 0 ? order.Select(row => row[0]) : ReadNames(root, "order.json"))
+            if (byName.TryGetValue(Name(path), out var file) && seen.Add(file.Name)) ordered.Add(file);
+
+        // Only files missing from the saved order use descending Unicode order.
+        if (ordered.Count == paths.Count) return ordered;
+        if (ordered.Count != 0) paths.RemoveAll(file => seen.Contains(file.Name));
+        paths.Sort((a, b) => CompareNames(b.Name, a.Name));
+        paths.AddRange(ordered);
+        return paths;
     }
 
     internal static void ReadCategories(string root, Dictionary<string, JsonElement> icons,
-        List<(string Name, string? Icon, List<string> Members)> groups, CancellationToken token)
+        List<(string Name, string? Icon, List<string> Members)> groups, CancellationToken token, Dictionary<string, string>? rowIds = null)
     {
         using var db = WindowsSqlite.OpenIfPresent(Path.Combine(root, "categories.db"));
         if (db is not null)
         {
             // Both tables describe one view of the sidebar. Read them at the same revision.
             db.Read("BEGIN", 0, token);
-            var rows = db.Read("SELECT name, icon_path FROM categories ORDER BY sort_order ASC, id ASC", 2, token);
+            var rows = db.Read("SELECT name, icon_path, id FROM categories ORDER BY sort_order ASC, id ASC", 3, token);
             var relations = db.Read("SELECT category_name, image_path FROM category_images", 2, token);
             db.Read("COMMIT", 0, token);
             if (rows.Count != 0)
@@ -129,6 +164,7 @@ internal static class LibrarySnapshotReader
                 var byCategory = new Dictionary<string, List<string>>(StringComparer.Ordinal);
                 foreach (var row in rows)
                 {
+                    rowIds?.Add(row[0]!, row[2] ?? "");
                     if (row[0] is not { } name || byCategory.ContainsKey(name)) continue;
                     var members = new List<string>();
                     byCategory.Add(name, members);

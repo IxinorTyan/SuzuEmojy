@@ -47,7 +47,7 @@ internal static class NativeGalleryTests
             """);
         SeedDatabase(root, "metadata.db", """
             CREATE TABLE image_metadata(image_path TEXT, keywords TEXT);
-            INSERT INTO image_metadata VALUES('动图.GIF','数据库标签');
+            INSERT INTO image_metadata VALUES('动图.GIF','数据库标签'),('old1.png','1'),('old2.png','2'),('old3.png','3');
             """);
         SeedDatabase(root, "recent.db", """
             CREATE TABLE recent_history(id INTEGER, image_path TEXT, used_at TEXT);
@@ -63,6 +63,18 @@ internal static class NativeGalleryTests
         Require(files.Select((path, i) => before[i].SequenceEqual(File.ReadAllBytes(path))).All(equal => equal) &&
             files.Length == Directory.GetFiles(root, "*", SearchOption.AllDirectories).Length,
             "Browsing older databases must not migrate schema, change original bytes or create files.");
+        File.WriteAllBytes(Path.Combine(images, "表情.PNG"), Convert.FromBase64String(NativeIdentityTests.Rgba));
+        var device = new string('a', 32);
+        var peer = new string('b', 32);
+        var bound = new string('c', 32);
+        SeedDatabase(root, "features.db", $$"""
+            CREATE TABLE lan_sync_state(key TEXT PRIMARY KEY, value TEXT);
+            INSERT INTO lan_sync_state VALUES('bindings:{{peer}}','{"db:2":"{{bound}}"}');
+            """);
+        var capture = new LanSyncWindowsLibrary(root).Read(device, peer, CancellationToken.None);
+        Require(capture.Folders[bound].Name == "最前" && capture.Library.Resources.Single().Categories.SequenceEqual([bound]) &&
+            capture.Order.SequenceEqual(mixed.Images.Select(image => image.Name)),
+            "LAN capture lost the SQLite category binding, its image membership, or gallery order.");
         await CheckParity(backend, populatedFixture);
     }
 
