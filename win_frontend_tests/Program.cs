@@ -2321,11 +2321,11 @@ internal static class Program
                 }
                 var steady = Folder("静态");
                 await WaitForCards(window, initial.Images.Length);
-                await Apply(new("create_category", Value: "新增"));
+                await Apply(new CategoryCreation("新增"));
                 Require(Folder("新增").HasAnimatedProperties == motion && ReferenceEquals(steady, Folder("静态")),
                     "Only the new folder should fade in; existing controls must be reused.");
                 await Frame();
-                await Apply(new("remove_category", Category: "新增"), window.SidebarMotionLayer);
+                await Apply(new CategoryRemoval("新增"), window.SidebarMotionLayer);
                 Require(observedGhosts == (motion ? 1 : 0) && ReferenceEquals(steady, Folder("静态")),
                     "Deleting a folder must leave only one short-lived, non-interactive ghost.");
                 if (motion)
@@ -2346,7 +2346,7 @@ internal static class Program
                 Require(Picture(added.Name).HasAnimatedProperties == motion && !Picture(initial.Images[0].Name).HasAnimatedProperties &&
                     ReferenceEquals(existing, Card(initial.Images[0].Name)),
                     "New images should enter without replacing or fading existing cards.");
-                await Apply(new("delete", [added.Path]), window.GalleryMotion);
+                await Apply(new ImageDeletion.Selected([added.Path]), window.GalleryMotion);
                 Require(observedGhosts == (motion ? 1 : 0), "A deleted image must leave a short-lived visible ghost.");
 
                 ModifiedClick(steady, ModifierKeys.None);
@@ -2363,7 +2363,7 @@ internal static class Program
                 async Task RollbackRejectedMove()
                 {
                     // The open window still has the destination, but it is gone on disk.
-                    await commands.Run(new("remove_category", Category: "动图"), reload: false);
+                    await commands.Run(new CategoryRemoval("动图"), reload: false);
                     var before = window.Gallery.Items.Select(item => item.Path).ToArray();
                     int commits = 0;
                     void Changed(LibrarySnapshot _) => commits++;
@@ -2473,7 +2473,7 @@ internal static class Program
             static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             void Start(string name) => Folder(name).ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "批量选择"))
                 .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            void RequireFolders(params string[] names) => Require(window.SelectedCategoryDeletion()?.Categories?.ToHashSet().SetEquals(names) == true &&
+            void RequireFolders(params string[] names) => Require(window.SelectedCategoryDeletion()?.Names.ToHashSet().SetEquals(names) == true &&
                 window.Categories.Children.OfType<Button>().Where(Selector.GetIsSelected).Select(button => (string)button.ToolTip).ToHashSet().SetEquals(names),
                 "Only the chosen category folders should be checked and included in the deletion command.");
 
@@ -2529,7 +2529,7 @@ internal static class Program
             Start("静态");
             Click(Folder("动图"));
             var command = window.SelectedCategoryDeletion()!;
-            Require(command.Paths is null && !command.DeleteImages, "Folder batch deletion must never request deletion of sticker files.");
+            Require(command.Paths is null && LibraryEdits.Handles(command), "Folder batch deletion must never request deletion of sticker files.");
             var result = await commands.Run(command, reload: true);
             var saved = result.Snapshot!;
             Require(result.Result.Count == 2 && saved.Categories.Select(category => category.Name).SequenceEqual(["收藏"]) &&
@@ -2808,7 +2808,7 @@ internal static class Program
 
         var data = Path.Combine(output, $"intake-{Guid.NewGuid():N}");
         var commands = new LibraryCommands(repo, data);
-        var setup = await commands.Run(new("create_category", Value: "网页图片"), reload: true);
+        var setup = await commands.Run(new CategoryCreation("网页图片"), reload: true);
         var window = new MainWindow(setup.Snapshot!, offscreen: true, commands: commands);
         try
         {
@@ -2930,7 +2930,7 @@ internal static class Program
 
         var data = Path.Combine(output, $"queue-{Guid.NewGuid():N}");
         var commands = new LibraryCommands(repo, data);
-        var setup = await commands.Run(new("create_category", Value: "第一批"), reload: true);
+        var setup = await commands.Run(new CategoryCreation("第一批"), reload: true);
         var window = new MainWindow(setup.Snapshot!, offscreen: true, commands: commands);
         try
         {
@@ -3100,10 +3100,10 @@ internal static class Program
                 window.GalleryNotice.Heading.Text == "部分文件处理失败" && window.GalleryNotice.Detail.Text.Contains("成功导入 1 张") &&
                 window.GalleryNotice.Detail.Text.Contains("失败 1 张"), "Mixed imports should show both success and failure in one notice.");
             var secondCopy = window.Gallery.Items.Single(item => item.Path != path);
-            var cleanup = await commands.Run(new("delete", [secondCopy.Path]), reload: true);
+            var cleanup = await commands.Run(new ImageDeletion.Selected([secondCopy.Path]), reload: true);
             window.AcceptSnapshot(cleanup.Snapshot!, null, updateSettings: false);
             window.GalleryNotice.Dismiss();
-            var renamed = await commands.Run(new("rename_category", Category: "中文分类", Value: "收藏"), reload: true);
+            var renamed = await commands.Run(new CategoryRename("中文分类", "收藏"), reload: true);
             window.AcceptSnapshot(renamed.Snapshot!, "收藏", updateSettings: false);
             Require(window.Gallery.Items.Single().Categories.SequenceEqual(new[] { "收藏" }),
                 "A mutation should refresh the current category from the persisted snapshot.");
@@ -3128,7 +3128,7 @@ internal static class Program
             Require(!window.OnSettingsPage && !window.Topmost && saved.Dark && saved.Recent is [var recent] && recent == savedImage.Name &&
                 window.Toolbar.Children.OfType<Button>().Single(button => Equals(button.ToolTip, "设置")).Visibility == Visibility.Collapsed,
                 "Settings must save on return, update the window immediately and keep recent history.");
-            var deleted = await commands.Run(new("delete", [path]), reload: true);
+            var deleted = await commands.Run(new ImageDeletion.Selected([path]), reload: true);
             window.AcceptSnapshot(deleted.Snapshot!, null, updateSettings: false);
             Require(deleted.Result.Count == 1 && window.Gallery.Items.Count == 0 && File.Exists(fixture.Images[0].Path),
                 "Deleting the imported copy must leave the fixture source intact.");

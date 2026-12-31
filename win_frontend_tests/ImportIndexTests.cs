@@ -58,7 +58,7 @@ internal static class ImportIndexTests
             "The old file identity remained indexed after replacement.");
 
         var commands = new LibraryCommands(root, data);
-        var deleted = await commands.Run(new("delete", [gif]), false);
+        var deleted = await commands.Run(new ImageDeletion.Selected([gif]), false);
         Require(deleted.Result.Error is null && !LibraryImportIndex.Read(data, token).Files.ContainsKey(Path.GetFileName(gif)),
             "Deletion left a live derived identity behind.");
 

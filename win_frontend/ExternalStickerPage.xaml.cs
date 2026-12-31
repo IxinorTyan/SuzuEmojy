@@ -223,7 +223,7 @@ public partial class ExternalStickerPage : UserControl
     {
         if (telegram || busy || left || cleanup is not null) return;
         name = name.Trim();
-        await Execute(new("create_category", Value: name), UiLanguage.T("正在新建分组…"), LeavePolicy.FinishBeforeLeaving,
+        await Execute(new CategoryCreation(name), UiLanguage.T("正在新建分组…"), LeavePolicy.FinishBeforeLeaving,
             _ => Status.Text = UiLanguage.F("已新建分组：{0}", name), reload: true, target: name);
     }
 
@@ -452,7 +452,7 @@ public partial class ExternalStickerPage : UserControl
             if (snapshot is not null)
             {
                 if (category is not null)
-                    category.SetOptions(command.Action == "create_category" ? target! : category.Value,
+                    category.SetOptions(command is CategoryCreation ? target! : category.Value,
                         CategoryOptions(snapshot.Categories));
                 accept(snapshot, string.IsNullOrEmpty(target) ? null : target);
             }
@@ -468,7 +468,7 @@ public partial class ExternalStickerPage : UserControl
         }
         catch (Exception)
         {
-            if (!left) Status.Text = command.Action == "create_category"
+            if (!left) Status.Text = command is CategoryCreation
                 ? UiLanguage.T("新建分组失败，请检查名称是否已存在或不合法。") : UiLanguage.T("操作失败，请重试");
             if (!left) RecordLog(activity);
         }

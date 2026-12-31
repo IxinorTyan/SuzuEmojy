@@ -10,8 +10,7 @@ using System.Threading.Tasks;
 namespace SuzuEmojy.Windows;
 
 internal record LibraryCommand(string Action, string[]? Paths = null, string? Category = null,
-    string? Value = null, string? Destination = null, string[]? Categories = null,
-    bool DeleteImages = false,
+    string? Value = null, string? Destination = null,
     int Limit = 30, string Kind = "all", int Threshold = 6, bool ReportProgress = false,
     string? Account = null, ExternalSticker[]? Items = null, string? BotToken = null, string? ApiProxy = null,
     string? OutputFormat = null, bool ZipOutput = false, string[]? Links = null, string? CancelFile = null,
@@ -48,9 +47,27 @@ internal abstract record ImageOrderEdit : LibraryCommand
     internal sealed record Edge(string[] Paths, bool Front) : ImageOrderEdit(Paths);
 }
 
+internal sealed record CategoryCreation(string Name) : LibraryCommand("create_category");
+internal sealed record CategoryRename(string OldName, string NewName) : LibraryCommand("rename_category");
+internal sealed record CategoryIconEdit(string Name, string Emoji = "") : LibraryCommand("category_icon")
+{
+    internal static CategoryIconEdit FromImage(string name, string path) => new(name) { Paths = [path] };
+}
+internal sealed record CategoryRemoval(string Name) : LibraryCommand("remove_category");
+internal sealed record BatchCategoryRemoval(string[] Names) : LibraryCommand("remove_categories");
 internal sealed record CategoryOrderEdit(string[] Names) : LibraryCommand("category_order");
 internal enum KeywordChange { Replace, Add, Remove }
 internal sealed record KeywordEdit(string[] Paths, KeywordChange Change, string Text) : LibraryCommand("tags", Paths);
+
+internal abstract record ImageDeletion : LibraryCommand
+{
+    private ImageDeletion(string action) : base(action) { }
+
+    internal sealed record Selected(string[] Sources) : ImageDeletion("delete");
+    internal sealed record WithCategory(string Name) : ImageDeletion("remove_category");
+}
+
+internal sealed record ImageResize(string[] Sources, int MaxSide) : LibraryCommand("resize");
 
 internal sealed record InboxImport(InboxFile[] Files) : LibraryCommand("import_inbox");
 internal sealed record FileExport(string[] Sources, string Folder) : LibraryCommand("export_files");

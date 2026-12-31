@@ -159,7 +159,7 @@ internal static class LibraryRefurbishTests
             "The default 720 limit must preserve smaller animated GIFs byte for byte.");
         try
         {
-            await commands.Run(new("resize", paths, Limit: 721), false);
+            await commands.Run(new ImageResize(paths, 721), false);
             throw new InvalidOperationException("A manual resize above 720 must be rejected.");
         }
         catch (ArgumentOutOfRangeException) { }
@@ -170,7 +170,7 @@ internal static class LibraryRefurbishTests
         }
         catch (ArgumentException) { }
         await CheckDefaultGifLimit(work, gif);
-        var result = await commands.Run(new("resize", paths, Limit: 64), true);
+        var result = await commands.Run(new ImageResize(paths, 64), true);
         var saved = LibrarySnapshotReader.Read(data, token);
         Require(result.Result is { Count: 2, Skipped: 1, Failed: 0 } && PixelSize(paths[0]) == (64, 32) &&
             PixelSize(paths[1]) == (64, 64) && File.ReadAllBytes(paths[2]).SequenceEqual(unchanged) &&

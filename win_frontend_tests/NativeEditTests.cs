@@ -29,15 +29,15 @@ internal static class NativeEditTests
         File.WriteAllText(Path.Combine(root, "order.json"), """["丙.png","🫖甲.png","乙.gif"]""");
         File.WriteAllText(Path.Combine(root, "recent.json"), """["乙.gif","丙.png","不存在.gif"]""");
         var before = await LibrarySnapshot.ReadAsync(root);
-        await Fails(() => runtime.Run(new("create_category", Value: "all"), true));
+        await Fails(() => runtime.Run(new CategoryCreation("all"), true));
         Require((await LibrarySnapshot.ReadAsync(root)).Categories.SequenceEqual(before.Categories),
             "A rejected first operation made the old JSON index unreadable.");
         const string renamed = " 选 ' ? ";
-        var afterRename = (await runtime.Run(new("rename_category", Category: "旧分类", Value: renamed), true)).Snapshot!;
+        var afterRename = (await runtime.Run(new CategoryRename("旧分类", renamed), true)).Snapshot!;
         Require(afterRename.Categories[0].Name == renamed.Trim() && afterRename.Categories[0].IconPath == first &&
             afterRename.Images.Single(x => x.Path == first).Categories.SequenceEqual(new[] { renamed.Trim() }),
             "Renaming a JSON-only category lost its icon or member.");
-        var created = (await runtime.Run(new("create_category", Value: " 新收藏 "), true)).Snapshot!;
+        var created = (await runtime.Run(new CategoryCreation(" 新收藏 "), true)).Snapshot!;
         Require(created.Categories.Select(x => x.Name).SequenceEqual(new[] { renamed.Trim(), "另一个", "新收藏" }),
             "New categories must append without replacing older categories.");
         await Fails(() => runtime.Run(MembershipEdit.Add([first, outsider], "新收藏"), true));
@@ -49,7 +49,7 @@ internal static class NativeEditTests
         Require(added.Result.Count == 1 && duplicate.Result.Count == 0 && moved.Result.Count == 1 &&
             removed.Result.Count == 1 && removedAgain.Result.Count == 0,
             "Membership changes should report affected images once and ignore duplicate operations.");
-        await runtime.Run(new("category_icon", [second], "新收藏"), false);
+        await runtime.Run(CategoryIconEdit.FromImage("新收藏", second), false);
         var afterOrder = (await runtime.Run(new CategoryOrderEdit(["新收藏", "另一个", renamed.Trim()]), true)).Snapshot!;
         Require(afterOrder.Categories[0].IconPath == second &&
             afterOrder.Images.Single(x => x.Path == second).Categories.SequenceEqual(new[] { "新收藏", "另一个" }) &&
@@ -63,7 +63,7 @@ internal static class NativeEditTests
             preview.Images.Single(x => x.Path == first).Categories.SequenceEqual(["新收藏", renamed.Trim()]),
             "A batch add must preview the persisted sidebar order, preserving existing memberships and gallery order.");
         await runtime.Run(MembershipEdit.Remove([first], "新收藏"), false);
-        await runtime.Run(new("category_icon", Category: "新收藏"), false);
+        await runtime.Run(new CategoryIconEdit("新收藏"), false);
 
         await runtime.Run(new KeywordEdit([first], KeywordChange.Add, "新词 保留 新词"), false);
         using (var metadata = WindowsSqlite.OpenForWrite(Path.Combine(root, "metadata.db")))
@@ -149,16 +149,22 @@ internal static class NativeEditTests
         var originalBytes = File.ReadAllBytes(iconMirror);
         // Deny replacement of the second mirror; the first publication and DB changes must roll back.
         using (File.Open(Path.Combine(root, "categories.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
-            await Fails(() => runtime.Run(new("rename_category", Category: "另一个", Value: "不应保存"), true), io: true);
+            await Fails(() => runtime.Run(new CategoryRename("另一个", "不应保存"), true), io: true);
         Require(originalBytes.SequenceEqual(File.ReadAllBytes(iconMirror)) &&
             (await LibrarySnapshot.ReadAsync(root)).Categories.Any(x => x.Name == "另一个") &&
             !Directory.EnumerateFiles(root, ".index-*").Any(), "A mirror failure left a partial edit.");
 
+        await Fails(() => runtime.Run(new BatchCategoryRemoval(["新收藏", "已不存在"]), true));
+        var removedBatch = await runtime.Run(new BatchCategoryRemoval(["新收藏", "新收藏"]), true);
+        Require(removedBatch.Result.Count == 1 && removedBatch.Snapshot!.Images.Length == 3 &&
+            removedBatch.Snapshot.Categories.Select(item => item.Name).SequenceEqual(["另一个", renamed.Trim()]),
+            "A stale batch must fail as a whole; a repeated category should count once and preserve originals.");
+
         foreach (var category in afterOrder.Categories)
-            await runtime.Run(new("remove_category", Category: category.Name), false);
+            await runtime.Run(new CategoryRemoval(category.Name), false);
         var final = await LibrarySnapshot.ReadAsync(root);
         Require(final.Categories.Length == 0 && new[] { first, second, third }.All(file => File.ReadAllBytes(file).SequenceEqual(new byte[] { 1, 2, 3 })) &&
-            !LibraryEdits.Handles(new("remove_category", DeleteImages: true)),
+            !LibraryEdits.Handles(new ImageDeletion.WithCategory("另一个")),
             "Removing a folder must not remove image originals or fall back to a stale JSON list.");
     }
 

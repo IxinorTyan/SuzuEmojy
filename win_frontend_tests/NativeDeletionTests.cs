@@ -26,7 +26,7 @@ internal static class NativeDeletionTests
         await commands.Run(new ImageOrderEdit.Subset([only, shared]), false);
         try
         {
-            await commands.Run(new("delete", [outside]), false);
+            await commands.Run(new ImageDeletion.Selected([outside]), false);
             throw new InvalidOperationException("Deletion accepted a path outside images.");
         }
         catch (ArgumentException) { }
@@ -36,7 +36,7 @@ internal static class NativeDeletionTests
         {
             try
             {
-                await commands.Run(new("delete", [only]), false);
+                await commands.Run(new ImageDeletion.Selected([only]), false);
                 throw new InvalidOperationException("An expected mirror write failure was ignored.");
             }
             catch (IOException) { }
@@ -46,7 +46,7 @@ internal static class NativeDeletionTests
             !Directory.EnumerateDirectories(images, ".suzu-delete-*").Any(),
             "Failed deletion did not restore the file and its indexes.");
 
-        var deletion = await commands.Run(new("remove_category", Category: "甲", DeleteImages: true), reload: true);
+        var deletion = await commands.Run(new ImageDeletion.WithCategory("甲"), reload: true);
         var remaining = deletion.Snapshot!;
         Require(deletion.Result.Count == 1 && !File.Exists(only) && File.Exists(shared) &&
             remaining.Categories.Length == 1 && remaining.Categories[0].IconPath == shared &&
@@ -55,7 +55,7 @@ internal static class NativeDeletionTests
         using (var metadata = WindowsSqlite.OpenIfPresent(Path.Combine(root, "metadata.db"))!)
             Require(metadata.Read("SELECT image_path FROM image_metadata", 1, CancellationToken.None).Single()[0] == "共享.png",
                 "Unselected metadata was removed.");
-        var last = await commands.Run(new("delete", [shared]), reload: true);
+        var last = await commands.Run(new ImageDeletion.Selected([shared]), reload: true);
         Require(last.Result.Count == 1 && last.Snapshot!.Images.Length == 0 && last.Snapshot.Categories[0].IconPath is null &&
             last.Snapshot.Recent.Length == 0 && File.Exists(outside), "Deleting a final image changed its empty category or library boundary.");
     }

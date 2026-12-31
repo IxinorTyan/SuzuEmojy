@@ -12,7 +12,7 @@ internal static class LibraryDeletion
 {
     private static readonly StringComparer FileNames = LibraryImagePaths.Comparer;
 
-    internal static LibraryResult? TryRun(string data, LibraryCommand command, CancellationToken token, IProgress<LibraryProgress>? progress)
+    internal static LibraryResult? TryRun(string data, ImageDeletion command, CancellationToken token, IProgress<LibraryProgress>? progress)
     {
         token.ThrowIfCancellationRequested();
         if (!Directory.Exists(data)) return new(0, 0, 0, null, [], null, null);
@@ -23,9 +23,9 @@ internal static class LibraryDeletion
         ReadCategories(root, ReadObject(root, "category_icons.json"), folders, token);
         string? removeGroup = null;
         List<string> targets;
-        if (command.Action == "remove_category")
+        if (command is ImageDeletion.WithCategory category)
         {
-            int selected = folders.FindIndex(group => group.Name == command.Category && !Reserved(group.Name));
+            int selected = folders.FindIndex(group => group.Name == category.Name && !Reserved(group.Name));
             if (selected < 0) return new(0, 0, 0, null, [], null, null);
             var removed = folders[selected];
             removeGroup = removed.Name;
@@ -37,7 +37,7 @@ internal static class LibraryDeletion
         }
         else
         {
-            var paths = command.Paths ?? [];
+            var paths = ((ImageDeletion.Selected)command).Sources;
             if (paths.Length == 0) return new(0, 0, 0, null, [], null, null);
             targets = LibraryImagePaths.Validate(RuntimePrimitives.ExistingPath(images), paths, token);
         }

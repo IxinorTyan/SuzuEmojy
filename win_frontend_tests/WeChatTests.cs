@@ -256,8 +256,8 @@ internal static class WeChatTests
         {
             string data = Path.Combine(output, "drop-" + grid);
             var commands = new LibraryCommands(repo, data);
-            await commands.Run(new("create_category", Value: "当前"), true);
-            await commands.Run(new("create_category", Value: "投放目标"), true);
+            await commands.Run(new CategoryCreation("当前"), true);
+            await commands.Run(new CategoryCreation("投放目标"), true);
             await commands.SaveSettings(new Dictionary<string, object> { ["sidebar_is_grid_mode"] = grid, ["disable_animations"] = true });
             var window = new MainWindow(await LibrarySnapshot.ReadAsync(data), true, commands);
             try

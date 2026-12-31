@@ -249,7 +249,7 @@ public partial class SimilarityPage : UserControl
         bool refreshMatches = false;
         try
         {
-            var response = await commands.Run(new("delete", paths), reload: true, progress: operation.Progress(SetProgress));
+            var response = await commands.Run(new ImageDeletion.Selected(paths), reload: true, progress: operation.Progress(SetProgress));
             if (response.Snapshot is { } snapshot)
             {
                 stickers = ByPath(snapshot);

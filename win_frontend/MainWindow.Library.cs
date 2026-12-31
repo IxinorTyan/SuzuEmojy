@@ -116,8 +116,8 @@ public partial class MainWindow
     {
         if (LibraryBusy || commands is null || (background && inboxWork.IsBusy)) return null;
         bool reordering = command is ImageOrderEdit or CategoryOrderEdit;
-        bool animateEdit = command is MembershipEdit or PackageImport or InboxImport ||
-            command.Action is "create_category" or "remove_category" or "remove_categories" or "delete";
+        bool animateEdit = command is MembershipEdit or PackageImport or InboxImport or
+            CategoryCreation or CategoryRemoval or BatchCategoryRemoval or ImageDeletion;
         var orderAction = reordering ? command.Action : null;
         var optimistic = reload && !background ? LibraryEditPreview.For(command) : null;
         bool showBusy = !background && !reordering && !animateEdit;
@@ -145,7 +145,7 @@ public partial class MainWindow
             if (optimistic is not null) pendingEdit = null;
             if (response.Snapshot is { } snapshot)
             {
-                if (command.Action == "resize" && response.Result.LibraryChanged)
+                if (command is ImageResize && response.Result.LibraryChanged)
                 {
                     gallery.InvalidateThumbnails();
                     ImagesResized?.Invoke();
@@ -352,7 +352,7 @@ public partial class MainWindow
     private void CreateCategory()
     {
         if (FluentDialog.AskText(this, library, UiLanguage.T("新建分组"), UiLanguage.T("请输入分组名称：")) is { } name)
-            Run(new("create_category", Value: name), UiLanguage.T("新建分组"));
+            Run(new CategoryCreation(name), UiLanguage.T("新建分组"));
     }
 
     private void ConfigureCategoryButton(Button button, Category category)
@@ -369,15 +369,15 @@ public partial class MainWindow
         {
             if (FluentDialog.AskText(this, library, UiLanguage.T("重命名"), UiLanguage.T("请输入新的分组名称："), name) is { Length: > 0 } replacement &&
                 replacement != name)
-                Run(new("rename_category", Category: name, Value: replacement), UiLanguage.T("重命名"),
+                Run(new CategoryRename(name, replacement), UiLanguage.T("重命名"),
                     nextCategory: current?.Name == name ? replacement : null);
         });
         menu.AddItem(UiLanguage.T("自定义 Emoji 图标"), () =>
         {
             if (FluentDialog.AskText(this, library, UiLanguage.T("自定义图标"), UiLanguage.T("请输入一个 Emoji 表情："), category.Icon ?? "") is { Length: > 0 } icon)
-                Run(new("category_icon", Category: name, Value: icon), UiLanguage.T("自定义 Emoji 图标"));
+                Run(new CategoryIconEdit(name, icon), UiLanguage.T("自定义 Emoji 图标"));
         });
-        menu.AddItem(UiLanguage.T("恢复默认图标"), () => Run(new("category_icon", Category: name), UiLanguage.T("恢复默认图标")));
+        menu.AddItem(UiLanguage.T("恢复默认图标"), () => Run(new CategoryIconEdit(name), UiLanguage.T("恢复默认图标")));
         menu.AddSeparator();
         menu.AddItem(UiLanguage.T("导出此分组..."), () => ExportFiles(library.Images.Where(item => item.Categories.Contains(name)).ToArray()));
         menu.AddSeparator();
@@ -389,7 +389,7 @@ public partial class MainWindow
             dialog.Button(UiLanguage.T("确定"), () => dialog.DialogResult = true);
             dialog.Button(UiLanguage.T("取消"), dialog.Close, primary: true);
             if (dialog.ShowModal() == true)
-                Run(new("remove_category", Category: name, DeleteImages: images.IsChecked == true), UiLanguage.T("删除分组"));
+                Run(images.IsChecked == true ? new ImageDeletion.WithCategory(name) : new CategoryRemoval(name), UiLanguage.T("删除分组"));
         });
         button.ContextMenu = menu;
         button.ContextMenuOpening += (_, e) => { if (selectingCategories) e.Handled = true; };
@@ -428,14 +428,14 @@ public partial class MainWindow
             DragDropEffects.Move, DragPreview.ForCategory(button, category)), finished: () => sidebarInsertion?.Reset(),
             allowed: () => !LibraryBusy && !selectingCategories);
 
-    internal LibraryCommand? SelectedCategoryDeletion() => selectingCategories && selectedCategories.Count > 0
-        ? new("remove_categories", Categories: library.Categories.Select(category => category.Name).Where(selectedCategories.Contains).ToArray()) : null;
+    internal BatchCategoryRemoval? SelectedCategoryDeletion() => selectingCategories && selectedCategories.Count > 0
+        ? new(library.Categories.Select(category => category.Name).Where(selectedCategories.Contains).ToArray()) : null;
 
     private void DeleteSelectedCategories()
     {
-        if (LibraryBusy || !OnGalleryPage || SelectedCategoryDeletion() is not { Categories: { } names } command) return;
+        if (LibraryBusy || !OnGalleryPage || SelectedCategoryDeletion() is not { } command) return;
         if (FluentDialog.Confirm(this, library, UiLanguage.T("删除确认"),
-            UiLanguage.T("删除分组") + ":\n" + string.Join("\n", names)))
+            UiLanguage.T("删除分组") + ":\n" + string.Join("\n", command.Names)))
             Run(command, UiLanguage.T("删除分组"));
     }
 
@@ -509,7 +509,7 @@ public partial class MainWindow
     private async Task<LibrarySnapshot?> ResizeSelected(string[] paths, int limit, bool save)
     {
         var title = UiLanguage.T("调整图片尺寸");
-        var result = await RunAction(new("resize", paths, Limit: limit), title, preserveGallery: true, inlineErrors: true,
+        var result = await RunAction(new ImageResize(paths, limit), title, preserveGallery: true, inlineErrors: true,
             activity: paths.Length > 1 ? (title, UiLanguage.F("已选择 {0} 项", paths.Length)) : null);
         if (result is null) return null;
         if (result.Failed > 0)
@@ -548,7 +548,7 @@ public partial class MainWindow
             AddDestinations(UiLanguage.T("移动到分组"), to => MembershipEdit.Move(paths, category, to));
             if (items.Length == 1)
                 menu.AddItem(UiLanguage.F("设为 '{0}' 的分组图标", category),
-                    () => Run(new("category_icon", paths, category), UiLanguage.T("设置分组图标")), category: current);
+                    () => Run(CategoryIconEdit.FromImage(category, paths[0]), UiLanguage.T("设置分组图标")), category: current);
             menu.AddItem(UiLanguage.F("从分组 '{0}' 移出", category), () => Run(MembershipEdit.Remove(paths, category), UiLanguage.T("从分组移出")), category: current);
         }
         menu.AddSeparator();
@@ -596,7 +596,7 @@ public partial class MainWindow
     {
         if (items.Length == 0) return;
         if (!FluentDialog.Confirm(this, library, UiLanguage.T("确认删除"), UiLanguage.F("确定要彻底删除这 {0} 张表情吗？", items.Length))) return;
-        Run(new("delete", items.Select(item => item.Path).ToArray()), UiLanguage.T("确认删除"));
+        Run(new ImageDeletion.Selected(items.Select(item => item.Path).ToArray()), UiLanguage.T("确认删除"));
     }
 
     private string? ChooseFolder(string title) => FolderPicker.Choose(this, title);

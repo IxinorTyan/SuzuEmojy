@@ -16,12 +16,9 @@ internal static class LibraryEdits
     private static readonly StringComparer FileNames = LibraryImagePaths.Comparer;
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
-    internal static bool Handles(LibraryCommand command) => command.Action switch
-    {
-        "create_category" or "rename_category" or "category_icon" or "remove_categories" or "recent" => true,
-        "remove_category" => !command.DeleteImages,
-        _ => command is MembershipEdit or KeywordEdit or ImageOrderEdit or CategoryOrderEdit
-    };
+    internal static bool Handles(LibraryCommand command) => command is
+        CategoryCreation or CategoryRename or CategoryIconEdit or CategoryRemoval or BatchCategoryRemoval or
+        MembershipEdit or KeywordEdit or ImageOrderEdit or CategoryOrderEdit or { Action: "recent" };
 
     internal static LibraryResult Run(string data, LibraryCommand command, CancellationToken token)
     {
@@ -124,28 +121,35 @@ internal static class LibraryEdits
 
         CategoryRow? Find(string? name) => rows.Find(row => row.Name == name);
         CategoryRow Require(string? name) => Find(name) ?? throw new ArgumentException("分组不存在");
-        var value = request.Value ?? "";
+        void Remove(CategoryRow removed)
+        {
+            db.Execute("DELETE FROM category_images WHERE category_name = ?", token, removed.Name);
+            db.Execute("DELETE FROM categories WHERE name = ?", token, removed.Name);
+            rows.Remove(removed);
+        }
+        string ValidateName(string input, bool creating)
+        {
+            var name = input.Trim();
+            if (name.Length == 0 || Reserved(name) || Find(name) is not null ||
+                creating && (name is "全部" or "最近" || name.Equals("all", StringComparison.OrdinalIgnoreCase)))
+                throw new ArgumentException("分组已存在或名称不合法");
+            return name;
+        }
+
         int changed = 0;
         switch (request)
         {
-            case { Action: "create_category" or "rename_category" }:
-                var name = value.Trim();
-                bool creating = request.Action == "create_category";
-                if (name.Length == 0 || Reserved(name) || Find(name) is not null ||
-                    creating && (name is "全部" or "最近" || name.Equals("all", StringComparison.OrdinalIgnoreCase)))
-                    throw new ArgumentException("分组已存在或名称不合法");
-                if (creating)
-                {
-                    db.Execute("INSERT INTO categories(name, sort_order) VALUES (?, ?)", token, name, rows.Count);
-                    rows.Add(new(name, null, []));
-                }
-                else
-                {
-                    var row = Require(request.Category);
-                    db.Execute("UPDATE categories SET name = ? WHERE name = ?", token, name, row.Name);
-                    db.Execute("UPDATE category_images SET category_name = ? WHERE category_name = ?", token, name, row.Name);
-                    rows[rows.IndexOf(row)] = row with { Name = name };
-                }
+            case CategoryCreation create:
+                var created = ValidateName(create.Name, creating: true);
+                db.Execute("INSERT INTO categories(name, sort_order) VALUES (?, ?)", token, created, rows.Count);
+                rows.Add(new(created, null, []));
+                break;
+            case CategoryRename rename:
+                var replacement = ValidateName(rename.NewName, creating: false);
+                var row = Require(rename.OldName);
+                db.Execute("UPDATE categories SET name = ? WHERE name = ?", token, replacement, row.Name);
+                db.Execute("UPDATE category_images SET category_name = ? WHERE category_name = ?", token, replacement, row.Name);
+                rows[rows.IndexOf(row)] = row with { Name = replacement };
                 break;
             case CategoryOrderEdit folders:
                 var order = folders.Names;
@@ -153,23 +157,19 @@ internal static class LibraryEdits
                     throw new ArgumentException("分组已经变化");
                 rows = order.Select(name => Find(name) ?? throw new ArgumentException("分组已经变化")).ToList();
                 break;
-            case { Action: "category_icon" }:
-                var target = Require(request.Category);
-                var icon = names.FirstOrDefault() ?? value;
+            case CategoryIconEdit change:
+                var target = Require(change.Name);
+                var icon = names.FirstOrDefault() ?? change.Emoji;
                 db.Execute("UPDATE categories SET icon_path = ? WHERE name = ?", token, icon, target.Name);
                 rows[rows.IndexOf(target)] = target with { Icon = icon };
                 break;
-            case { Action: "remove_category" or "remove_categories" }:
-                if (request.DeleteImages) throw new InvalidOperationException();
-                var removedRows = request.Action == "remove_category" ? rows.Where(row => row.Name == request.Category).ToArray() :
-                    (request.Categories ?? []).Distinct(StringComparer.Ordinal).Select(Require).ToArray();
-                foreach (var removed in removedRows)
-                {
-                    db.Execute("DELETE FROM category_images WHERE category_name = ?", token, removed.Name);
-                    db.Execute("DELETE FROM categories WHERE name = ?", token, removed.Name);
-                    rows.Remove(removed);
-                }
-                if (request.Action == "remove_categories") changed = removedRows.Length;
+            case CategoryRemoval single:
+                if (Find(single.Name) is { } existing) Remove(existing);
+                break;
+            case BatchCategoryRemoval batch:
+                var removedRows = batch.Names.Distinct(StringComparer.Ordinal).Select(Require).ToArray();
+                foreach (var removed in removedRows) Remove(removed);
+                changed = removedRows.Length;
                 break;
             case MembershipEdit edit:
                 var source = edit.From is null ? null : Require(edit.From);

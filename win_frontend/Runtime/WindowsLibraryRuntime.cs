@@ -14,6 +14,10 @@ internal static class WindowsLibraryRuntime
         if (LibraryEdits.Handles(command)) return new(LibraryEdits.Run(data, command, token), CanReload: true);
         switch (command)
         {
+            case ImageResize resize:
+                return new(LibraryResize.Run(data, resize, token, progress), CanReload: true);
+            case ImageDeletion deletion:
+                return new(LibraryDeletion.TryRun(data, deletion, token, progress), CanReload: true);
             case PackageExport export:
                 return new(ExchangeV1Export.TryRun(data, export.Archive, export.Selection, token, progress));
             case CategoryPackageExport separate:
@@ -48,11 +52,6 @@ internal static class WindowsLibraryRuntime
             case "warm_import_indexes":
                 var temp = command.Value == "startup" ? Path.GetTempPath() : null;
                 return new(new(LibraryImportIndex.Warm(data, token, temp), 0, 0, null, null, null, null));
-            case "resize":
-                return new(LibraryResize.Run(data, command, token, progress), CanReload: true);
-            case "delete":
-            case "remove_category":
-                return new(LibraryDeletion.TryRun(data, command, token, progress), CanReload: true);
             case "similarity":
                 return new(LibrarySimilarity.TryRun(data, command, token, progress));
             case "maintain_library":

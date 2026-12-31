@@ -323,9 +323,9 @@ internal static class LanSyncTests
                     Require(order.Length == 2, "Missing PNGs.");
                     await Edit(new ImageOrderEdit.Subset(order), token);
                     await Edit(new KeywordEdit([tagged], KeywordChange.Replace, "keep remove desktop"), token);
-                    await Edit(new("rename_category", Category: "电脑初始", Value: "电脑改名"), token);
-                    await Edit(new("category_icon", Category: "Miku", Value: "🎵"), token);
-                    await Edit(new("delete", Paths: [gone]), token);
+                    await Edit(new CategoryRename("电脑初始", "电脑改名"), token);
+                    await Edit(new CategoryIconEdit("Miku", "🎵"), token);
+                    await Edit(new ImageDeletion.Selected([gone]), token);
                     Png("New.png", 210);
                 }
                 else

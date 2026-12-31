@@ -8,13 +8,13 @@ namespace SuzuEmojy.Windows;
 
 internal static class LibraryResize
 {
-    internal static LibraryResult Run(string data, LibraryCommand command, CancellationToken token,
+    internal static LibraryResult Run(string data, ImageResize command, CancellationToken token,
         IProgress<LibraryProgress>? progress)
     {
-        if (command.Limit is < 1 or > ImportImageSize.MaxSide) throw new ArgumentOutOfRangeException(nameof(command.Limit));
+        if (command.MaxSide is < 1 or > ImportImageSize.MaxSide) throw new ArgumentOutOfRangeException(nameof(command.MaxSide));
         var root = RuntimePrimitives.ExistingPath(data);
         var folder = Path.Combine(root, "images");
-        var paths = LibraryImagePaths.Validate(folder, command.Paths ?? [], token);
+        var paths = LibraryImagePaths.Validate(folder, command.Sources, token);
         var files = LibrarySnapshotReader.OrderedImages(root, token);
         var names = files.Select(f => f.Name).ToHashSet(LibraryImagePaths.Comparer);
         var renames = new Dictionary<string, string>(LibraryImagePaths.Comparer);
@@ -33,8 +33,8 @@ internal static class LibraryResize
                 try
                 {
                     var details = ImageDetails.Read(path, token);
-                    if (Math.Max(details.Width, details.Height) <= command.Limit) continue;
-                    var image = LocalImageImport.Prepare(path, temp, [], token, limit: command.Limit)
+                    if (Math.Max(details.Width, details.Height) <= command.MaxSide) continue;
+                    var image = LocalImageImport.Prepare(path, temp, [], token, limit: command.MaxSide)
                         ?? throw new InvalidDataException(UiLanguage.T("无法处理图片"));
                     var suffix = Path.GetExtension(image.Name);
                     string next = name;
