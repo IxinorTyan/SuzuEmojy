@@ -330,6 +330,10 @@ internal static class WeChatOriginalMatchTests
         File.Move(second, second + ".old");
         File.WriteAllBytes(second, other);
         File.SetLastWriteTimeUtc(second, modified);
+        Require(stale.TryStage(data, Md5(other), staged, CancellationToken.None) &&
+            File.ReadAllBytes(staged).SequenceEqual(other),
+            "A same-size/time GIF replacement was hidden before the import index was warmed.");
+        File.Delete(staged);
         LibraryImportIndex.Warm(data, CancellationToken.None);
         var replaced = new WeChatOriginalMatch();
         Require(replaced.TryStage(data, Md5(other), staged, CancellationToken.None) &&

@@ -17,18 +17,39 @@ internal sealed class WeChatOriginalMatch
     internal int AndroidEncodes { get; private set; }
     internal long HashedBytes { get; private set; }
 
+    private static List<(string Path, string Name, string? Revision)> Originals(string data, CancellationToken token)
+    {
+        var images = Path.GetFullPath(Path.Combine(data, "images"));
+        var originals = new List<(string Path, string Name, string? Revision)>();
+        if (!Directory.Exists(images)) return originals;
+        foreach (var file in RuntimePrimitives.DirectoryEntries(images, token))
+        {
+            token.ThrowIfCancellationRequested();
+            if ((file.Attributes & FileAttributes.Directory) != 0 || !LibrarySnapshotReader.IsImageName(file.Name)) continue;
+            var path = Path.Combine(images, file.Name);
+            // For a link the directory describes the link, not the target we open.
+            bool link = (file.Attributes & FileAttributes.ReparsePoint) != 0;
+            if (!link || File.Exists(path)) originals.Add((path, file.Name, link ? null : file.Revision));
+        }
+        originals.Sort((a, b) => LibrarySnapshotReader.CompareNames(b.Name, a.Name));
+        return originals;
+    }
+
     internal bool TryStageAndroid(string data, string? resourceId, string target, (int Width, int Height) size, CancellationToken token)
     {
         if (!ValidIdentity(resourceId)) return false;
         string? matched = null, revision = null;
         var index = LibraryImportIndex.Read(data, token);
         var indexedMatches = LibraryImportIndex.FindAndroid(data, resourceId!, size.Width, size.Height, token);
-        foreach (var original in LibrarySnapshotReader.ImageFiles(data, token))
+        foreach (var original in Originals(data, token))
         {
             token.ThrowIfCancellationRequested();
+            bool currentFile = index.Files.TryGetValue(original.Name, out var file) &&
+                LibraryImportIndex.Current(original.Path, original.Revision, file);
+            // A verified GIF is never an Android static-to-GIF source, regardless of its extension.
+            if (currentFile && file!.GifLength is not null) continue;
             bool indexed = index.Androids.TryGetValue(original.Name, out var identity) &&
-                index.Files.TryGetValue(original.Name, out var file) && identity.Revision == file.Revision &&
-                LibraryImportIndex.Current(new FileInfo(original.Path), file);
+                currentFile && identity.Revision == file!.Revision;
             if (indexed && !indexedMatches.Contains(original.Name)) continue;
             using var input = File.Open(original.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
             string current = RuntimePrimitives.Revision(input.SafeFileHandle);
@@ -81,27 +102,28 @@ internal sealed class WeChatOriginalMatch
         string? revision = null;
         var index = LibraryImportIndex.Read(data, token);
         var indexedMatches = LibraryImportIndex.FindRaw(data, resourceId!, token);
-        var receipts = LibraryResourceIngest.ReadVerifiedKeys(data, token);
-        var candidates = LibrarySnapshotReader.ImageFiles(data, token);
-        foreach (var original in candidates)
+        Dictionary<string, LibraryResourceIngest.KeyReceipt>? receipts = null;
+        foreach (var original in Originals(data, token))
         {
             token.ThrowIfCancellationRequested();
             bool durable = index.Files.TryGetValue(original.Name, out var indexedFile) &&
-                LibraryImportIndex.Current(new FileInfo(original.Path), indexedFile);
+                LibraryImportIndex.Current(original.Path, original.Revision, indexedFile);
             bool changedSend = index.Sends.TryGetValue(original.Name, out var indexedSend) && durable &&
                 indexedSend.SourceRevision == indexedFile!.Revision && !LibraryImportIndex.Current(indexedSend);
             if (durable && !changedSend && !indexedMatches.Contains(original.Name)) continue;
             using var input = File.Open(original.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
             string currentRevision = RuntimePrimitives.Revision(input.SafeFileHandle);
-            // f: is the MD5 of the complete file, unlike p: pixel identities.
-            // Reuse the same size/time-verified receipts as normal ingestion;
-            // only a possible hit needs its actual bytes hashed again.
-            bool indexed = receipts.TryGetValue(original.Name, out var receipt) &&
-                receipt.Key.StartsWith("f:", StringComparison.Ordinal) && receipt.Size == input.Length &&
-                receipt.Modified == checked((RuntimePrimitives.LastWriteTimeUtc(input.SafeFileHandle).Ticks - RuntimePrimitives.UnixEpoch.Ticks) * 100);
-            bool possible = durable
-                ? string.Equals(indexedFile!.Md5, resourceId, StringComparison.OrdinalIgnoreCase)
-                : !indexed || string.Equals(receipt.Key.Substring(2), resourceId, StringComparison.OrdinalIgnoreCase);
+            bool possible;
+            if (durable && indexedFile!.Revision == currentRevision)
+                possible = string.Equals(indexedFile.Md5, resourceId, StringComparison.OrdinalIgnoreCase);
+            else
+            {
+                // Only a version-bound GIF key can rule out a raw file match before hashing.
+                receipts ??= LibraryResourceIngest.ReadVerifiedKeys(data, token);
+                possible = !receipts.TryGetValue(original.Name, out var receipt) || receipt.Revision != currentRevision ||
+                    !receipt.Key.StartsWith("f:", StringComparison.Ordinal) ||
+                    string.Equals(receipt.Key.Substring(2), resourceId, StringComparison.OrdinalIgnoreCase);
+            }
             bool exact = possible && string.Equals(Hash(original.Path, input, token), resourceId, StringComparison.OrdinalIgnoreCase);
             if (!exact)
             {

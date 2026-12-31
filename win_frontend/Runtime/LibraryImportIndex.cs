@@ -54,7 +54,10 @@ internal sealed class LibraryImportIndex
         return result;
     }
 
-    internal static bool Current(FileInfo file, Entry entry)
+    internal static bool Current(string path, string? revision, Entry entry) =>
+        revision is null ? Current(new FileInfo(path), entry) : revision == entry.Revision;
+
+    private static bool Current(FileInfo file, Entry entry)
     {
         if (!file.Exists || file.Length != entry.Size || Modified(file.LastWriteTimeUtc) != entry.Modified) return false;
         using var input = File.Open(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -208,8 +211,7 @@ internal sealed class LibraryImportIndex
                 !LibrarySnapshotReader.IsImageName(file.Name)) continue;
             var path = Path.Combine(images, file.Name);
             Entry entry;
-            bool changed = !cached.Files.TryGetValue(file.Name, out var previous) ||
-                (file.Revision is null ? !Current(new FileInfo(path), previous) : file.Revision != previous.Revision);
+            bool changed = !cached.Files.TryGetValue(file.Name, out var previous) || !Current(path, file.Revision, previous);
             if (changed)
             {
                 // A foreground deletion can move the file after the directory was read.

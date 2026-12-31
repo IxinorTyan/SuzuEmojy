@@ -350,9 +350,10 @@ internal static class LibraryResourceIngest
     private const string KeyFormat = "^[pf]:[0-9a-f]{32}$";
     private static long Modified(FileStream stream) =>
         checked((RuntimePrimitives.LastWriteTimeUtc(stream.SafeFileHandle).Ticks - RuntimePrimitives.UnixEpoch.Ticks) * 100);
-    internal static Dictionary<string, (string Key, long Size, long Modified, string? Revision)> ReadVerifiedKeys(string root, CancellationToken token)
+    internal readonly record struct KeyReceipt(string Key, long Size, long Modified, string? Revision);
+    internal static Dictionary<string, KeyReceipt> ReadVerifiedKeys(string root, CancellationToken token)
     {
-        var receipts = new Dictionary<string, (string, long, long, string?)>(FileNames);
+        var receipts = new Dictionary<string, KeyReceipt>(FileNames);
         try
         {
             using var db = WindowsSqlite.OpenIfPresent(Path.Combine(root, "features.db"));
@@ -363,7 +364,7 @@ internal static class LibraryResourceIngest
                 if (row[0] is { } name && row[1] is { } key && System.Text.RegularExpressions.Regex.IsMatch(key, KeyFormat) &&
                     long.TryParse(row[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out long size) &&
                     long.TryParse(row[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out long modified))
-                    receipts[name] = (key, size, modified, row[4]);
+                    receipts[name] = new(key, size, modified, row[4]);
         }
         catch (LibrarySqliteException) { } // Older feature DBs have no receipt columns.
         return receipts;

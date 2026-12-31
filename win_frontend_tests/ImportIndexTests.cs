@@ -24,12 +24,20 @@ internal static class ImportIndexTests
             (file.Revision is null || file.Revision == pair.Value.Revision)),
             "Directory enumeration lost entries or produced versions different from open handles.");
         string png = Directory.GetFiles(Path.Combine(data, "images"), "*.png").First();
-        if (entries[Path.GetFileName(png)].Revision is not null)
+        if (entries.Values.All(file => file.Revision is not null))
         {
-            // On NTFS an unchanged original can be checked without opening it, even on startup.
+            // Neither startup nor an indexed miss needs to open unrelated originals on NTFS.
             var temp = Directory.CreateDirectory(Path.Combine(root, "startup-temp")).FullName;
-            using var locked = File.Open(png, FileMode.Open, FileAccess.Read, FileShare.None);
+            using var lockedPng = File.Open(png, FileMode.Open, FileAccess.Read, FileShare.None);
+            using var lockedGif = File.Open(Directory.GetFiles(Path.Combine(data, "images"), "*.gif").First(),
+                FileMode.Open, FileAccess.Read, FileShare.None);
             Require(LibraryImportIndex.Warm(data, token, temp) == 0, "Startup reopened an unchanged original.");
+            var lookup = new SuzuEmojy.Windows.WeChat.WeChatOriginalMatch();
+            string target = Path.Combine(root, "no-match");
+            string miss = new string('0', 32);
+            Require(!lookup.TryStage(data, miss, target, token) && !lookup.TryStageAndroid(data, miss, target, (128, 128), token) &&
+                lookup.HashedBytes == 0 && lookup.AndroidEncodes == 0 && !File.Exists(target),
+                "An indexed miss reopened unrelated originals or produced a false match.");
         }
         // Resume with only a partial final batch missing, including a case-only rename.
         using (var db = WindowsSqlite.OpenForWrite(Path.Combine(data, "features.db")))
