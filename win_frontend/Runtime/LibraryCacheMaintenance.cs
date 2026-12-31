@@ -10,24 +10,41 @@ namespace SuzuEmojy.Windows;
 
 internal static class LibraryCacheMaintenance
 {
+    internal static HashSet<string> SendFiles(string folder, CancellationToken token)
+    {
+        var paths = new HashSet<string>(LibraryImagePaths.Comparer);
+        TryClean(() =>
+        {
+            if (!Directory.Exists(folder)) return;
+            RuntimePrimitives.EnsureNotReparse(Path.GetDirectoryName(folder)!);
+            RuntimePrimitives.EnsureNotReparse(folder);
+            foreach (var path in Directory.EnumerateFiles(folder))
+            {
+                token.ThrowIfCancellationRequested();
+                paths.Add(path);
+            }
+        });
+        return paths;
+    }
+
     // Only called after the startup indexer has visited the entire gallery.
-    internal static void Run(string root, string temp, HashSet<string> live, CancellationToken token)
+    internal static void Run(string root, string temp, HashSet<string> live, HashSet<string> unusedSends, CancellationToken token)
     {
         var now = DateTime.UtcNow;
         var cache = Path.Combine(root, "cache");
         TryClean(() =>
         {
-            var output = new DirectoryInfo(Path.Combine(cache, "gif_output"));
-            if (!output.Exists) return;
+            if (unusedSends.Count == 0) return;
             RuntimePrimitives.EnsureNotReparse(cache);
-            RuntimePrimitives.EnsureNotReparse(output.FullName);
-            foreach (var file in output.EnumerateFiles())
+            RuntimePrimitives.EnsureNotReparse(Path.Combine(cache, "gif_output"));
+            foreach (var path in unusedSends)
             {
                 token.ThrowIfCancellationRequested();
-                if (live.Contains(file.FullName) || file.LastWriteTimeUtc >= now.AddDays(-1) ||
+                var file = new FileInfo(path);
+                if (!file.Exists || file.LastWriteTimeUtc >= now.AddDays(-1) ||
                     (file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                 if (Regex.IsMatch(file.Name, @"^([0-9a-f]{64}\.gif|\.gif-[0-9a-f]{32}\.tmp)$"))
-                    RuntimePrimitives.DiscardTemporaryFile(file.FullName);
+                    RuntimePrimitives.DiscardTemporaryFile(path);
             }
         });
         TryClean(() =>

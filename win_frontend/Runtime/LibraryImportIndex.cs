@@ -15,7 +15,7 @@ internal sealed class LibraryImportIndex
     internal const string FilesTable = "import_file_identities_v1";
     internal const string SendsTable = "import_sent_identities_v1";
     internal const string AndroidTable = "import_android_identities_v1";
-    internal sealed record Entry(string Revision, long Size, long Modified, string Md5, string? GifMd5, long? GifLength);
+    internal sealed record Entry(string Revision, long Size, long Modified, string Md5, string? GifMd5, long? GifLength, string? IndexedName = null);
     internal sealed record Sent(string SourceRevision, string GifPath, string GifRevision, long Size, long Modified, string Md5, string PixelKey);
     internal sealed record Android(string Revision, int Width, int Height, string? Md5);
     internal readonly Dictionary<string, Entry> Files = new(LibraryImagePaths.Comparer);
@@ -45,7 +45,7 @@ internal sealed class LibraryImportIndex
         if (db is null || db.Read("SELECT name FROM sqlite_master WHERE type='table' AND name=?", 1, token, FilesTable).Count == 0)
             return result; // One-time upgrade has not reached this library yet.
         foreach (var row in db.Read($"SELECT image_path, revision, file_size, mtime_ns, md5, gif_md5, gif_length FROM {FilesTable}", 7, token))
-            result.Files[row[0]!] = new(row[1]!, Number(row[2]), Number(row[3]), row[4]!, row[5], row[6] is null ? null : Number(row[6]));
+            result.Files[row[0]!] = new(row[1]!, Number(row[2]), Number(row[3]), row[4]!, row[5], row[6] is null ? null : Number(row[6]), row[0]);
         foreach (var row in db.Read($"SELECT image_path, source_revision, gif_path, gif_revision, file_size, mtime_ns, md5, pixel_key FROM {SendsTable}", 8, token))
             result.Sends[row[0]!] = new(row[1]!, row[2]!, row[3]!, Number(row[4]), Number(row[5]), row[6]!, row[7]!);
         if (db.Read("SELECT name FROM sqlite_master WHERE type='table' AND name=?", 1, token, AndroidTable).Count != 0)
@@ -193,13 +193,16 @@ internal sealed class LibraryImportIndex
         using var db = OpenWriter(root, token);
         var updated = new HashSet<string>(LibraryImagePaths.Comparer);
         var live = startupTemp is null ? null : new HashSet<string>(LibraryImagePaths.Comparer);
-        var pending = new List<(string Name, Entry Entry, Sent? Sent)>(30);
+        var pending = new List<(FileInfo File, Entry Entry, Sent? Sent)>(30);
+        var missingAndroid = new List<(string Name, string Path)>();
+        var sendCache = Path.GetFullPath(Path.Combine(root, "cache", "gif_output"));
+        var unusedSends = LibraryCacheMaintenance.SendFiles(sendCache, token);
+        using var sha = unusedSends.Count == 0 ? null : SHA256.Create();
         // No transaction is held while reading or decoding image bytes. The
         // background lane publishes short, independent derived-index updates.
-        foreach (var file in new DirectoryInfo(Path.Combine(root, "images")).EnumerateFiles())
+        foreach (var file in LibrarySnapshotReader.EnumerateImages(root, token))
         {
-            token.ThrowIfCancellationRequested();
-            if (!LibrarySnapshotReader.IsImageName(file.Name) || (file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            if ((file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
             Entry entry;
             bool changed = !cached.Files.TryGetValue(file.Name, out var previous) || !Current(file, previous);
             if (changed)
@@ -208,37 +211,52 @@ internal sealed class LibraryImportIndex
                 entry = Inspect(input, token);
             }
             else entry = previous!;
-            cached.Files[file.Name] = entry;
-            string gif = StaticGifCache.CachePath(file.FullName, entry.Revision, Path.Combine(root, "cache", "gif_output"));
-            if (live is not null)
-            {
-                live.Add(file.FullName);
-                live.Add(Path.GetFullPath(gif));
-                if (cached.Sends.TryGetValue(file.Name, out var saved) && saved.SourceRevision == entry.Revision)
-                    live.Add(Path.GetFullPath(saved.GifPath));
-            }
+            if (file.Extension.ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" &&
+                (!cached.Androids.TryGetValue(file.Name, out var android) || android.Revision != entry.Revision))
+                missingAndroid.Add((entry.IndexedName ?? file.Name, file.FullName));
+
+            live?.Add(file.FullName);
             Sent? sent = null;
-            if (File.Exists(gif) && (!cached.Sends.TryGetValue(file.Name, out var oldSend) ||
-                oldSend.SourceRevision != entry.Revision || !Current(oldSend))) sent = InspectSend(entry.Revision, gif, token);
+            if (sha is not null && unusedSends.Count > 0)
+            {
+                string gif = StaticGifCache.CachePath(file.FullName, entry.Revision, sendCache, sha);
+                bool found = unusedSends.Remove(gif);
+                cached.Sends.TryGetValue(file.Name, out var saved);
+                if (saved?.SourceRevision == entry.Revision) unusedSends.Remove(Path.GetFullPath(saved.GifPath));
+                if (found && File.Exists(gif) && (saved is null || saved.SourceRevision != entry.Revision || !Current(saved)))
+                    sent = InspectSend(entry.Revision, gif, token);
+            }
             if (!changed && sent is null) continue;
-            pending.Add((file.Name, entry, sent));
+            pending.Add((file, entry, sent));
             if (pending.Count == 30) Flush();
         }
         Flush();
-        if (live is not null) LibraryCacheMaintenance.Run(root, startupTemp!, live, token);
-        foreach (var file in cached.Files)
+        if (live is not null) LibraryCacheMaintenance.Run(root, startupTemp!, live, unusedSends, token);
+        var batch = new List<(string Name, Android Identity)>(30);
+        foreach (var (name, path) in missingAndroid)
         {
             token.ThrowIfCancellationRequested();
-            if (Path.GetExtension(file.Key).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg" or ".webp")) continue;
-            if (cached.Androids.TryGetValue(file.Key, out var android) && android.Revision == file.Value.Revision) continue;
-            string path = Path.Combine(root, "images", file.Key);
             if (!File.Exists(path)) continue;
-            var identity = InspectAndroid(path, token);
-            db.Execute($"INSERT OR REPLACE INTO {AndroidTable} VALUES (?, ?, ?, ?, ?)", token,
-                file.Key, identity.Revision, identity.Width, identity.Height, identity.Md5);
-            updated.Add(file.Key);
+            batch.Add((name, InspectAndroid(path, token)));
+            if (batch.Count == 30) FlushAndroid();
         }
+        FlushAndroid();
         return updated.Count;
+
+        void FlushAndroid()
+        {
+            if (batch.Count == 0) return;
+            db.Execute("BEGIN IMMEDIATE", token);
+            foreach (var (name, identity) in batch)
+            {
+                // A foreground edit may have replaced or deleted the source during encoding.
+                db.Execute($"INSERT OR REPLACE INTO {AndroidTable} SELECT image_path, revision, ?, ?, ? FROM {FilesTable} " +
+                    "WHERE image_path = ? AND revision = ?", token, identity.Width, identity.Height, identity.Md5, name, identity.Revision);
+                if (db.Read("SELECT changes()", 1, token)[0][0] == "1") updated.Add(name);
+            }
+            db.Execute("COMMIT", token);
+            batch.Clear();
+        }
 
         void Flush()
         {
@@ -246,9 +264,12 @@ internal sealed class LibraryImportIndex
             db.Execute("BEGIN IMMEDIATE", token);
             foreach (var item in pending)
             {
-                Record(db, item.Name, item.Entry, token);
-                if (item.Sent is not null) Record(db, item.Name, item.Sent, token);
-                updated.Add(item.Name);
+                // Library deletions move originals under this same write lock.
+                item.File.Refresh();
+                if (!Current(item.File, item.Entry)) continue;
+                Record(db, item.File.Name, item.Entry, token);
+                if (item.Sent is not null) Record(db, item.File.Name, item.Sent, token);
+                updated.Add(item.File.Name);
             }
             db.Execute("COMMIT", token);
             pending.Clear();

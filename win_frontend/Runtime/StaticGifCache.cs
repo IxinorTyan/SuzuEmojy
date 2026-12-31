@@ -114,8 +114,13 @@ internal static class StaticGifCache
 
     internal static string CachePath(string source, string revision, string cache)
     {
-        string key = $"native-send-v1:{Path.GetFullPath(source)}:{revision}";
         using var sha = SHA256.Create();
+        return CachePath(source, revision, cache, sha);
+    }
+
+    internal static string CachePath(string source, string revision, string cache, SHA256 sha)
+    {
+        string key = $"native-send-v1:{Path.GetFullPath(source)}:{revision}";
         var digest = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(key))).Replace("-", "").ToLowerInvariant();
         return Path.Combine(cache, digest + ".gif");
     }

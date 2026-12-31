@@ -19,11 +19,24 @@ internal static class ImportIndexTests
         Console.WriteLine($"Import DB: one-time fixture indexing = {timer.ElapsedMilliseconds} ms.");
         Require(LibraryImportIndex.Warm(data, token) == 0, "Restart maintenance rebuilt unchanged file identities.");
         string png = Directory.GetFiles(Path.Combine(data, "images"), "*.png").First();
+        // Resume with only a partial final batch missing, including a case-only rename.
+        using (var db = WindowsSqlite.OpenForWrite(Path.Combine(data, "features.db")))
+            db.Execute($"DELETE FROM {LibraryImportIndex.AndroidTable} WHERE image_path = ?", token, Path.GetFileName(png));
+        var renamed = Path.ChangeExtension(png, ".PNG");
+        File.Move(png, renamed);
+        Require(LibraryImportIndex.Warm(data, token) == 1 && LibraryImportIndex.Warm(data, token) == 0,
+            "An interrupted conversion was not resumed exactly once.");
+        File.Move(renamed, png);
         string cache = Path.Combine(data, "cache", "gif_output");
         string sent = StaticGifCache.TryPrepare(png, cache, token)!;
         Require(File.Exists(sent) && LibraryImportIndex.Read(data, token).Sends.Count == 1,
             "A send did not persist its exact-file and pixel relationships.");
         Require(LibraryImportIndex.Warm(data, token) == 0, "Sending left the durable index incomplete.");
+        using (var db = WindowsSqlite.OpenForWrite(Path.Combine(data, "features.db")))
+            db.Execute($"DELETE FROM {LibraryImportIndex.SendsTable}", token);
+        Require(LibraryImportIndex.Warm(data, token) == 1 &&
+            LibraryImportIndex.Read(data, token).Sends[Path.GetFileName(png)].GifPath == sent,
+            "A pre-existing send cache was not reindexed.");
         CheckCacheMaintenance(data, png, sent, token);
         for (int trial = 0; trial < 3; trial++)
         {

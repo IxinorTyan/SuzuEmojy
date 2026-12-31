@@ -22,9 +22,9 @@ internal static class LibraryIndexWarmup
         if (!Directory.Exists(root)) return default;
         root = RuntimePrimitives.ExistingPath(root);
         RuntimePrimitives.EnsureNotReparse(Path.Combine(root, "images"));
-        var paths = LibrarySnapshotReader.ImageFiles(root, token)
-            .Where(x => Path.GetExtension(x.Name).ToLowerInvariant() is ".png" or ".gif").Select(x => new FileInfo(x.Path)).ToArray();
-        if (paths.Length == 0) return default;
+        using var files = LibrarySnapshotReader.EnumerateImages(root, token)
+            .Where(file => file.Extension.ToLowerInvariant() is ".png" or ".gif").GetEnumerator();
+        if (!files.MoveNext()) return default;
         var dbPath = Path.Combine(root, "features.db");
         RuntimePrimitives.EnsureNotReparse(dbPath);
         if (!File.Exists(dbPath) && File.Exists(Path.Combine(root, "hashes.json"))) return default;
@@ -39,13 +39,15 @@ internal static class LibraryIndexWarmup
         var pending = new List<Pending>(30);
         int count = 0;
 
-        foreach (var file in paths)
+        do
         {
+            var file = files.Current;
             token.ThrowIfCancellationRequested();
-            if (TryStat(file) is not { } before ||
+            if (TryStat(file, refresh: false) is not { } before ||
                 keyed.TryGetValue(file.Name, out var keyReceipt) && keyReceipt == before ||
                 excluded.TryGetValue(file.Name, out var exclusionReceipt) && exclusionReceipt == before)
                 continue;
+            if (TryStat(file, refresh: true) != before) continue;
             try
             {
                 using var image = File.Open(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -59,7 +61,7 @@ internal static class LibraryIndexWarmup
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             { continue; }
             if (pending.Count == 30) Flush();
-        }
+        } while (files.MoveNext());
         Flush();
         return new(count);
 
@@ -69,7 +71,7 @@ internal static class LibraryIndexWarmup
             db.Execute("BEGIN IMMEDIATE", token);
             foreach (var record in pending)
             {
-                if (TryStat(record.File) != record.Receipt) continue;
+                if (TryStat(record.File, refresh: true) != record.Receipt) continue;
                 var name = record.File.Name;
                 var (size, mtime) = record.Receipt;
                 if (record.Key is { } key)
@@ -113,11 +115,11 @@ internal static class LibraryIndexWarmup
         return result;
     }
 
-    private static Receipt? TryStat(FileInfo file)
+    private static Receipt? TryStat(FileInfo file, bool refresh)
     {
         try
         {
-            file.Refresh();
+            if (refresh) file.Refresh();
             if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0) return null;
             return new(file.Length, checked((file.LastWriteTimeUtc.Ticks - RuntimePrimitives.UnixEpoch.Ticks) * 100));
         }
