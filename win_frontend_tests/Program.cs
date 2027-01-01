@@ -353,6 +353,9 @@ internal static class Program
             int code = 0;
             try
             {
+                // Like DesktopSession, keep a WPF source alive between windows without registering hotkeys.
+                // Dropping the last source on each close can accumulate GPU overlay handles.
+                using var messageHost = GlobalHotkey.CreateMessageHost();
                 if (importFramework)
                 {
                     Directory.CreateDirectory(args[2]);
