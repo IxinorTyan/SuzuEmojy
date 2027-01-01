@@ -16,12 +16,27 @@ internal sealed class QuickPanelResults
     {
         library = snapshot.Images;
         limit = snapshot.RecentLimit;
-        var byName = new Dictionary<string, Sticker>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in library) byName.TryAdd(item.Name, item);
-        var ordered = recent.Select(sticker => sticker.Name).Concat(snapshot.Recent ?? [])
-            .Where(byName.ContainsKey).Select(name => byName[name]).Distinct().Take(limit).ToArray();
+        // Pending sends come first. Resolve just these names against the new snapshot.
+        var slots = new Dictionary<string, int>(LibraryImagePaths.Comparer);
+        foreach (var item in recent) slots.TryAdd(item.Name, slots.Count);
+        foreach (var name in snapshot.Recent ?? []) slots.TryAdd(name, slots.Count);
+        if (slots.Count == 0) return;
+
+        var ordered = new Sticker?[slots.Count];
+        int remaining = slots.Count;
+        foreach (var item in library)
+        {
+            if (!slots.TryGetValue(item.Name, out int index) || ordered[index] is not null) continue;
+            ordered[index] = item;
+            if (--remaining == 0) break;
+        }
         recent.Clear();
-        recent.AddRange(ordered);
+        foreach (var item in ordered)
+        {
+            if (item is null) continue;
+            recent.Add(item);
+            if (recent.Count == limit) break;
+        }
     }
 
     internal Sticker[] Find(string input)
@@ -33,7 +48,13 @@ internal sealed class QuickPanelResults
 
     internal void Record(Sticker original)
     {
-        recent.Remove(original);
+        // A retained card can still refer to the previous snapshot.
+        int index = recent.FindIndex(item => LibraryImagePaths.Comparer.Equals(item.Name, original.Name));
+        if (index >= 0)
+        {
+            original = recent[index];
+            recent.RemoveAt(index);
+        }
         recent.Insert(0, original);
         if (recent.Count > limit) recent.RemoveAt(limit);
     }

@@ -10,6 +10,7 @@ internal static class NativeEditTests
 {
     internal static async Task Run(string output)
     {
+        CheckRecentRefresh(output);
         await CheckKeywordAliases(output);
         await CheckSparseOrderEdit(output);
         CheckIndexCrashRecovery(output);
@@ -169,6 +170,26 @@ internal static class NativeEditTests
         Require(final.Categories.Length == 0 && new[] { first, second, third }.All(file => File.ReadAllBytes(file).SequenceEqual(new byte[] { 1, 2, 3 })) &&
             !LibraryEdits.Handles(new ImageDeletion.WithCategory("另一个")),
             "Removing a folder must not remove image originals or fall back to a stale JSON list.");
+    }
+
+    private static void CheckRecentRefresh(string output)
+    {
+        var root = Path.Combine(output, "recent-refresh");
+        var first = new Sticker(Path.Combine(root, "a.png"), "a.png", "original", ["folder"], false);
+        var removed = first with { Name = "b.png", Path = Path.Combine(root, "b.png") };
+        var last = first with { Name = "c.png", Path = Path.Combine(root, "c.png") };
+        var library = new LibrarySnapshot(new() { ["recent_limit"] = JsonSerializer.SerializeToElement(2) },
+            new(), [], [first, removed, last], ["b.png", "a.png"]);
+        var results = new QuickPanelResults(library);
+        results.Record(first);
+        var refreshed = first with { Categories = ["folder"] };
+        results.Refresh(library with { Images = [last, refreshed], Recent = ["c.png", "A.PNG"] });
+        Require(results.Find("").SequenceEqual([refreshed, last]),
+            "An in-memory send takes priority; deleted and duplicate names must not consume the history limit.");
+        results.Record(first);
+        var recent = results.Find("");
+        Require(recent.Length == 2 && ReferenceEquals(recent[0], refreshed) && recent[1] == last,
+            "Sending from a retained card must promote the current record once and keep the next surviving recent.");
     }
 
     private static async Task CheckKeywordAliases(string output)

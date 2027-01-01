@@ -243,7 +243,7 @@ public partial class MainWindow
                 : previous.Number("sidebar_icon_size", 20, 12, 40) != library.Number("sidebar_icon_size", 20, 12, 40);
             gallery.SetSize(library.Number("thumbnail_size", 120, 40, 300));
         }
-        if (!updateSettings && !preserveSelection) SetSelection(false);
+        if (!updateSettings && !preserveSelection && selectionMode != SelectionMode.None) SetSelection(false);
         else if (preserveSelection && selected.Count > 0)
         {
             var paths = selected.Select(item => item.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -254,7 +254,7 @@ public partial class MainWindow
         if (rebuildSidebar && !updateSettings && (animateEdit || orderAction == "category_order"))
             UpdateCategoryButtons(animateEdit);
         else if (rebuildSidebar) BuildCategories();
-        else MarkCategory();
+        else if (previousCategory != current?.Name) MarkCategory();
         if (updateSettings)
         {
             RefreshCategoryToolTips();
