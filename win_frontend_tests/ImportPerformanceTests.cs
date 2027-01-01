@@ -59,11 +59,16 @@ internal static class ImportPerformanceTests
         byte[] label = System.Text.Encoding.ASCII.GetBytes(identity);
         gif = gif.Take(gif.Length - 1).Concat(new byte[] { 0x21, 0xfe, (byte)label.Length }).Concat(label).Concat(new byte[] { 0, 0x3b }).ToArray();
         using var incomingGif = new MemoryStream(gif);
-        var gifMatcher = new GifContentMatch(data, token);
+        using var db = WindowsSqlite.OpenIfPresent(Path.Combine(data, "features.db"));
+        GifContentMatch? gifMatcher = null;
         var gifCandidates = candidates.Where(file => Path.GetExtension(file.Path).Equals(".gif", StringComparison.OrdinalIgnoreCase)).ToArray();
-        Measure("gif-content-cold", () => gifMatcher.Find(incomingGif, gifCandidates, token));
-        Measure("gif-content-warm", () => gifMatcher.Find(incomingGif, gifCandidates, token));
-        Console.WriteLine($"Import profile: stored GIF parses = {gifMatcher.ParsedCandidates}");
+        Measure("gif-content-cold", () =>
+        {
+            gifMatcher = new GifContentMatch(db, gifCandidates, token);
+            return gifMatcher.Find(incomingGif, token);
+        });
+        Measure("gif-content-warm", () => gifMatcher!.Find(incomingGif, token));
+        Console.WriteLine($"Import profile: stored GIF parses = {gifMatcher!.ParsedCandidates}");
 
         var bitmap = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] { 13, 53, 117, 255 }, 4);
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
@@ -79,7 +84,7 @@ internal static class ImportPerformanceTests
         {
             Images = files.Count, GifImages = gifCandidates.Length,
             Bytes = files.Sum(file => new FileInfo(file.Path).Length),
-            originals.HashedBytes, gifMatcher.ParsedCandidates, sentMatcher.FallbackDecodes, Timings = timings
+            originals.HashedBytes, gifMatcher!.ParsedCandidates, sentMatcher.FallbackDecodes, Timings = timings
         }, new JsonSerializerOptions { WriteIndented = true }));
 
         void Measure<T>(string stage, Func<T> run)

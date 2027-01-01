@@ -16,7 +16,6 @@ internal static class GifContentMatchTests
         string root = Directory.CreateDirectory(Path.Combine(output, "gif-content-match")).FullName;
         string path = Path.Combine(root, "original.gif");
         File.WriteAllBytes(path, gif);
-        var matcher = new GifContentMatch();
         Require(Match(tailed), "Opaque suffix prevented an exact complete-GIF match.");
         Require(Identity(gif) != Identity(tailed), "Secondary GIF lookup changed the v1 file identity.");
         Require(Match(gif), "An unchanged GIF failed exact content matching.");
@@ -42,8 +41,8 @@ internal static class GifContentMatchTests
         using (var original = File.OpenRead(path))
         using (var input = new MemoryStream(palette))
         {
-            var filtered = new GifContentMatch();
-            Require(filtered.Find(input, [(path, RuntimePrimitives.Revision(original.SafeFileHandle))], CancellationToken.None) is null &&
+            var filtered = new GifContentMatch(null, [(path, RuntimePrimitives.Revision(original.SafeFileHandle))], CancellationToken.None);
+            Require(filtered.Find(input, CancellationToken.None) is null &&
                 filtered.ParsedCandidates == 0, "A different GIF prefix still triggered whole-file structural parsing.");
         }
 
@@ -69,6 +68,7 @@ internal static class GifContentMatchTests
             Require(!Match(full), "A candidate with a second truncated GIF passed the prefix filter as an exact match.");
         }
         File.WriteAllBytes(path, gif);
+        CheckBatch(root, gif, palette);
         using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
         bool stopped = false;
         try { Match(tailed, cancelled.Token); }
@@ -81,7 +81,7 @@ internal static class GifContentMatchTests
             using var original = File.OpenRead(path);
             string revision = RuntimePrimitives.Revision(original.SafeFileHandle);
             using var input = new MemoryStream(bytes);
-            return matcher.Find(input, [(path, revision)], token) == path;
+            return new GifContentMatch(null, [(path, revision)], CancellationToken.None).Find(input, token) == path;
         }
         static string? Identity(byte[] bytes)
         {
@@ -95,5 +95,47 @@ internal static class GifContentMatchTests
             throw new InvalidOperationException("Fixture is missing its graphic control extension.");
         }
     }
+    private static void CheckBatch(string root, byte[] gif, byte[] different)
+    {
+        var token = CancellationToken.None;
+        var data = Path.Combine(root, "batch");
+        string a = Path.Combine(root, "a.gif"), b = Path.Combine(root, "b.gif"), c = Path.Combine(root, "c.gif");
+        File.WriteAllBytes(a, [.. gif, 1]);
+        File.WriteAllBytes(b, [.. different, 2]);
+        File.WriteAllBytes(c, [.. gif, 3]);
+        var result = LocalImageImport.TryRun(data, [a, b, c], null, token, null);
+        Require(result is { Count: 2, Skipped: 1, Failed: 0 },
+            "A later GIF failed to reuse a newly imported animation with a different suffix.");
+
+        string images = Path.Combine(data, "images");
+        var saved = Directory.GetFiles(images);
+        string original = saved.Single(path => File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(a)));
+        string replaced = saved.Single(path => path != original);
+        var modified = File.GetLastWriteTimeUtc(replaced);
+        File.Move(replaced, replaced + ".old");
+        File.Copy(c, replaced);
+        File.SetLastWriteTimeUtc(replaced, modified);
+
+        using var db = WindowsSqlite.OpenIfPresent(Path.Combine(data, "features.db"));
+        var first = Version(replaced);
+        var second = Version(original);
+        using var incoming = new MemoryStream(gif);
+        var matcher = new GifContentMatch(db, [first, second], token);
+        Require(matcher.Find(incoming, token) == replaced &&
+            new GifContentMatch(db, [second, first], token).Find(incoming, token) == original,
+            "A stale receipt hid a same-size/time replacement or changed duplicate priority.");
+        File.Move(replaced, replaced + ".previous");
+        File.Copy(b, replaced);
+        try { matcher.Find(incoming, token); }
+        catch (IOException) { return; }
+        throw new InvalidOperationException("A candidate replaced after the batch scan was accepted.");
+
+        static (string Path, string Revision) Version(string path)
+        {
+            using var input = File.OpenRead(path);
+            return (path, RuntimePrimitives.Revision(input.SafeFileHandle));
+        }
+    }
+
     private static void Require(bool value, string message) { if (!value) throw new InvalidOperationException(message); }
 }

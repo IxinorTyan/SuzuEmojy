@@ -28,7 +28,7 @@ internal static class LibraryResourceIngest
 
         var existing = new Dictionary<string, List<Existing>>(StringComparer.Ordinal);
         using var sentImages = new SentImageMatch(root);
-        var gifContents = new GifContentMatch(root, token);
+        GifContentMatch? gifContents = null;
         var occupied = new HashSet<string>(FileNames);
         var cached = ReadVerifiedKeys(root, token);
         var refreshed = new List<(string Name, string Key, string Revision)>();
@@ -188,6 +188,7 @@ internal static class LibraryResourceIngest
                         db.Execute("INSERT INTO gallery_order.item_orders VALUES (?, ?)", persist, name, nextOrder++);
                     LibraryImportIndex.Record(db, name, entry, persist);
                     Remember(item.SyncKey, destination, entry.Revision);
+                    gifContents?.Add(destination, entry.Revision, entry.GifMd5);
                     order.Add(name);
                     added++;
                 }
@@ -273,7 +274,10 @@ internal static class LibraryResourceIngest
             using var prepared = plan.Promote ? item.Asset.Open() : null;
             var match = Find(item.SyncKey, prepared);
             if (match is null && plan.Promote && item.SyncKey.StartsWith("f:", StringComparison.Ordinal))
-                match = gifContents.Find(prepared!, Candidates("f:"), persist);
+            {
+                gifContents ??= new GifContentMatch(db, Candidates("f:"), persist);
+                match = gifContents.Find(prepared!, persist);
+            }
             if (match is null && plan.Promote)
                 match = sentImages.Find(item.SyncKey, prepared!, Candidates("p:"), persist);
             if (match is not null || !plan.Promote || item.UnscaledSource is not { } source || !File.Exists(source.Path)) return match;

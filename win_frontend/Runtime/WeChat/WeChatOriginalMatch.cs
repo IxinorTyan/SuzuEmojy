@@ -25,7 +25,7 @@ internal sealed class WeChatOriginalMatch
         private RuntimePrimitives.DirectoryChanges? changes;
         private LibraryImportIndex? index;
         private List<Original>? files;
-        private Candidates? originals, conversions;
+        private LibraryImportIndex.OrderedCandidates? originals, conversions;
         private Dictionary<string, LibraryResourceIngest.KeyReceipt>? receipts;
         internal string Data => data;
         internal CancellationToken Token => token;
@@ -47,74 +47,51 @@ internal sealed class WeChatOriginalMatch
             index ??= LibraryImportIndex.Read(data, token);
             files ??= Originals(data, token);
             var candidates = android
-                ? conversions ??= new(data, index, files, true, token)
-                : originals ??= new(data, index, files, false, token);
+                ? conversions ??= BuildCandidates(data, index, files, true, token)
+                : originals ??= BuildCandidates(data, index, files, false, token);
             return (index, candidates.Find(files, id));
         }
 
         public void Dispose() => changes?.Dispose();
     }
 
-    // Keep unknown versions in the scan. Merge their positions with all hits in
-    // original order: two distinct originals can share a lossy send identity.
-    private sealed class Candidates
+    private static LibraryImportIndex.OrderedCandidates BuildCandidates(string data, LibraryImportIndex index,
+        List<Original> files, bool android, CancellationToken token)
     {
-        private readonly Dictionary<string, List<int>> hits = new(StringComparer.OrdinalIgnoreCase);
-        private readonly List<int> pending = [];
-
-        private void Add(string id, int position)
+        var positions = new LibraryImportIndex.OrderedCandidates();
+        Dictionary<string, string>? sends = null;
+        for (int i = 0; i < files.Count; i++)
         {
-            if (!hits.TryGetValue(id, out var positions)) hits.Add(id, positions = []);
-            positions.Add(position);
-        }
-
-        internal Candidates(string data, LibraryImportIndex index, List<Original> files, bool android, CancellationToken token)
-        {
-            Dictionary<string, string>? sends = null;
-            for (int i = 0; i < files.Count; i++)
+            token.ThrowIfCancellationRequested();
+            var original = files[i];
+            if (original.Revision is null || !index.Files.TryGetValue(original.Name, out var file) ||
+                original.Revision != file.Revision)
             {
-                token.ThrowIfCancellationRequested();
-                var original = files[i];
-                if (original.Revision is null || !index.Files.TryGetValue(original.Name, out var file) ||
-                    original.Revision != file.Revision)
-                {
-                    pending.Add(i);
-                    continue;
-                }
-                if (android)
-                {
-                    if (file.GifLength is not null) continue;
-                    if (!index.Androids.TryGetValue(original.Name, out var identity) || identity.Revision != file.Revision)
-                        pending.Add(i);
-                    else if (identity.Md5 is not null) Add(identity.Md5, i);
-                    continue;
-                }
-                if (index.Sends.TryGetValue(original.Name, out var sent))
-                {
-                    sends ??= LibraryImportIndex.SendRevisions(data, token, out _);
-                    if (sent.SourceRevision != file.Revision || !sends.TryGetValue(sent.GifPath, out var revision) ||
-                        revision != sent.GifRevision)
-                    {
-                        pending.Add(i);
-                        continue;
-                    }
-                    if (!hits.Comparer.Equals(sent.Md5, file.Md5)) Add(sent.Md5, i);
-                }
-                Add(file.Md5, i);
+                positions.IncludeUnindexed(i);
+                continue;
             }
-        }
-
-        internal IEnumerable<Original> Find(List<Original> files, string id)
-        {
-            int next = 0;
-            if (hits.TryGetValue(id, out var positions))
-                foreach (int position in positions)
+            if (android)
+            {
+                if (file.GifLength is not null) continue;
+                if (!index.Androids.TryGetValue(original.Name, out var identity) || identity.Revision != file.Revision)
+                    positions.IncludeUnindexed(i);
+                else if (identity.Md5 is not null) positions.Add(identity.Md5, i);
+                continue;
+            }
+            if (index.Sends.TryGetValue(original.Name, out var sent))
+            {
+                sends ??= LibraryImportIndex.SendRevisions(data, token, out _);
+                if (sent.SourceRevision != file.Revision || !sends.TryGetValue(sent.GifPath, out var revision) ||
+                    revision != sent.GifRevision)
                 {
-                    while (next < pending.Count && pending[next] < position) yield return files[pending[next++]];
-                    yield return files[position];
+                    positions.IncludeUnindexed(i);
+                    continue;
                 }
-            while (next < pending.Count) yield return files[pending[next++]];
+                if (!StringComparer.OrdinalIgnoreCase.Equals(sent.Md5, file.Md5)) positions.Add(sent.Md5, i);
+            }
+            positions.Add(file.Md5, i);
         }
+        return positions;
     }
 
     private static List<Original> Originals(string data, CancellationToken token)

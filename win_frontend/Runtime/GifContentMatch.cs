@@ -12,21 +12,41 @@ namespace SuzuEmojy.Windows;
 // visual-similarity thresholds are involved.
 internal sealed class GifContentMatch
 {
-    private readonly LibraryImportIndex? persisted;
-    private readonly string? root;
-    internal GifContentMatch() { }
-    internal GifContentMatch(string root, CancellationToken token)
+    private readonly List<(string Path, string Revision)> files = [];
+    private readonly LibraryImportIndex.OrderedCandidates positions = new();
+
+    internal GifContentMatch(WindowsSqlite? db, IEnumerable<(string Path, string Revision)> originals, CancellationToken token)
     {
-        this.root = root;
-        persisted = LibraryImportIndex.Read(root, token);
+        var identities = LibraryImportIndex.ReadGifIdentities(db, token);
+        foreach (var original in originals)
+        {
+            token.ThrowIfCancellationRequested();
+            if (identities.TryGetValue(Path.GetFileName(original.Path), out var receipt) && receipt.Revision == original.Revision)
+                Add(original.Path, original.Revision, receipt.Md5);
+            else
+            {
+                positions.IncludeUnindexed(files.Count);
+                files.Add(original);
+            }
+        }
     }
+
+    internal void Add(string path, string revision, string? gifMd5)
+    {
+        if (gifMd5 is null) return;
+        positions.Add(gifMd5, files.Count);
+        files.Add((path, revision));
+    }
+
     private readonly Dictionary<string, (string Revision, long? Length)> index =
         new(StringComparer.OrdinalIgnoreCase);
     internal int ParsedCandidates { get; private set; }
 
-    internal string? Find(Stream incoming, IEnumerable<(string Path, string Revision)> candidates, CancellationToken token)
+    internal string? Find(Stream incoming, CancellationToken token)
     {
-        if (Length(incoming, token) is not { } delivered) return null;
+        token.ThrowIfCancellationRequested();
+        if (files.Count == 0 || Length(incoming, token) is not { } delivered) return null;
+        string contentHash = LibraryImportIndex.Hash(incoming, delivered, token);
         // Exact GIF matches must also share their prefix. Reject unrelated
         // animations before walking every sub-block in every library file.
         // This is only a filter; structural and full-byte checks still follow.
@@ -35,13 +55,9 @@ internal sealed class GifContentMatch
         var candidatePrefix = new byte[prefixLength];
         incoming.Position = 0;
         Read(incoming, prefix, prefixLength);
-        string? contentHash = persisted is null ? null : LibraryImportIndex.Hash(incoming, delivered, token);
-        var indexedMatches = root is null ? null : LibraryImportIndex.FindGif(root, contentHash!, token);
-        foreach (var candidate in candidates)
+        foreach (var candidate in positions.Find(files, contentHash))
         {
             token.ThrowIfCancellationRequested();
-            if (persisted?.Files.TryGetValue(Path.GetFileName(candidate.Path), out var receipt) == true &&
-                receipt.Revision == candidate.Revision && !indexedMatches!.Contains(Path.GetFileName(candidate.Path))) continue;
             using var original = File.Open(candidate.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (RuntimePrimitives.Revision(original.SafeFileHandle) != candidate.Revision)
                 throw new IOException("导入时图库图片已变化");

@@ -172,9 +172,10 @@ internal static class ImportIndexTests
         var gif = index.Files.First(pair => pair.Value.GifMd5 is not null);
         byte[] bytes = File.ReadAllBytes(Path.Combine(data, "images", gif.Key));
         bytes[13] ^= 1;
-        var gifs = new GifContentMatch(data, token);
+        using var db = WindowsSqlite.OpenIfPresent(Path.Combine(data, "features.db"));
+        var gifs = new GifContentMatch(db, candidates.Where(candidate => Path.GetExtension(candidate.Path) == ".gif"), token);
         using var incoming = new MemoryStream(bytes);
-        Require(gifs.Find(incoming, candidates.Where(candidate => Path.GetExtension(candidate.Path) == ".gif"), token) is null &&
+        Require(gifs.Find(incoming, token) is null &&
             gifs.ParsedCandidates == 0, "A fresh process parsed unrelated stored GIFs instead of querying SQLite.");
         var android = index.Androids.Where(pair => pair.Value.Md5 is not null).GroupBy(pair => pair.Value.Md5)
             .First(group => group.Count() == 1).Single();

@@ -71,8 +71,33 @@ internal sealed class LibraryImportIndex
         return RuntimePrimitives.Revision(input.SafeFileHandle) == sent.GifRevision;
     }
 
-    internal static HashSet<string> FindGif(string root, string identity, CancellationToken token) =>
-        Query(root, FilesTable, $"SELECT image_path FROM {FilesTable} WHERE gif_md5 = ?", token, identity);
+    // Include unindexed files in their original positions so a partial index
+    // cannot change which duplicate is selected.
+    internal sealed class OrderedCandidates
+    {
+        private readonly Dictionary<string, List<int>> hits = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<int> pending = [];
+
+        internal void Add(string id, int position)
+        {
+            if (!hits.TryGetValue(id, out var positions)) hits.Add(id, positions = []);
+            positions.Add(position);
+        }
+
+        internal void IncludeUnindexed(int position) => pending.Add(position);
+
+        internal IEnumerable<T> Find<T>(List<T> files, string id)
+        {
+            int next = 0;
+            if (hits.TryGetValue(id, out var positions))
+                foreach (int position in positions)
+                {
+                    while (next < pending.Count && pending[next] < position) yield return files[pending[next++]];
+                    yield return files[position];
+                }
+            while (next < pending.Count) yield return files[pending[next++]];
+        }
+    }
 
     internal static Dictionary<string, string> SendRevisions(string data, CancellationToken token, out bool complete)
     {
@@ -99,14 +124,16 @@ internal sealed class LibraryImportIndex
         return result;
     }
 
-    private static HashSet<string> Query(string root, string table, string sql, CancellationToken token, params object?[] parameters)
+    internal static Dictionary<string, (string Revision, string? Md5)> ReadGifIdentities(WindowsSqlite? db, CancellationToken token)
     {
-        var result = new HashSet<string>(LibraryImagePaths.Comparer);
-        using var db = WindowsSqlite.OpenIfPresent(Path.Combine(root, "features.db"));
-        if (db is null || db.Read("SELECT name FROM sqlite_master WHERE type='table' AND name=?", 1, token, table).Count == 0) return result;
-        foreach (var row in db.Read(sql, 1, token, parameters)) result.Add(row[0]!);
+        var result = new Dictionary<string, (string, string?)>(LibraryImagePaths.Comparer);
+        if (db is null || db.Read("SELECT name FROM sqlite_master WHERE type='table' AND name=?", 1, token, FilesTable).Count == 0)
+            return result;
+        foreach (var row in db.Read($"SELECT image_path, revision, gif_md5 FROM {FilesTable}", 3, token))
+            result[row[0]!] = (row[1]!, row[2]);
         return result;
     }
+
     private static long Modified(DateTime time) => checked((time.Ticks - RuntimePrimitives.UnixEpoch.Ticks) * 100);
     private static long Number(string? value) => long.Parse(value!, CultureInfo.InvariantCulture);
 
