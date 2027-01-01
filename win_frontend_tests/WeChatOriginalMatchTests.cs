@@ -249,6 +249,7 @@ internal static class WeChatOriginalMatchTests
             Require(!matcher.TryStage(ambiguous, Md5(File.ReadAllBytes(firstSent)), staged, CancellationToken.None) && !File.Exists(staged),
                 "Identical lossy send caches selected an arbitrary distinct original.");
             Require(!matcher.TryStage(data, "../bad-id", staged, CancellationToken.None), "Malformed resource ID was used as a path.");
+            CheckBatchSendCache(root);
             await CheckBatchReplacement(repo, root);
             VerifiedGifReceipts(root, original);
             AndroidStatic(root);
@@ -262,6 +263,35 @@ internal static class WeChatOriginalMatchTests
             throw new InvalidOperationException("Original matching ignored cancellation.");
         }
         finally { await commands.ReleaseWeChat(); }
+    }
+
+    private static void CheckBatchSendCache(string root)
+    {
+        string data = Path.Combine(root, "batch-send");
+        string images = Directory.CreateDirectory(Path.Combine(data, "images")).FullName;
+        string first = Path.Combine(images, "first.png"), second = Path.Combine(images, "second.png");
+        WritePng(first, 10); WritePng(second, 90);
+        string cache = Path.Combine(data, "cache", "gif_output");
+        string a = StaticGifCache.TryPrepare(first, cache, CancellationToken.None)!;
+        string b = StaticGifCache.TryPrepare(second, cache, CancellationToken.None)!;
+        var bytes = File.ReadAllBytes(a);
+        string id = Md5(bytes).ToUpperInvariant(), staged = Path.Combine(root, "batch-send-staged");
+        var matcher = new WeChatOriginalMatch();
+        using var batch = new WeChatOriginalMatch.Batch(data, CancellationToken.None);
+        Require(id != Md5(File.ReadAllBytes(b)).ToUpperInvariant() && new FileInfo(b).Length == bytes.Length &&
+            matcher.TryStage(batch, id, staged) && File.ReadAllBytes(staged).SequenceEqual(File.ReadAllBytes(first)),
+            "An indexed send cache did not identify its original.");
+        File.Delete(staged);
+        // Combine an indexed hit with a replaced cache of identical size and timestamp.
+        var modified = File.GetLastWriteTimeUtc(b);
+        File.Move(b, b + ".old");
+        File.WriteAllBytes(b, bytes);
+        File.SetLastWriteTimeUtc(b, modified);
+        Require(!matcher.TryStage(batch, id, staged) && !File.Exists(staged),
+            "The batch missed an ambiguous replacement behind a stale send identity.");
+        File.Delete(a);
+        Require(matcher.TryStage(batch, id, staged) && File.ReadAllBytes(staged).SequenceEqual(File.ReadAllBytes(second)),
+            "A missing send cache hid the new match or restored the wrong original.");
     }
 
     private static async Task CheckBatchReplacement(string repo, string root)
@@ -320,7 +350,17 @@ internal static class WeChatOriginalMatchTests
         string second = Path.Combine(images, "second.png"); WritePng(second, 10, 254);
         Require(!matcher.TryStageAndroid(data, id, staged, (2, 1), CancellationToken.None),
             "Distinct originals producing the same Android GIF selected an arbitrary source.");
-        File.Delete(second);
+        LibraryImportIndex.Warm(data, CancellationToken.None);
+        using (var batch = new WeChatOriginalMatch.Batch(data, CancellationToken.None))
+        {
+            var indexed = new WeChatOriginalMatch();
+            Require(!indexed.TryStageAndroid(batch, id, staged, (2, 1)), "Indexed Android collision selected an arbitrary source.");
+            File.Delete(second);
+            Require(!indexed.TryStageAndroid(batch, id, staged, (3, 1)) &&
+                indexed.TryStageAndroid(batch, id.ToUpperInvariant(), staged, (2, 1)) && indexed.AndroidEncodes == 0 &&
+                File.ReadAllBytes(staged).SequenceEqual(File.ReadAllBytes(png)), "Indexed Android match lost size, case or revision checks.");
+            File.Delete(staged);
+        }
         string gif = Path.Combine(images, "already-gif.gif");
         using (var input = File.OpenRead(png)) File.WriteAllBytes(gif, AndroidStaticGifIdentity.Encode(AndroidStaticGifIdentity.Read(input, CancellationToken.None), CancellationToken.None));
         using (var input = File.OpenRead(gif)) Require(AndroidStaticGifIdentity.Size(input, CancellationToken.None) is null,

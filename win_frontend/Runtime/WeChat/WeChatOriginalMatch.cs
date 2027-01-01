@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Threading;
+using Original = (string Path, string Name, string? Revision);
 
 namespace SuzuEmojy.Windows.WeChat;
 
@@ -23,14 +24,15 @@ internal sealed class WeChatOriginalMatch
     {
         private RuntimePrimitives.DirectoryChanges? changes;
         private LibraryImportIndex? index;
-        private List<(string Path, string Name, string? Revision)>? files;
+        private List<Original>? files;
+        private Candidates? originals, conversions;
         private Dictionary<string, LibraryResourceIngest.KeyReceipt>? receipts;
         internal string Data => data;
         internal CancellationToken Token => token;
         internal Dictionary<string, LibraryResourceIngest.KeyReceipt> Receipts =>
             receipts ??= LibraryResourceIngest.ReadVerifiedKeys(data, token);
 
-        internal (LibraryImportIndex Index, List<(string Path, string Name, string? Revision)> Files) Read()
+        internal (LibraryImportIndex Index, IEnumerable<Original> Files) Read(string id, bool android)
         {
             token.ThrowIfCancellationRequested();
             if (changes?.Unchanged != true)
@@ -39,18 +41,107 @@ internal sealed class WeChatOriginalMatch
                 changes = RuntimePrimitives.DirectoryChanges.Watch(data);
                 index = null;
                 files = null;
+                originals = conversions = null;
                 receipts = null;
             }
-            return (index ??= LibraryImportIndex.Read(data, token), files ??= Originals(data, token));
+            index ??= LibraryImportIndex.Read(data, token);
+            files ??= Originals(data, token);
+            var candidates = android
+                ? conversions ??= new(data, index, files, true, token)
+                : originals ??= new(data, index, files, false, token);
+            return (index, candidates.Find(files, id));
         }
 
         public void Dispose() => changes?.Dispose();
     }
 
-    private static List<(string Path, string Name, string? Revision)> Originals(string data, CancellationToken token)
+    // Keep unknown versions in the scan. Merge their positions with all hits in
+    // original order: two distinct originals can share a lossy send identity.
+    private sealed class Candidates
+    {
+        private readonly Dictionary<string, List<int>> hits = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<int> pending = [];
+
+        private void Add(string id, int position)
+        {
+            if (!hits.TryGetValue(id, out var positions)) hits.Add(id, positions = []);
+            positions.Add(position);
+        }
+
+        internal Candidates(string data, LibraryImportIndex index, List<Original> files, bool android, CancellationToken token)
+        {
+            Dictionary<string, string>? sends = null;
+            for (int i = 0; i < files.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var original = files[i];
+                if (original.Revision is null || !index.Files.TryGetValue(original.Name, out var file) ||
+                    original.Revision != file.Revision)
+                {
+                    pending.Add(i);
+                    continue;
+                }
+                if (android)
+                {
+                    if (file.GifLength is not null) continue;
+                    if (!index.Androids.TryGetValue(original.Name, out var identity) || identity.Revision != file.Revision)
+                        pending.Add(i);
+                    else if (identity.Md5 is not null) Add(identity.Md5, i);
+                    continue;
+                }
+                if (index.Sends.TryGetValue(original.Name, out var sent))
+                {
+                    sends ??= SendRevisions(data, token);
+                    if (sent.SourceRevision != file.Revision || !sends.TryGetValue(sent.GifPath, out var revision) ||
+                        revision != sent.GifRevision)
+                    {
+                        pending.Add(i);
+                        continue;
+                    }
+                    if (!hits.Comparer.Equals(sent.Md5, file.Md5)) Add(sent.Md5, i);
+                }
+                Add(file.Md5, i);
+            }
+        }
+
+        internal IEnumerable<Original> Find(List<Original> files, string id)
+        {
+            int next = 0;
+            if (hits.TryGetValue(id, out var positions))
+                foreach (int position in positions)
+                {
+                    while (next < pending.Count && pending[next] < position) yield return files[pending[next++]];
+                    yield return files[position];
+                }
+            while (next < pending.Count) yield return files[pending[next++]];
+        }
+
+        private static Dictionary<string, string> SendRevisions(string data, CancellationToken token)
+        {
+            var result = new Dictionary<string, string>(LibraryImagePaths.Comparer);
+            var cache = Path.GetFullPath(Path.Combine(data, "cache"));
+            var folder = Path.Combine(cache, "gif_output");
+            try
+            {
+                if (!Directory.Exists(folder) || (File.GetAttributes(cache) & FileAttributes.ReparsePoint) != 0 ||
+                    (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) return result;
+                foreach (var entry in RuntimePrimitives.DirectoryEntries(folder, token))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (entry.Revision is not null && (entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0)
+                        result[Path.Combine(folder, entry.Name)] = entry.Revision;
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            { /* A cache that cannot be listed still permits individual lookups. */ }
+            return result;
+        }
+    }
+
+    private static List<Original> Originals(string data, CancellationToken token)
     {
         var images = Path.GetFullPath(Path.Combine(data, "images"));
-        var originals = new List<(string Path, string Name, string? Revision)>();
+        var originals = new List<Original>();
         if (!Directory.Exists(images)) return originals;
         foreach (var file in RuntimePrimitives.DirectoryEntries(images, token))
         {
@@ -76,7 +167,7 @@ internal sealed class WeChatOriginalMatch
         if (!ValidIdentity(resourceId)) return false;
         var token = batch.Token;
         string? matched = null, revision = null;
-        var (index, files) = batch.Read();
+        var (index, files) = batch.Read(resourceId!, android: true);
         foreach (var original in files)
         {
             token.ThrowIfCancellationRequested();
@@ -144,7 +235,7 @@ internal sealed class WeChatOriginalMatch
         var token = batch.Token;
         string? matched = null;
         string? revision = null;
-        var (index, files) = batch.Read();
+        var (index, files) = batch.Read(resourceId!, android: false);
         foreach (var original in files)
         {
             token.ThrowIfCancellationRequested();
