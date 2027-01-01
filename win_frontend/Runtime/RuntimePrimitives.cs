@@ -89,6 +89,15 @@ internal static class RuntimePrimitives
 
     internal static IEnumerable<DirectoryEntry> DirectoryEntries(string path, CancellationToken token)
     {
+        var entries = new List<DirectoryEntry>();
+        if (TryReadDirectory(path, token, entries.Add, includeRevision: true)) return entries;
+        return new DirectoryInfo(path).EnumerateFileSystemInfos().Select(file =>
+            new DirectoryEntry(file.Name, file.Attributes, null));
+    }
+
+    // Discard any partial results if the volume cannot complete the native scan.
+    internal static bool TryReadDirectory(string path, CancellationToken token, Action<DirectoryEntry> add, bool includeRevision)
+    {
         // NTFS exposes the same 64-bit file index here as GetFileInformationByHandle.
         using var directory = CreateFileW(path, 1, 7, 0, 3, 0x02000000, 0); // FILE_LIST_DIRECTORY
         var fs = new StringBuilder(32);
@@ -96,7 +105,6 @@ internal static class RuntimePrimitives
             GetVolumeInformationByHandleW(directory, 0, 0, out uint volume, out _, out _, fs, 32)
             && fs.ToString() == "NTFS")
         {
-            var entries = new List<DirectoryEntry>();
             var buffer = new byte[64 * 1024];
             while (GetFileInformationByHandleEx(directory, 10, buffer, (uint)buffer.Length)) // FileIdBothDirectoryInfo
             {
@@ -107,16 +115,15 @@ internal static class RuntimePrimitives
                     var header = MemoryMarshal.Read<DirectoryHeader>(buffer.AsSpan(offset));
                     var name = MemoryMarshal.Cast<byte, char>(buffer.AsSpan(offset + DirectoryHeaderSize, header.FileNameLength)).ToString();
                     if (name is not ("." or ".."))
-                        entries.Add(new(name, header.Attributes,
-                            FormatRevision(header.LastWrite, header.Size, volume, header.FileId)));
+                        add(new(name, header.Attributes,
+                            includeRevision ? FormatRevision(header.LastWrite, header.Size, volume, header.FileId) : null));
                     if (header.NextEntryOffset == 0) break;
                     offset += header.NextEntryOffset;
                 }
             }
-            if (Marshal.GetLastWin32Error() == 18) return entries; // ERROR_NO_MORE_FILES
+            return Marshal.GetLastWin32Error() == 18; // ERROR_NO_MORE_FILES
         }
-        return new DirectoryInfo(path).EnumerateFileSystemInfos().Select(file =>
-            new DirectoryEntry(file.Name, file.Attributes, null));
+        return false;
     }
 
     // Compatible with the existing QQ recycle guard's Windows stat receipt.

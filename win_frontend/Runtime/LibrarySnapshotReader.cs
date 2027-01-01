@@ -102,9 +102,27 @@ internal static class LibrarySnapshotReader
         }
     }
 
+    private static List<(string Path, string Name)> ImagePaths(string root, CancellationToken token, int capacity)
+    {
+        var directory = Path.GetFullPath(Path.Combine(root, "images"));
+        if (!Directory.Exists(directory)) return [];
+        var paths = new List<(string Path, string Name)>(capacity);
+        if (RuntimePrimitives.TryReadDirectory(directory, token, Add, includeRevision: false)) return paths;
+        return EnumerateImages(root, token).Select(file => (file.FullName, file.Name)).ToList();
+
+        void Add(RuntimePrimitives.DirectoryEntry entry)
+        {
+            token.ThrowIfCancellationRequested();
+            if ((entry.Attributes & FileAttributes.Directory) != 0 || !IsImageName(entry.Name)) return;
+            var path = Path.Combine(directory, entry.Name);
+            if ((entry.Attributes & FileAttributes.ReparsePoint) == 0 || File.Exists(path))
+                paths.Add((path, entry.Name));
+        }
+    }
+
     internal static List<(string Path, string Name)> ImageFiles(string root, CancellationToken token)
     {
-        var paths = EnumerateImages(root, token).Select(file => (Path: file.FullName, file.Name)).ToList();
+        var paths = ImagePaths(root, token, 0);
         paths.Sort((a, b) => CompareNames(b.Name, a.Name));
         return paths;
     }
@@ -125,23 +143,27 @@ internal static class LibrarySnapshotReader
         out Dictionary<string, (string Path, string Name)> byName)
     {
         const string query = "SELECT image_path FROM item_orders ORDER BY sort_order ASC";
-        var order = Rows(root, "order.db", query, 1, token);
-        return ApplyOrder(root, token, order, out byName);
+        var order = ReadColumn(root, "order.db", query, token);
+        return ApplyOrder(root, token, order, order.Count, out byName);
     }
 
     internal static List<(string Path, string Name)> ApplyOrder(string root, CancellationToken token, List<string?[]> order,
-        out Dictionary<string, (string Path, string Name)> byName)
+        out Dictionary<string, (string Path, string Name)> byName) =>
+        ApplyOrder(root, token, order.Select(row => row[0]), order.Count, out byName);
+
+    private static List<(string Path, string Name)> ApplyOrder(string root, CancellationToken token,
+        IEnumerable<string?> order, int savedCount, out Dictionary<string, (string Path, string Name)> byName)
     {
-        var paths = EnumerateImages(root, token).Select(file => (Path: file.FullName, file.Name)).ToList();
+        var paths = ImagePaths(root, token, savedCount);
         byName = new(paths.Count, FileNames);
         // Match the last entry of the former descending sort for case-only aliases.
         foreach (var item in paths)
             if (!byName.TryGetValue(item.Name, out var previous) || CompareNames(item.Name, previous.Name) < 0)
                 byName[item.Name] = item;
 
-        var ordered = new List<(string Path, string Name)>(Math.Min(order.Count, paths.Count));
-        var seen = new HashSet<string>(FileNames);
-        foreach (var path in order.Count > 0 ? order.Select(row => row[0]) : ReadNames(root, "order.json"))
+        var ordered = new List<(string Path, string Name)>(Math.Min(savedCount, paths.Count));
+        var seen = new HashSet<string>(ordered.Capacity, FileNames);
+        foreach (var path in savedCount > 0 ? order : ReadNames(root, "order.json"))
             if (byName.TryGetValue(Name(path), out var file) && seen.Add(file.Name)) ordered.Add(file);
 
         // Only files missing from the saved order use descending Unicode order.
@@ -201,22 +223,22 @@ internal static class LibrarySnapshotReader
     private static string[] ReadRecent(string root, Dictionary<string, (string Path, string Name)> byName, CancellationToken token)
     {
         const string query = "SELECT image_path FROM recent_history ORDER BY ";
-        List<string?[]> rows;
-        try { rows = Rows(root, "recent.db", query + "updated_at DESC, id DESC", 1, token); }
+        List<string?> rows;
+        try { rows = ReadColumn(root, "recent.db", query + "updated_at DESC, id DESC", token); }
         catch (LibrarySqliteException)
         {
             // Qt archives may still have used_at. Never run a migration just to display them.
-            try { rows = Rows(root, "recent.db", query + "used_at DESC, id DESC", 1, token); }
+            try { rows = ReadColumn(root, "recent.db", query + "used_at DESC, id DESC", token); }
             catch (LibrarySqliteException) { rows = []; }
         }
-        return (rows.Count > 0 ? rows.Select(row => row[0]) : ReadNames(root, "recent.json"))
+        return (rows.Count > 0 ? rows : ReadNames(root, "recent.json"))
             .Select(Name).Distinct(FileNames).Where(byName.ContainsKey).Select(name => byName[name].Name).ToArray();
     }
 
-    private static List<string?[]> Rows(string root, string name, string query, int columns, CancellationToken token)
+    private static List<string?> ReadColumn(string root, string name, string query, CancellationToken token)
     {
         using var db = WindowsSqlite.OpenIfPresent(Path.Combine(root, name));
-        return db?.Read(query, columns, token) ?? [];
+        return db?.ReadColumn(query, token) ?? [];
     }
 
     internal static Dictionary<string, JsonElement> ReadObject(string root, string name) =>

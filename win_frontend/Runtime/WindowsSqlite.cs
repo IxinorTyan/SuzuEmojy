@@ -58,6 +58,14 @@ internal sealed class WindowsSqlite : IDisposable
         return values;
     }
 
+    internal List<string?> ReadColumn(string sql, CancellationToken token)
+    {
+        var values = new List<string?>();
+        using var statement = Prepare(sql, token, []);
+        while (Next(statement, token)) values.Add(Column(statement, 0));
+        return values;
+    }
+
     // Stream key/value indexes and decode the second column only for selected keys.
     internal IEnumerable<(string Key, string? Value)> ReadPairs(string sql, CancellationToken token,
         Func<string, bool>? include = null)

@@ -31,13 +31,18 @@ internal static class NativeGalleryTests
         Require(legacy.Images.Select(sticker => sticker.Name).SequenceEqual(new[] { "🍵.apng", "\ue000.png", "动图.gif", "表情.PNG" }) &&
             legacy.Categories is [{ IconPath: not null }, { Icon: "🍵" }], "JSON-only gallery did not preserve Unicode ordering or icons.");
 
+        var enumerated = LibrarySnapshotReader.ImageFiles(root, CancellationToken.None);
+        Require(enumerated.Select(item => item.Name).SequenceEqual(new[] { "🍵.apng", "\ue000.png", "表情.PNG", "动图.gif" }) &&
+            enumerated.All(item => item.Path == Path.Combine(images, item.Name)),
+            "The file scan must use real file names, ignore image-like directories and preserve scalar order.");
+
         var iconDir = Directory.CreateDirectory(Path.Combine(root, "category_icons")).FullName;
         File.WriteAllBytes(Path.Combine(iconDir, "分类图标.png"), [42]);
         var wallpaper = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "appearance")).FullName, "window-background");
         File.WriteAllBytes(wallpaper, [42]);
         SeedDatabase(root, "order.db", """
             CREATE TABLE item_orders(image_path TEXT, sort_order INTEGER);
-            INSERT INTO item_orders VALUES('动图.GIF', 1), ('表情.png', 2);
+            INSERT INTO item_orders VALUES('动图.GIF', 1), ('表情.png', 2), ('旧目录/动图.gif', 3), ('missing.gif', 4);
             """);
         SeedDatabase(root, "categories.db", """
             CREATE TABLE categories(id INTEGER, name TEXT, icon_path TEXT, sort_order INTEGER);
