@@ -46,7 +46,7 @@ internal static class LibrarySnapshotReader
         CancellationToken token, out Dictionary<string, (string Path, string Name)> byName)
     {
         var paths = OrderedImages(root, token, out byName);
-        var membership = new Dictionary<string, List<string>>(FileNames);
+        var membership = new Dictionary<string, List<string>>(Math.Min(byName.Count, groups.Sum(g => g.Members.Count)), FileNames);
         foreach (var group in groups)
         {
             if (Reserved(group.Name)) continue;
@@ -75,22 +75,20 @@ internal static class LibrarySnapshotReader
     private static Dictionary<string, string> ReadKeywords(string root,
         Dictionary<string, (string Path, string Name)> byName, CancellationToken token)
     {
-        var rows = Rows(root, "metadata.db", "SELECT image_path, keywords FROM image_metadata", 2, token);
-        var keywords = new Dictionary<string, string>(rows.Count, FileNames);
-        // Row counts alone cannot prove coverage: old paths may be stale or aliases.
-        if (rows.Count >= byName.Count)
+        using var db = WindowsSqlite.OpenIfPresent(Path.Combine(root, "metadata.db"));
+        var keywords = new Dictionary<string, string>(byName.Count, FileNames);
+        if (db is not null)
+            foreach (var (path, value) in db.ReadPairs("SELECT image_path, keywords FROM image_metadata", token))
+                keywords[Name(path)] = value ?? "";
+        // Stale paths and aliases can hide missing images even when the row count matches.
+        if (keywords.Count >= byName.Count && byName.Keys.All(keywords.ContainsKey)) return keywords;
+        // The last JSON alias wins only for files without a database row.
+        foreach (var (path, value) in ReadObject(root, "metadata.json").Reverse())
         {
-            ApplyDatabase();
-            if (byName.Keys.All(keywords.ContainsKey)) return keywords;
+            var name = Name(path);
+            if (!keywords.ContainsKey(name)) keywords.Add(name, Keyword(value));
         }
-        foreach (var (path, value) in ReadObject(root, "metadata.json")) keywords[Name(path)] = Keyword(value);
-        ApplyDatabase();
         return keywords;
-
-        void ApplyDatabase()
-        {
-            foreach (var row in rows) keywords[Name(row[0])] = row[1] ?? "";
-        }
     }
 
     internal static IEnumerable<FileInfo> EnumerateImages(string root, CancellationToken token)
@@ -158,38 +156,40 @@ internal static class LibrarySnapshotReader
         List<(string Name, string? Icon, List<string> Members)> groups, CancellationToken token, Dictionary<string, string>? rowIds = null)
     {
         using var db = WindowsSqlite.OpenIfPresent(Path.Combine(root, "categories.db"));
-        List<string?[]> rows = [], relations = [];
         if (db is not null)
         {
-            // Both tables describe one view of the sidebar. Read them at the same revision.
-            db.Read("BEGIN", 0, token);
-            rows = db.Read("SELECT name, icon_path, id FROM categories ORDER BY sort_order ASC, id ASC", 3, token);
-            relations = db.Read("SELECT category_name, image_path FROM category_images", 2, token);
-            db.Read("COMMIT", 0, token);
+            // Consume the links before committing so both tables describe the same revision.
+            db.Execute("BEGIN", token);
+            var rows = db.Read("SELECT name, icon_path, id FROM categories ORDER BY sort_order ASC, id ASC", 3, token);
+            var relations = db.ReadPairs("SELECT category_name, image_path FROM category_images", token);
+            PopulateCategories(icons, groups, rows, relations);
+            db.Execute("COMMIT", token);
             if (rowIds is not null)
                 foreach (var row in rows) rowIds.Add(row[0]!, row[2] ?? "");
+            if (rows.Count != 0) return;
         }
-        PopulateCategories(root, icons, groups, rows, relations, token);
+        ReadLegacyCategories(root, icons, groups, token);
     }
 
-    internal static void PopulateCategories(string root, Dictionary<string, JsonElement> icons,
-        List<(string Name, string? Icon, List<string> Members)> groups, List<string?[]> rows, List<string?[]> relations,
-        CancellationToken token)
+    internal static void PopulateCategories(Dictionary<string, JsonElement> icons,
+        List<(string Name, string? Icon, List<string> Members)> groups, List<string?[]> rows,
+        IEnumerable<(string Category, string? Path)> relations)
     {
-        if (rows.Count != 0)
+        var byCategory = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var row in rows)
         {
-            var byCategory = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            foreach (var row in rows)
-            {
-                if (row[0] is not { } name || byCategory.ContainsKey(name)) continue;
-                var members = new List<string>();
-                byCategory.Add(name, members);
-                groups.Add((name, string.IsNullOrEmpty(row[1]) ? Text(icons.GetValueOrDefault(name)) : row[1], members));
-            }
-            foreach (var row in relations)
-                if (row[0] is { } name && byCategory.TryGetValue(name, out var list)) list.Add(Name(row[1]));
-            return;
+            if (row[0] is not { } name || byCategory.ContainsKey(name)) continue;
+            var members = new List<string>();
+            byCategory.Add(name, members);
+            groups.Add((name, string.IsNullOrEmpty(row[1]) ? Text(icons.GetValueOrDefault(name)) : row[1], members));
         }
+        foreach (var (category, path) in relations)
+            if (byCategory.TryGetValue(category, out var list)) list.Add(Name(path));
+    }
+
+    internal static void ReadLegacyCategories(string root, Dictionary<string, JsonElement> icons,
+        List<(string Name, string? Icon, List<string> Members)> groups, CancellationToken token)
+    {
         foreach (var (name, members) in ReadObject(root, "categories.json"))
         {
             token.ThrowIfCancellationRequested();

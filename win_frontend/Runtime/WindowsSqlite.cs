@@ -71,7 +71,7 @@ internal sealed class WindowsSqlite : IDisposable
     private static string? Column(Statement statement, int index)
     {
         var text = sqlite3_column_text(statement, index);
-        return text == 0 ? null : ReadUtf8(text, sqlite3_column_bytes(statement, index));
+        return text == 0 ? null : ReadUtf8(text, sqlite3_column_bytes(statement, index), ref statement.Buffer);
     }
 
     private Statement Prepare(string sql, CancellationToken token, object?[] parameters)
@@ -153,17 +153,18 @@ internal sealed class WindowsSqlite : IDisposable
         var text = database.IsInvalid ? 0 : sqlite3_errmsg(database);
         int length = 0;
         while (text != 0 && Marshal.ReadByte(text, length) != 0) length++;
-        throw new LibrarySqliteException($"无法访问图库索引 {name} ({code})：{ReadUtf8(text, length)}");
+        byte[] buffer = [];
+        throw new LibrarySqliteException($"无法访问图库索引 {name} ({code})：{ReadUtf8(text, length, ref buffer)}");
     }
 
     private static byte[] Utf8(string value) => Encoding.UTF8.GetBytes(value + '\0');
 
-    private static string ReadUtf8(nint pointer, int size)
+    private static string ReadUtf8(nint pointer, int size, ref byte[] bytes)
     {
         if (size == 0) return "";
-        var bytes = new byte[size];
+        if (bytes.Length < size) bytes = new byte[size];
         Marshal.Copy(pointer, bytes, 0, size);
-        return Encoding.UTF8.GetString(bytes);
+        return Encoding.UTF8.GetString(bytes, 0, size);
     }
 
     public void Dispose() => database.Dispose();
@@ -176,6 +177,8 @@ internal sealed class WindowsSqlite : IDisposable
 
     private sealed class Statement : SafeHandleZeroOrMinusOneIsInvalid
     {
+        // A column is copied to a string before the next column reuses this storage.
+        internal byte[] Buffer = [];
         public Statement() : base(true) { }
         protected override bool ReleaseHandle()
         {

@@ -75,6 +75,27 @@ internal static class NativeGalleryTests
         Require(capture.Folders[bound].Name == "最前" && capture.Library.Resources.Single().Categories.SequenceEqual([bound]) &&
             capture.Order.SequenceEqual(mixed.Images.Select(image => image.Name)),
             "LAN capture lost the SQLite category binding, its image membership, or gallery order.");
+        var next = Path.Combine(images, "新图.png");
+        File.WriteAllBytes(next, [1]);
+        File.Delete(Path.Combine(images, "\ue000.png"));
+        File.WriteAllText(Path.Combine(root, "metadata.json"),
+            """{"旧目录/新图.PNG":"旧","新图.png":"新","动图.gif":"过期","表情.PNG":"原文"}""");
+        SeedDatabase(root, "metadata.db", """
+            INSERT INTO image_metadata VALUES('旧目录/动图.gif','短'),('表情.png',NULL);
+            """);
+        var edited = (await new LibraryCommands(root, root).Run(MembershipEdit.Add([next], "最前"), true)).Snapshot!;
+        Require(edited.Images.Length == mixed.Images.Length && edited.Images.All(item => item.Name != "\ue000.png") &&
+            edited.Images.Single(item => item.Path == next) is { Keywords: "新", Categories: ["最前"] } &&
+            edited.Images.Single(item => item.Name == "动图.gif").Keywords == "短" &&
+            edited.Images.Single(item => item.Name == "表情.PNG").Keywords == "",
+            "Edit reload must notice replaced files, prefer the last alias per source and respect SQLite NULL over JSON.");
+        SeedDatabase(root, "categories.db", "DELETE FROM categories; DROP TABLE category_images;");
+        try
+        {
+            await LibrarySnapshot.ReadAsync(root);
+            throw new InvalidOperationException("A missing membership table must not silently restore stale JSON categories.");
+        }
+        catch (LibrarySqliteException) { }
         await CheckParity(backend, populatedFixture);
     }
 

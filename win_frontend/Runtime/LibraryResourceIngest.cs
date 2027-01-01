@@ -83,7 +83,10 @@ internal static class LibraryResourceIngest
         }
 
         var groups = new List<(string Name, string? Icon, List<string> Members)>();
-        PopulateCategories(root, ReadObject(root, "category_icons.json"), groups, savedGroups, relations, token);
+        var icons = ReadObject(root, "category_icons.json");
+        if (savedGroups.Count == 0) ReadLegacyCategories(root, icons, groups, token);
+        else PopulateCategories(icons, groups, savedGroups,
+            relations.Where(row => row[0] is not null).Select(row => (row[0]!, row[1])));
         var categories = groups.Where(group => !Reserved(group.Name)).Select(group =>
             new Group(group.Name, group.Icon, new(group.Members.Where(member => member.Length != 0), FileNames))).ToList();
         var categoryMap = categories.ToDictionary(group => group.Name, StringComparer.Ordinal);
