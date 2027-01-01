@@ -48,6 +48,7 @@ internal static class FluentInputTests
             "Unsupported languages and missing keys must fall back safely.");
         await CheckSharedFade();
         CheckGallerySearch();
+        CheckQuickSearch();
         await CheckSharedSearch();
         await CheckPanelWindowLifecycle();
         await CheckSwitchMotion();
@@ -300,6 +301,28 @@ internal static class FluentInputTests
         Require(search.Find(scope, "cat").Length == 2 &&
             search.Find(scope with { Images = [last, edited, first] }, "cat d").SequenceEqual([edited]),
             "A new image snapshot must invalidate the old matches even when the query grows.");
+    }
+
+    private static void CheckQuickSearch()
+    {
+        var images = Enumerable.Range(0, 62).Select(i => new Sticker(i.ToString(), $"cat{i}.png",
+            i == 0 || i == 60 ? "catnip" : i < 30 ? "cat" : i == 61 ? "cats!" : "cats", [], false)).ToArray();
+        var library = EmptyLibrary() with { Images = images };
+        var results = new QuickPanelResults(library);
+        Require(results.Find(" CAT ").SequenceEqual(images.Take(30)) &&
+            results.Find("CATs").SequenceEqual(images.Skip(30).Take(30)) &&
+            results.Find("CATs!").SequenceEqual([images[61]]),
+            "Narrowing a full quick search must scan past the previous 30th match in library order.");
+        Require(results.Find("CAT").SequenceEqual(images.Take(30)) &&
+            results.Find("CATn").SequenceEqual([images[0], images[60]]) &&
+            results.Find("CATnip!").Length == 0,
+            "Backspacing must restart the search and a narrower query must combine old and later matches.");
+
+        var added = images[1] with { Keywords = "catnip!" };
+        results.Refresh(library with { Images = [added, images[0]] });
+        Require(results.Find("CATnip!").SequenceEqual([added]), "An empty result must expire on library refresh.");
+        results.Record(images[0]);
+        Require(results.Find("  ").SequenceEqual([images[0]]), "Clearing a query must show the latest sends.");
     }
 
     private static async Task CheckSharedSearch()

@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace SuzuEmojy.Windows;
 
 internal sealed class QuickPanelResults
 {
+    private const int SearchLimit = 30;
+    private (string Query, Sticker[] Matches, int Scanned)? search;
     private Sticker[] library = [];
     private readonly List<Sticker> recent = [];
     private int limit;
@@ -14,6 +15,7 @@ internal sealed class QuickPanelResults
 
     internal void Refresh(LibrarySnapshot snapshot)
     {
+        if (library != snapshot.Images) search = null;
         library = snapshot.Images;
         limit = snapshot.RecentLimit;
         // Pending sends come first. Resolve just these names against the new snapshot.
@@ -42,8 +44,27 @@ internal sealed class QuickPanelResults
     internal Sticker[] Find(string input)
     {
         var query = input.Trim();
-        return query.Length == 0 ? recent.ToArray() : library
-            .Where(item => item.Keywords.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0).Take(30).ToArray();
+        if (query.Length == 0) return recent.ToArray();
+        if (search is { } cached && query == cached.Query) return cached.Matches;
+
+        var matches = new List<Sticker>();
+        int scanned = 0;
+        if (search is { } previous && query.StartsWith(previous.Query, StringComparison.Ordinal))
+        {
+            // Only the scanned prefix is covered: the 30th match can leave a tail to search.
+            foreach (var item in previous.Matches) Consider(item);
+            scanned = previous.Scanned;
+        }
+        while (scanned < library.Length && matches.Count < SearchLimit) Consider(library[scanned++]);
+
+        var result = matches.ToArray();
+        search = (query, result, scanned);
+        return result;
+
+        void Consider(Sticker item)
+        {
+            if (item.Keywords.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) matches.Add(item);
+        }
     }
 
     internal void Record(Sticker original)
