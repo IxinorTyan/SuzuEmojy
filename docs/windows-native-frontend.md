@@ -195,7 +195,7 @@ WPF 也输出滚动侧栏和托盘菜单的离屏 PNG，并验证侧栏滑块拖
 
 | 需求 | 维护入口与约束 |
 | --- | --- |
-| 新增图库操作 | 在 `LibraryCommands.cs` 定义专用命令，经 `LibraryCommandScheduler` 调度到 `WindowsLibraryRuntime`。写入串行，预览与索引预热使用各自通道。 |
+| 新增图库操作 | 在 `LibraryCommands.cs` 定义专用命令。`LibraryCommandScheduler` 串行调度图库写入，预览与索引预热使用各自通道。`LibraryCommands.Run` 直接分派图片导入、微信和 Telegram 等操作；归类和排序经 `WindowsLibraryRuntime` 进入 `LibraryEdits`。 |
 | 修改归类或排序 | `LibraryEditPreview` 和 `LibraryEdits` 共用编辑规则，排序看 `LibraryOrder`。分组内按全库顺序显示，改归类不重排图片。验证预览和重新读盘后的顺序。 |
 | 修改同步 | `ResourceIdentityV1` 区分 PNG 像素与 GIF 文件身份；`SyncLibrary`、`SyncMerge`、`SyncHistory` 分管清单、合并和共同版本。局域网仍由电脑裁决冲突，跳过的资源不能当成删除。见[局域网同步](lan-sync.md)。 |
 | 修改搜索或滚动 | `GallerySearch` 和 `QuickPanelResults` 在同一快照内复用搜索结果，快捷搜索最多 30 条。`VirtualGallery` 优先解码当前可见行，最多并发两项；静图和 GIF 分开复用按钮，跨帧合计最多留一行空按钮。 |
