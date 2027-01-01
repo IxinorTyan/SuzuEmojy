@@ -317,10 +317,21 @@ internal static class FluentInputTests
         surface.RenderTransform = offset;
         var window = new Window { Content = surface, Width = 120, Height = 120,
             Left = -10000, Top = -10000, ShowInTaskbar = false, ShowActivated = false };
-        var frames = new List<(double Opacity, double X)>();
-        void Sample(object? sender, EventArgs e) => frames.Add((surface.Opacity, offset.X));
+        var first = new List<(double Opacity, double X)>();
         int stale = 0, completed = 0;
         int duration = FluentMotion.SurfaceDuration(surface);
+        bool reversed = false, continuous = false;
+        void Sample(object? sender, EventArgs e)
+        {
+            if (reversed) return;
+            double current = surface.Opacity;
+            first.Add((current, offset.X));
+            // Reverse on a rendered intermediate frame, before a delayed timer can miss the fade.
+            if (current is < .4 or >= 1 || first.Count(frame => frame.Opacity is > 0 and < .9) < 2) return;
+            reversed = true;
+            FluentMotion.Fade(surface, 0, duration, true, () => completed++);
+            continuous = surface.Opacity == current;
+        }
         Require(duration == 100, "A window with no animation preference must default to 100 ms.");
         try
         {
@@ -331,12 +342,8 @@ internal static class FluentInputTests
             FluentMotion.Slide(offset, default, duration, true);
             Require(surface.Opacity == 0 && offset.X == 1,
                 "Neither the fade nor the slide may expose the destination before its first frame.");
-            await Until(() => surface.Opacity >= .4);
-            var first = frames.ToArray();
-            double current = surface.Opacity;
-            FluentMotion.Fade(surface, 0, duration, true, () => completed++);
-            Require(surface.Opacity == current, "A reversed fade must start at the sampled opacity.");
-            await Until(() => completed == 1);
+            await Until(() => completed == 1 || stale != 0);
+            Require(reversed && continuous, "A reversed fade must start at the sampled opacity.");
             Require(first.Count(frame => frame.Opacity is > 0 and < .9) >= 2 &&
                 first.Zip(first.Skip(1), (a, b) => a.Opacity <= b.Opacity).All(value => value) &&
                 first.All(frame => Math.Abs(frame.Opacity + frame.X - 1) < .001),

@@ -70,10 +70,19 @@ internal static class HoverPreviewTests
                 await WaitFor(() => child.Opacity == 1);
                 preview.HideHover();
                 Require(child.Opacity == 1, "Hover dismissal must keep the visible first frame.");
-                await WaitFor(() => child.Opacity is > .2 and < .8);
-                double current = child.Opacity;
-                preview.ShowAt(item, sample, position, work);
-                Require(child.Opacity == current && source == PresentationSource.FromVisual(child),
+                bool reopened = false, continuous = false;
+                void Reopen(object? sender, EventArgs e)
+                {
+                    double current = child.Opacity;
+                    if (reopened || current is <= .2 or >= .8) return;
+                    reopened = true;
+                    preview.ShowAt(item, sample, position, work);
+                    continuous = child.Opacity == current && source == PresentationSource.FromVisual(child);
+                }
+                CompositionTarget.Rendering += Reopen;
+                try { await WaitFor(() => reopened || !preview.Surface.IsOpen); }
+                finally { CompositionTarget.Rendering -= Reopen; }
+                Require(reopened && continuous,
                     "Reopening during fade-out must not reset opacity or recreate the preview window.");
                 await WaitFor(() => child.Opacity == 1);
                 Require(preview.Surface.IsOpen, "The old exit must not close a reopened preview.");
@@ -105,13 +114,11 @@ internal static class HoverPreviewTests
                 Require(preview.Surface.IsOpen && child.HasAnimatedProperties,
                     $"Hover exit did not start: before {wasOpen}/{wasOpacity}, after {preview.Surface.IsOpen}/{child.Opacity}, " +
                     $"animated: {child.HasAnimatedProperties}, owner: {owner.IsLoaded}/{owner.IsVisible}/{FluentMotion.Enabled(owner)}.");
-                var clock = System.Diagnostics.Stopwatch.StartNew();
                 bool sawPartialOpacity = false;
-                while (preview.Surface.IsOpen && clock.Elapsed < TimeSpan.FromSeconds(2))
-                {
-                    await Task.Delay(15);
-                    sawPartialOpacity |= child.Opacity is > .08 and < .92;
-                }
+                void Sample(object? sender, EventArgs e) => sawPartialOpacity |= child.Opacity is > .08 and < .92;
+                CompositionTarget.Rendering += Sample;
+                try { await WaitFor(() => !preview.Surface.IsOpen); }
+                finally { CompositionTarget.Rendering -= Sample; }
                 Require(sawPartialOpacity && !preview.Surface.IsOpen,
                     "The hover popup must paint at an intermediate opacity and then close.");
                 preview.Hide();

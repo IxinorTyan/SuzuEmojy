@@ -199,7 +199,7 @@ internal static class Program
         }
         if (args is ["--startup-window-smoke", var startupRepository, var startupLibrary])
         {
-            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var app = new TestApplication { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.Startup += async (_, _) =>
             {
                 int status = 0;
@@ -347,7 +347,7 @@ internal static class Program
             Console.Error.WriteLine("Usage: SuzuEmojy.Windows.Tests <repo> <fixture-data> <output-directory> [--long-gallery|--gallery-interactions] | --fluent-input-tests | --panel-wake-tests | --similarity-page-tests <repo> <output-directory>");
             return 2;
         }
-        var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var application = new TestApplication { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.Startup += async (_, _) =>
         {
             int code = 0;
@@ -2298,7 +2298,7 @@ internal static class Program
                 var sidebar = dark ? window.Categories.Children.OfType<ResponsiveTilePanel>().Single() : (Panel)window.Categories;
                 Button Folder(string name) => sidebar.Children.OfType<Button>().Single(button => Equals(button.ToolTip, name));
                 Button Card(string name) => window.Cards.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == name);
-                Image Picture(string name) => ((Grid)((Border)Card(name).Content).Child).Children.OfType<Image>().Single();
+                static Image Picture(Button card) => ((Grid)((Border)card.Content).Child).Children.OfType<Image>().Single();
                 async Task Frame() { Layout(window); await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); }
                 // Observe the short-lived exit visual during layout, not only
                 // after dispatcher idle when its configured animation may have
@@ -2348,11 +2348,27 @@ internal static class Program
                 using (var drawing = artwork.RenderOpen()) drawing.DrawEllipse(Brushes.SteelBlue, null, new Point(32, 32), 26, 26);
                 SavePng(artwork, 64, 64, importPath);
                 var existing = Card(initial.Images[0].Name);
-                await window.ImportFiles([importPath], null);
-                await WaitForCards(window, initial.Images.Length + 1);
+                // The thumbnail fade can finish before all decodes and dispatcher idle.
+                bool entered = false, existingFaded = false;
+                void ObserveEntry(object? sender, EventArgs e)
+                {
+                    foreach (var card in window.Cards.Children.OfType<Button>())
+                    {
+                        if (!Picture(card).HasAnimatedProperties) continue;
+                        if (initial.Images.Any(item => item.Name == AutomationProperties.GetName(card))) existingFaded = true;
+                        else entered = true;
+                    }
+                }
+                window.Cards.LayoutUpdated += ObserveEntry;
+                try
+                {
+                    await window.ImportFiles([importPath], null);
+                    await WaitForCards(window, initial.Images.Length + 1);
+                    ObserveEntry(null, EventArgs.Empty);
+                }
+                finally { window.Cards.LayoutUpdated -= ObserveEntry; }
                 var added = window.Gallery.Items.Single(item => initial.Images.All(old => item.Path != old.Path));
-                Require(Picture(added.Name).HasAnimatedProperties == motion && !Picture(initial.Images[0].Name).HasAnimatedProperties &&
-                    ReferenceEquals(existing, Card(initial.Images[0].Name)),
+                Require(entered == motion && !existingFaded && ReferenceEquals(existing, Card(initial.Images[0].Name)),
                     "New images should enter without replacing or fading existing cards.");
                 await Apply(new ImageDeletion.Selected([added.Path]), window.GalleryMotion);
                 Require(observedGhosts == (motion ? 1 : 0), "A deleted image must leave a short-lived visible ghost.");
@@ -2417,11 +2433,26 @@ internal static class Program
                         Require(window.PageArea.IsEnabled && window.BusyProgress.Visibility == Visibility.Collapsed &&
                             window.Gallery.Items.Count == remaining && !changed.Task.IsCompleted && glow.HasAnimatedProperties == motion,
                             "Move feedback must begin before disk acknowledgement, without dimming the gallery.");
-                        await Frame();
-                        var ghosts = window.GalleryMotion.Children.Cast<UIElement>().ToArray();
-                        Require(!changed.Task.IsCompleted && ghosts.Length == (motion ? count : 0) && ReferenceEquals(survivor, Card(survivorName)) &&
-                            (survivor.RenderTransform is TransformGroup reflow &&
-                                reflow.Children.OfType<TranslateTransform>().Any(offset => offset.HasAnimatedProperties)) == motion,
+                        UIElement[] ghosts = [];
+                        bool reflowing = false, simultaneous = false;
+                        void ObserveMove(object? sender, EventArgs e)
+                        {
+                            if (window.GalleryMotion.Children.Count > ghosts.Length)
+                                ghosts = window.GalleryMotion.Children.Cast<UIElement>().ToArray();
+                            bool active = survivor.RenderTransform is TransformGroup reflow &&
+                                reflow.Children.OfType<TranslateTransform>().Any(offset => offset.HasAnimatedProperties);
+                            reflowing |= active;
+                            simultaneous |= active && window.GalleryMotion.Children.Count == count;
+                        }
+                        window.GalleryMotion.LayoutUpdated += ObserveMove;
+                        try
+                        {
+                            await Frame();
+                            ObserveMove(null, EventArgs.Empty);
+                        }
+                        finally { window.GalleryMotion.LayoutUpdated -= ObserveMove; }
+                        Require(!changed.Task.IsCompleted && ghosts.Length == (motion ? count : 0) &&
+                            ReferenceEquals(survivor, Card(survivorName)) && reflowing == motion && simultaneous == motion,
                             "Exit and reflow must already be rendered while the library write is blocked.");
                         if (motion && count == 2)
                             SavePng(window.Root, 860, 640, Path.Combine(output, $"wpf-edit-motion-{(dark ? "dark" : "light")}.png"));
@@ -2440,27 +2471,23 @@ internal static class Program
         }
     }
 
-    // Set only this test thread's keyboard state while WPF routes the click.
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool SetKeyboardState(byte[] keys);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool GetKeyboardState(byte[] keys);
+    // Synthetic clicks must not inherit Ctrl or Shift from the interactive desktop.
+    private sealed class TestApplication : Application, ISelectionInput
+    {
+        public ModifierKeys Modifiers { get; set; }
+    }
 
     private static void ModifiedClick(ButtonBase button, ModifierKeys modifiers)
     {
-        var previous = new byte[256];
-        Require(GetKeyboardState(previous), "Cannot read the test thread's keyboard state.");
-        var keys = new byte[256];
-        if (modifiers.HasFlag(ModifierKeys.Control)) keys[0x11] = keys[0xa2] = 0x80;
-        if (modifiers.HasFlag(ModifierKeys.Shift)) keys[0x10] = keys[0xa0] = 0x80;
-        Require(SetKeyboardState(keys), "Cannot set the test thread's keyboard state.");
+        var application = (TestApplication)Application.Current;
+        var previous = application.Modifiers;
+        application.Modifiers = modifiers;
         try
         {
             if (button is ToggleButton toggle) toggle.IsChecked = toggle.IsChecked != true;
             button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         }
-        finally { SetKeyboardState(previous); }
+        finally { application.Modifiers = previous; }
     }
 
     private static void EnterStickerSelection(MainWindow window) => window.Toolbar.Children.OfType<Button>()

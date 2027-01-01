@@ -126,7 +126,7 @@ internal sealed partial class FluentDialog : Window
             if (syncing) return;
             if (multiple)
             {
-                gesture.Apply(chosen, options.Select(pair => pair.Toggle), (ToggleButton)sender!, Keyboard.Modifiers);
+                gesture.Apply(chosen, options.Select(pair => pair.Toggle), (ToggleButton)sender!, SelectionInput.Modifiers);
                 syncing = true;
                 foreach (var (_, option) in options) option.IsChecked = chosen.Contains(option);
                 syncing = false;

@@ -5,6 +5,17 @@ using System.Windows.Input;
 
 namespace SuzuEmojy.Windows.Controls;
 
+internal interface ISelectionInput
+{
+    ModifierKeys Modifiers { get; }
+}
+
+internal static class SelectionInput
+{
+    internal static ModifierKeys Modifiers =>
+        (System.Windows.Application.Current as ISelectionInput)?.Modifiers ?? Keyboard.Modifiers;
+}
+
 internal sealed class SelectionGesture<T>(Func<T, T, bool>? same = null)
 {
     private T anchor = default!;

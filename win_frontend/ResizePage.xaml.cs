@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Input;
 using SuzuEmojy.Windows.Controls;
 
 namespace SuzuEmojy.Windows;
@@ -135,7 +134,7 @@ public partial class ResizePage : UserControl
 
     private void Toggle(Sticker item)
     {
-        gallery.SelectItem(item, Keyboard.Modifiers);
+        gallery.SelectItem(item, SelectionInput.Modifiers);
         UpdateActions();
     }
 

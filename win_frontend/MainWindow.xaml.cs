@@ -355,7 +355,7 @@ public partial class MainWindow : Window
             MaxWidth = size, MaxHeight = size, Margin = new Thickness(5), IsHitTestVisible = false,
         } : row;
         button.Click += (_, _) => {
-            var keys = Keyboard.Modifiers;
+            var keys = SelectionInput.Modifiers;
             if (category.Name is not ("全部表情" or "新建分类") &&
                 (selectingCategories || (commands is not null && SelectionGesture<string>.Requested(keys))))
             {
@@ -546,7 +546,7 @@ public partial class MainWindow : Window
     private void ActivateSticker(Sticker item)
     {
         if (GalleryActionBusy || !OnGalleryPage || selectingCategories) return;
-        var keys = Keyboard.Modifiers;
+        var keys = SelectionInput.Modifiers;
         if (selecting || SelectionGesture<Sticker>.Requested(keys))
         {
             if (!selecting) SetSelection(true);

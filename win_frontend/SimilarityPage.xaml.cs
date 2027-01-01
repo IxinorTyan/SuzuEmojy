@@ -333,7 +333,8 @@ public partial class SimilarityPage : UserControl
         System.Windows.Automation.AutomationProperties.SetName(button, Path.GetFileName(item.Path));
         button.Click += (_, _) =>
         {
-            if (SelectionGesture<string>.Requested(Keyboard.Modifiers)) ToggleResult(item.Path);
+            var keys = SelectionInput.Modifiers;
+            if (SelectionGesture<string>.Requested(keys)) ToggleResult(item.Path, keys);
             else OpenPicture(index);
         };
         button.MouseEnter += (_, _) => PlayHover(image, item.Path);
@@ -344,8 +345,8 @@ public partial class SimilarityPage : UserControl
         text.ToolTip = text.Text;
         text.SetResourceReference(TextBlock.ForegroundProperty, "Hint");
         var mark = new CheckBox { Content = UiLanguage.T("选择删除"), Style = (Style)FindResource("FluentCheckBox"), IsChecked = selected.Contains(item.Path) };
-        mark.Checked += (_, _) => ToggleResult(item.Path);
-        mark.Unchecked += (_, _) => ToggleResult(item.Path);
+        mark.Checked += (_, _) => ToggleResult(item.Path, SelectionInput.Modifiers);
+        mark.Unchecked += (_, _) => ToggleResult(item.Path, SelectionInput.Modifiers);
         var body = new DockPanel();
         DockPanel.SetDock(mark, Dock.Bottom);
         DockPanel.SetDock(text, Dock.Bottom);
@@ -414,10 +415,10 @@ public partial class SimilarityPage : UserControl
             (item.Animated ? $"  ·  {item.Duration / 1000.0:F2} s" : "") + "\n" + (cats.Length == 0 ? UiLanguage.T("无分组") : string.Join(", ", cats));
     }
 
-    private void ToggleResult(string path)
+    private void ToggleResult(string path, ModifierKeys keys)
     {
         if (settingMark) return;
-        selectionGesture.Apply(selected, entries.Select(entry => entry.Image.Path), path, Keyboard.Modifiers);
+        selectionGesture.Apply(selected, entries.Select(entry => entry.Image.Path), path, keys);
         RefreshSelection();
     }
 

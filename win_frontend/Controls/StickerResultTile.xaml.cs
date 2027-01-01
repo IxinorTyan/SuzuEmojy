@@ -21,7 +21,7 @@ public partial class StickerResultTile : UserControl
         AutomationProperties.SetName(Toggle, Caption.Text);
         ToolTip = Caption.Text;
         SetSelected(selected);
-        Open.Click += (_, _) => Opened?.Invoke(Keyboard.Modifiers);
+        Open.Click += (_, _) => Opened?.Invoke(SelectionInput.Modifiers);
         Toggle.Checked += (_, _) => Changed();
         Toggle.Unchecked += (_, _) => Changed();
         FluentMotion.Hover(this, FocusSurface);
@@ -38,7 +38,7 @@ public partial class StickerResultTile : UserControl
     private void Changed()
     {
         Paint();
-        if (!syncing) Toggled?.Invoke(Keyboard.Modifiers);
+        if (!syncing) Toggled?.Invoke(SelectionInput.Modifiers);
     }
 
     private void Paint()
