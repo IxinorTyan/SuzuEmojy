@@ -542,7 +542,9 @@ internal sealed class VirtualGallery : IDisposable
             var source = await decoders.LoadAsync(path, pixels, token);
             if (!token.IsCancellationRequested && source is not null)
             {
-                thumbnails.Put(path, source, pixels);
+                // The decoder never upscales. A shorter long edge means we already have the original.
+                if (Math.Max(source.PixelWidth, source.PixelHeight) < pixels) card.RequestedPixels = int.MaxValue;
+                thumbnails.Put(path, source, card.RequestedPixels);
                 SetThumbnail(card, source);
             }
         }
@@ -604,8 +606,9 @@ internal sealed class VirtualGallery : IDisposable
 
 internal sealed class GalleryThumbnailCache
 {
-    private const int Entries = 112;
     private const long Budget = 8 * 1024 * 1024;
+    // Allow the 96px tier to use the full budget, but still bound the number of tiny images.
+    private const int Entries = (int)(Budget / (96 * 96 * 4));
     private sealed record Entry(string Path, BitmapSource Source, int Pixels)
     {
         internal long Bytes => (long)Source.PixelWidth * Source.PixelHeight * 4;

@@ -18,6 +18,7 @@ internal static class HoverPreviewTests
     {
         CheckGeometry();
         await CheckThumbnailDecoder(library);
+        CheckGalleryCache();
         await CheckPreviewReplacement(library);
         var monitor = WindowPlacementNative.Displays().Single(display => display.Primary).WorkArea;
         var work = new Rect(monitor.X, monitor.Y, monitor.Width, monitor.Height);
@@ -177,6 +178,24 @@ internal static class HoverPreviewTests
         var thumbnail = await decoder.LoadAsync(sample, 64, CancellationToken.None);
         Require(thumbnail is { IsFrozen: true } && Math.Max(thumbnail.PixelWidth, thumbnail.PixelHeight) <= 64,
             "The next preview must still get a bounded bitmap safe to present on the UI thread.");
+    }
+
+    private static void CheckGalleryCache()
+    {
+        var cache = new GalleryThumbnailCache();
+        var small = new System.Windows.Media.Imaging.WriteableBitmap(96, 96, 96, 96, PixelFormats.Bgra32, null);
+        for (int i = 0; i < 162; i++) cache.Put(i.ToString(), small, 96);
+        Require(cache.TryGet("0", out var first, out _) && first == small,
+            "Two 81-card views at 96 pixels fit together in the gallery cache.");
+
+        // 32 larger thumbnails fill the 8 MiB budget. Touch the first before adding one more.
+        var large = new System.Windows.Media.Imaging.WriteableBitmap(256, 256, 96, 96, PixelFormats.Bgra32, null);
+        for (int i = 0; i < 32; i++) cache.Put("large" + i, large, 256);
+        Require(!cache.TryGet("0", out _, out _) && cache.TryGet("large0", out _, out _),
+            "Filling the byte budget must evict the old small thumbnails.");
+        cache.Put("next", large, 256);
+        Require(cache.TryGet("large0", out _, out _) && !cache.TryGet("large1", out _, out _),
+            "At the byte limit the least recently used thumbnail must be evicted.");
     }
 
     private static void CheckGeometry()
