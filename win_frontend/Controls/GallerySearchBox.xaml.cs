@@ -19,7 +19,7 @@ public partial class GallerySearchBox : UserControl
         debounce.Tick += (_, _) => Submit();
         Input.TextChanged += (_, _) =>
         {
-            UpdateActions();
+            if ((Input.Text.Length == 0) != (Hint.Visibility == Visibility.Visible)) UpdateActions();
             debounce.Stop();
             debounce.Start();
         };

@@ -47,6 +47,7 @@ internal static class FluentInputTests
         Require(UiLanguage.Load("invalid").Code == "zh" && UiLanguage.Load("en").Translate("unknown test key") == "unknown test key",
             "Unsupported languages and missing keys must fall back safely.");
         await CheckSharedFade();
+        CheckGallerySearch();
         await CheckSharedSearch();
         await CheckPanelWindowLifecycle();
         await CheckSwitchMotion();
@@ -226,14 +227,16 @@ internal static class FluentInputTests
         Require(!scroll.IsContinuousScrolling, "Stopping the gesture must discard pending autoscroll.");
     }
 
+    private static LibrarySnapshot EmptyLibrary() => new(new(), new()
+    {
+        ["white"] = new Palette("white", new Colors("#0078D4", "#FFFFFF"),
+            new Colors("#0078D4", "#202020"))
+    }, [], [], []);
+
     private static void CheckLocalizedDialogs()
     {
         var window = new Window();
-        var library = new LibrarySnapshot(new(), new()
-        {
-            ["white"] = new Palette("white", new Colors("#0078D4", "#FFFFFF"),
-                new Colors("#0078D4", "#202020"))
-        }, [], [], []);
+        var library = EmptyLibrary();
         // Exercise the actual shared dialog controls under all restored languages.
         try
         {
@@ -275,6 +278,30 @@ internal static class FluentInputTests
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern int GetWindowLongW(nint window, int index);
 
+    private static void CheckGallerySearch()
+    {
+        var first = new Sticker("1", "Cat.png", "", ["pets"], false);
+        var other = new Sticker("2", "dog.gif", "小狗", ["pets"], true);
+        var last = new Sticker("3", "3.png", "cat 猫🐱", [], false);
+        var scope = new GalleryScope([first, other, last], null, false, false, false, false);
+        var search = new GallerySearch();
+        Require(search.Find(scope, " ca ").SequenceEqual([first, last]) &&
+            search.Find(scope, "cat 猫🐱").SequenceEqual([last]) &&
+            search.Find(scope, "cat 猫🐱!").Length == 0 &&
+            search.Find(scope, "cat").SequenceEqual([first, last]),
+            "Extending and shortening a search must preserve filename and keyword matches in library order.");
+        Require(search.Find(scope with { Category = "pets" }, "cat").SequenceEqual([first]) &&
+            search.Find(scope with { Unclassified = true }, "cat").SequenceEqual([last]) &&
+            search.Find(scope with { NoTags = true }, "cat").SequenceEqual([first]) &&
+            search.Find(scope with { Animated = true }, "cat").Length == 0 &&
+            search.Find(scope with { Animated = true, Still = true }, "cat").SequenceEqual([first, last]),
+            "Changing filters must reconsider images outside the previous results.");
+        var edited = other with { Keywords = "cat dog" };
+        Require(search.Find(scope, "cat").Length == 2 &&
+            search.Find(scope with { Images = [last, edited, first] }, "cat d").SequenceEqual([edited]),
+            "A new image snapshot must invalidate the old matches even when the query grows.");
+    }
+
     private static async Task CheckSharedSearch()
     {
         var search = new GallerySearchBox();
@@ -304,10 +331,28 @@ internal static class FluentInputTests
         main.Configure("搜索表情关键词...", 40, separateActions: false);
         main.Submitted += () => submissions++;
         main.Input.Text = "name";
+        var clearIcon = main.SubmitAction.Content;
+        main.Input.Text += ".png";
+        Require(ReferenceEquals(clearIcon, main.SubmitAction.Content), "Typing must retain the existing clear icon.");
         main.SubmitAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Require(main.Input.Text.Length == 0 && main.ClearAction.Visibility == Visibility.Collapsed && submissions == 3,
             "The main action must retain its original combined, debounced clear behavior.");
         main.CancelPending();
+
+        var library = EmptyLibrary() with { Images = [new Sticker("1", "cat.png", "", [], false)] };
+        var window = new MainWindow(library, offscreen: true);
+        try
+        {
+            window.SearchBox.Configure("搜索", 40, separateActions: false);
+            int delayed = 0;
+            window.SearchBox.Submitted += () => delayed++;
+            window.Search.Text = "dog";
+            window.AcceptSnapshot(library, null, updateSettings: false, preserveSelection: true);
+            Require(window.Gallery.Items.Count == 0, "Refreshing must apply the current query immediately.");
+            await Task.Delay(100);
+            Require(delayed == 0, "An already applied query must not reset the viewport with a second submission.");
+        }
+        finally { window.Close(); }
     }
 
     private static async Task CheckSharedFade()

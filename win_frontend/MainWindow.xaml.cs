@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly bool offscreen;
     private readonly Button filterButton, settingsButton, multiSelectButton, imageToolsButton, exchangeButton;
     private readonly VirtualGallery gallery;
+    private readonly GallerySearch gallerySearch = new();
     private readonly PreviewPopup preview;
     private readonly PanelAppearance appearance;
     private readonly MotionReveal selectionMotion;
@@ -475,19 +476,11 @@ public partial class MainWindow : Window
 
     private void FilterGallery(bool categoryChange, bool preserveScroll = false, bool animateOrder = false, bool animateEdit = false)
     {
-        var query = Search.Text.Trim();
-        bool noTags = filters[0].IsChecked, unclassified = filters[1].IsChecked;
-        bool animated = filters[2].IsChecked, still = filters[3].IsChecked;
+        SearchBox.CancelPending();
         if (!preserveScroll) preview.Hide();
-        var category = current?.Name;
-        bool showAll = category is null && query.Length == 0 && !noTags && !unclassified && animated == still;
-        var view = showAll ? library.Images : library.Images.Where(item =>
-            (category is null || item.Categories.Contains(category)) &&
-            (query.Length == 0 || item.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
-             item.Keywords.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) &&
-            (!noTags || string.IsNullOrWhiteSpace(item.Keywords)) &&
-            (!unclassified || item.Categories.Length == 0) &&
-            (animated == still || item.Animated == animated)).ToArray();
+        var scope = new GalleryScope(library.Images, current?.Name, filters[0].IsChecked, filters[1].IsChecked,
+            filters[2].IsChecked, filters[3].IsChecked);
+        var view = gallerySearch.Find(scope, Search.Text);
         gallery.SetItems(view, categoryChange, preserveScroll, animateOrder, animateEdit);
         RefreshSelection();
     }
