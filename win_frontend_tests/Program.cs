@@ -501,11 +501,38 @@ internal static class Program
             CheckStickerPreview(window, library, args[2]);
             CheckCaptionWhileBusy(library);
 
-            var initialFirst = window.Cards.Children[0];
+            var initial = window.Cards.Children.OfType<Button>().ToDictionary(button => button, AutomationProperties.GetName);
+            window.Gallery.Selection.UnionWith(library.Images.Take(initial.Count));
+            window.Gallery.ApplySelection();
             window.GalleryScroll.ScrollToVerticalOffset(1300);
             await WaitForCards(window, library.Images.Length);
-            Require(window.GalleryScroll.VerticalOffset == 1300 && !window.Cards.Children.Contains(initialFirst),
-                "Scrolling should release offscreen cards.");
+            var scrolled = window.Cards.Children.OfType<Button>().OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft).ToArray();
+            Require(window.GalleryScroll.VerticalOffset == 1300 &&
+                !scrolled.Select(AutomationProperties.GetName).Intersect(initial.Values).Any(),
+                "Scrolling should release offscreen images.");
+            Require(scrolled.Length == window.Gallery.ActiveCards &&
+                scrolled.Select(card => card.TabIndex).SequenceEqual(Enumerable.Range(scrolled[0].TabIndex, scrolled.Length)),
+                "Recycling must keep the tab order aligned with the visible grid.");
+            var reused = scrolled.Where(initial.ContainsKey).ToArray();
+            foreach (var card in reused)
+            {
+                var item = library.Images[card.TabIndex];
+                var grid = (Grid)((Border)card.Content).Child;
+                var badge = grid.Children.OfType<Border>().Single(b => b.Child is TextBlock { Text: "✓" });
+                var picture = grid.Children.OfType<Image>().Single();
+                Require(AutomationProperties.GetName(card) == item.Name && badge.Visibility == Visibility.Collapsed &&
+                    grid.Children.OfType<Border>().Any(b => b.Child is TextBlock { Text: "GIF" }) == item.Animated &&
+                    picture.Source is BitmapSource actual && Pixels(actual).SequenceEqual(Pixels(MediaThumbnail.Load(item.Path,
+                        Math.Max(actual.PixelWidth, actual.PixelHeight))!)),
+                    "Reused cards must show the new image, file type and selection.");
+            }
+            window.Gallery.ClearSelection();
+            Sticker? clicked = null;
+            void Clicked(Sticker item) => clicked = item;
+            window.StickerActivated += Clicked;
+            ModifiedClick(reused.First(), ModifierKeys.None);
+            window.StickerActivated -= Clicked;
+            Require(clicked == library.Images[reused[0].TabIndex], "Activating a recycled card must use the current image.");
             Require(window.Gallery.ActiveCards <= 50, "Scrolling must not accumulate cards.");
             CheckSettingsAppearance(window, args[2]);
             CheckFluentDialogs(window, library, args[2]);
@@ -1549,7 +1576,7 @@ internal static class Program
             }
             var initial = Memory();
             var peak = initial;
-            var firstButton = window.Cards.Children[0];
+            var initialNames = window.Cards.Children.OfType<Button>().Select(AutomationProperties.GetName).ToHashSet();
             int maxCards = window.Gallery.ActiveCards;
             double bottom = window.GalleryScroll.ScrollableHeight;
             Require(bottom > 100_000, $"The full waterfall must be scrollable (extent={bottom}).");
@@ -1577,10 +1604,11 @@ internal static class Program
             clock.Restart();
             await WaitForCards(window, library.Images.Length);
             var tailThumbnailsMs = clock.ElapsedMilliseconds;
-            Require(maxCards <= 50 && !window.Cards.Children.Contains(firstButton) &&
-                window.Cards.Children.Cast<FrameworkElement>().Any(card =>
-                    System.Windows.Automation.AutomationProperties.GetName(card) == library.Images[^1].Name),
-                "The gallery must realize the final image and release the initial controls without growing with the extent.");
+            var tail = window.Cards.Children.OfType<Button>().OrderBy(Canvas.GetTop).ThenBy(Canvas.GetLeft)
+                .Select(AutomationProperties.GetName).ToArray();
+            Require(maxCards <= 50 && tail.Length == window.Gallery.ActiveCards && !tail.Any(initialNames.Contains) &&
+                tail.SequenceEqual(library.Images.Skip(library.Images.Length - tail.Length).Select(item => item.Name)),
+                "The gallery must show the final images in order and release the initial images without growing with the extent.");
             double P95(double[] values) => Math.Round(values.OrderBy(value => value).ElementAt((int)Math.Ceiling(values.Length * .95) - 1), 2);
             double MiB(long bytes) => Math.Round(bytes / 1048576.0, 1);
             Console.WriteLine(JsonSerializer.Serialize(new

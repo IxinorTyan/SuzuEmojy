@@ -37,6 +37,7 @@ internal sealed class VirtualGallery : IDisposable
     private readonly HashSet<string> enteringPaths = new(LibraryImagePaths.Comparer);
     private readonly HashSet<string> exitingPaths = new(LibraryImagePaths.Comparer);
     private readonly List<Card> departing = new();
+    private readonly Stack<Card> stillCards = new(), gifCards = new();
     private readonly List<Card> visible = new();
     private int nextVisible;
     private readonly Queue<Card> prefetch = new();
@@ -90,6 +91,8 @@ internal sealed class VirtualGallery : IDisposable
         this.layout = layout;
         this.scroll = scroll;
         this.surface = surface;
+        // A reused button's child index no longer indicates its position in the gallery.
+        KeyboardNavigation.SetTabNavigation(surface, KeyboardNavigationMode.Local);
         this.size = size;
         this.activate = activate;
         this.hover = hover;
@@ -313,22 +316,26 @@ internal sealed class VirtualGallery : IDisposable
         // Drop old waiting work before cancellations can release a decode slot.
         visible.Clear();
         prefetch.Clear();
+        // Only recycle within one view. Resize results also have a per-file caption.
+        bool recycle = realizedRange.HasValue && !zooming && Caption is null;
+        if (!recycle) ClearSpares();
         foreach (var card in departing)
         {
             if (exitingPaths.Contains(card.Item.Path)) AddExit(card, ExitBounds(card), switchingCategory);
-            Remove(card);
+            Release(card, recycle);
         }
         for (int index = first; index < end; index++)
         {
             var item = items[index];
             if (!live.TryGetValue(item.Path, out var card))
             {
-                card = MakeCard(item);
+                card = Acquire(item);
                 card.FadeOnLoad = switchingCategory || enteringPaths.Contains(item.Path);
                 live.Add(item.Path, card);
-                surface.Children.Add(card.Button);
+                if (card.Button.Parent is null) surface.Children.Add(card.Button);
             }
             else UpdateCard(card, item);
+            card.Button.TabIndex = index;
             Place(card, Bounds(index), offset - oldOffset, animateLayout, zooming);
             QueueThumbnail(card, pixels, index >= visibleFirst && index < visibleEnd);
         }
@@ -336,6 +343,11 @@ internal sealed class VirtualGallery : IDisposable
         enteringPaths.Clear();
         exitingPaths.Clear();
         departing.Clear();
+        // Rows can enter and leave on different frames. Keep at most one detached row.
+        foreach (var card in stillCards) surface.Children.Remove(card.Button);
+        foreach (var card in gifCards) surface.Children.Remove(card.Button);
+        while (stillCards.Count + gifCards.Count > cols)
+            (stillCards.Count > gifCards.Count ? stillCards : gifCards).Pop();
         placedGrid = nextGrid;
         realizedRange = range;
         realizedPixels = pixels;
@@ -371,7 +383,7 @@ internal sealed class VirtualGallery : IDisposable
 
     private void UpdateCard(Card card, Sticker item)
     {
-        if (ReferenceEquals(card.Item, item)) return;
+        if (ReferenceEquals(card.Item, item) && card.Picked.HasValue) return;
         if (card.Item.Name != item.Name) System.Windows.Automation.AutomationProperties.SetName(card.Button, item.Name);
         card.Item = item;
         Paint(card, item);
@@ -576,11 +588,40 @@ internal sealed class VirtualGallery : IDisposable
         }
     }
 
-    private void Remove(Card card)
+    private Stack<Card> Spares(Sticker item) =>
+        item.Path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) ? gifCards : stillCards;
+
+    private void Release(Card card, bool recycle)
     {
         card.Request?.Cancel();
-        surface.Children.Remove(card.Button);
         live.Remove(card.Item.Path);
+        var button = card.Button;
+        if (!recycle || button.IsMouseOver || button.IsKeyboardFocusWithin || button.IsMouseCaptured || button.IsPressed)
+        {
+            surface.Children.Remove(button);
+            return;
+        }
+        card.Thumbnail.Source = null;
+        Spares(card.Item).Push(card);
+    }
+
+    private Card Acquire(Sticker item)
+    {
+        var spares = Spares(item);
+        if (spares.Count == 0) return MakeCard(item);
+        var card = spares.Pop();
+        card.Bounds = Rect.Empty;
+        card.RequestedPixels = 0;
+        card.Picked = null;
+        FluentMotion.Fade(card.Thumbnail, 1, 0, false);
+        UpdateCard(card, item);
+        return card;
+    }
+
+    private void ClearSpares()
+    {
+        stillCards.Clear();
+        gifCards.Clear();
     }
 
     private void Clear()
@@ -591,6 +632,7 @@ internal sealed class VirtualGallery : IDisposable
         foreach (var card in live.Values) card.Request?.Cancel();
         surface.Children.Clear();
         live.Clear();
+        ClearSpares();
         ClearExits();
         placedGrid = null;
         ClearEdit();
