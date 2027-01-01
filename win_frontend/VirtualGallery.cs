@@ -278,7 +278,10 @@ internal sealed class VirtualGallery : IDisposable
         int firstRow = Math.Max(0, (int)Math.Floor((offset - layout.Top) / stride));
         int endRow = (int)Math.Ceiling((offset + height - layout.Top) / stride);
         int first = Math.Min(items.Length, Math.Max(0, firstRow - 1) * cols);
-        int end = Math.Min(items.Length, (endRow + 1) * cols);
+        // A stable row count lets departing buttons fill the entering row in the same layout.
+        // Keep the initial view lean. Below it allow for partial rows and one row of prefetch.
+        int bufferedEnd = firstRow == 0 ? endRow + 1 : firstRow + (int)Math.Ceiling(height / stride) + 2;
+        int end = Math.Min(items.Length, bufferedEnd * cols);
         // A row can disappear into the gap without changing the buffered range.
         int visibleFirst = (firstRow + (layout.Top + firstRow * stride + size <= offset ? 1 : 0)) * cols;
         int visibleEnd = Math.Min(items.Length, endRow * cols);

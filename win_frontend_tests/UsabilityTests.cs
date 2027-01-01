@@ -46,7 +46,7 @@ internal static class UsabilityTests
             Require(window.Gallery.Items.Last().Path == item.Path, "Single-image menu move did not reach the back.");
             var selected = window.Gallery.Items.Skip(2).Take(2).ToArray();
             typeof(MainWindow).GetMethod("SetSelection", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, [true]);
-            var picked = Field<HashSet<Sticker>>(window, "selected");
+            var picked = window.Gallery.Selection;
             foreach (var photo in selected.Reverse()) picked.Add(photo);
             await Move(selected, "移到最前");
             Require(window.Gallery.Items.Take(2).Select(photo => photo.Path).SequenceEqual(selected.Select(photo => photo.Path)),
