@@ -91,7 +91,7 @@ internal sealed class WeChatOriginalMatch
                 }
                 if (index.Sends.TryGetValue(original.Name, out var sent))
                 {
-                    sends ??= SendRevisions(data, token);
+                    sends ??= LibraryImportIndex.SendRevisions(data, token, out _);
                     if (sent.SourceRevision != file.Revision || !sends.TryGetValue(sent.GifPath, out var revision) ||
                         revision != sent.GifRevision)
                     {
@@ -114,27 +114,6 @@ internal sealed class WeChatOriginalMatch
                     yield return files[position];
                 }
             while (next < pending.Count) yield return files[pending[next++]];
-        }
-
-        private static Dictionary<string, string> SendRevisions(string data, CancellationToken token)
-        {
-            var result = new Dictionary<string, string>(LibraryImagePaths.Comparer);
-            var cache = Path.GetFullPath(Path.Combine(data, "cache"));
-            var folder = Path.Combine(cache, "gif_output");
-            try
-            {
-                if (!Directory.Exists(folder) || (File.GetAttributes(cache) & FileAttributes.ReparsePoint) != 0 ||
-                    (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) return result;
-                foreach (var entry in RuntimePrimitives.DirectoryEntries(folder, token))
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (entry.Revision is not null && (entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0)
-                        result[Path.Combine(folder, entry.Name)] = entry.Revision;
-                }
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            { /* A cache that cannot be listed still permits individual lookups. */ }
-            return result;
         }
     }
 

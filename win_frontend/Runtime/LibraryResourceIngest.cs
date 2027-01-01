@@ -27,7 +27,7 @@ internal static class LibraryResourceIngest
         RuntimePrimitives.EnsureNotReparse(Path.Combine(root, "features.db"));
 
         var existing = new Dictionary<string, List<Existing>>(StringComparer.Ordinal);
-        var sentImages = new SentImageMatch(root);
+        using var sentImages = new SentImageMatch(root);
         var gifContents = new GifContentMatch(root, token);
         var occupied = new HashSet<string>(FileNames);
         var cached = ReadVerifiedKeys(root, token);
@@ -170,7 +170,7 @@ internal static class LibraryResourceIngest
                 string name;
                 if (FindDuplicate(item) is { } duplicate)
                 {
-                    name = Path.GetFileName(duplicate.Path);
+                    name = Path.GetFileName(duplicate);
                     duplicates++;
                 }
                 else
@@ -264,18 +264,18 @@ internal static class LibraryResourceIngest
                 candidates.Add(new(path, revision));
         }
 
-        Existing? FindDuplicate(IngestResource item)
+        IEnumerable<(string Path, string Revision)> Candidates(string prefix) =>
+            existing.Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal))
+                .SelectMany(pair => pair.Value).Select(candidate => (candidate.Path, candidate.Revision));
+
+        string? FindDuplicate(IngestResource item)
         {
             using var prepared = plan.Promote ? item.Asset.Open() : null;
             var match = Find(item.SyncKey, prepared);
-            if (match is null && plan.Promote && item.SyncKey.StartsWith("f:", StringComparison.Ordinal) &&
-                gifContents.Find(prepared!, existing.Where(pair => pair.Key.StartsWith("f:", StringComparison.Ordinal))
-                    .SelectMany(pair => pair.Value).Select(candidate => (candidate.Path, candidate.Revision)), persist) is { } gifOriginal)
-                match = existing.Values.SelectMany(candidates => candidates).First(candidate => FileNames.Equals(candidate.Path, gifOriginal));
-            if (match is null && plan.Promote && sentImages.Find(item.SyncKey, prepared!,
-                existing.Where(pair => pair.Key.StartsWith("p:", StringComparison.Ordinal)).SelectMany(pair => pair.Value)
-                    .Select(candidate => (candidate.Path, candidate.Revision)), persist) is { } sentOriginal)
-                match = existing.Values.SelectMany(candidates => candidates).First(candidate => FileNames.Equals(candidate.Path, sentOriginal));
+            if (match is null && plan.Promote && item.SyncKey.StartsWith("f:", StringComparison.Ordinal))
+                match = gifContents.Find(prepared!, Candidates("f:"), persist);
+            if (match is null && plan.Promote)
+                match = sentImages.Find(item.SyncKey, prepared!, Candidates("p:"), persist);
             if (match is not null || !plan.Promote || item.UnscaledSource is not { } source || !File.Exists(source.Path)) return match;
             // Failed/deferred or sync-protected migrations may still have the exact original in the live library.
             using var original = File.OpenRead(source.Path);
@@ -283,7 +283,7 @@ internal static class LibraryResourceIngest
             var key = ResourceIdentityV1.TryRead(original, persist);
             return key is not null && key != item.SyncKey ? Find(key, original) : null;
 
-            Existing? Find(string key, Stream? contents)
+            string? Find(string key, Stream? contents)
             {
                 if (!existing.TryGetValue(key, out var candidates)) return null;
                 foreach (var candidate in candidates)
@@ -291,7 +291,7 @@ internal static class LibraryResourceIngest
                     using var current = File.Open(candidate.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
                     if (RuntimePrimitives.Revision(current.SafeFileHandle) != candidate.Revision)
                         throw new IOException("导入时图库图片已变化");
-                    if (contents is null || LibraryContentMatch.Exact(current, contents, key, persist)) return candidate;
+                    if (contents is null || LibraryContentMatch.Exact(current, contents, key, persist)) return candidate.Path;
                 }
                 return null;
             }

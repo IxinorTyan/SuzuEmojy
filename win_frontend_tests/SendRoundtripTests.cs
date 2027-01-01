@@ -69,9 +69,56 @@ internal static class SendRoundtripTests
             var stale = await commands.Run(new ImageImport([downloaded]), true);
             Require(stale.Result is { Count: 1, Skipped: 0, Failed: 0 }, "A stale source revision was accepted: " + mode);
         }
+        CheckPixelBatch(root);
         await Ambiguous(root);
         NativeIdentityTests.Run(root);
         Console.WriteLine("Send roundtrip passed: legacy originals/indexes unchanged; gradient, alpha, hidden RGB, oversized images, GIF metadata and PNG returns; distinct pixels, stale sources and ambiguous conversions retained.");
+    }
+
+    private static void CheckPixelBatch(string root)
+    {
+        var token = CancellationToken.None;
+        string data = Path.Combine(root, "pixel-batch");
+        string images = Directory.CreateDirectory(Path.Combine(data, "images")).FullName;
+        string cache = Path.Combine(data, "cache", "gif_output");
+        string a = Path.Combine(images, "a.png"), b = Path.Combine(images, "b.png");
+        Write(a, 1, 1, [0, 0, 255, 140]); Write(b, 1, 1, [255, 0, 0, 140]);
+        string first = StaticGifCache.TryPrepare(a, cache, token)!;
+        string second = StaticGifCache.TryPrepare(b, cache, token)!;
+        string third = Path.Combine(images, "c.png");
+        Write(third, 1, 1, [0, 0, 255, 200]);
+        LibraryImportIndex.Warm(data, token);
+        var index = LibraryImportIndex.Read(data, token);
+        var originals = index.Files.Select(pair => (Path.Combine(images, pair.Key), pair.Value.Revision)).ToArray();
+        string red = Path.Combine(root, "red.png"), blue = Path.Combine(root, "blue.png");
+        Write(red, 1, 1, [0, 0, 255, 255]); Write(blue, 1, 1, [255, 0, 0, 255]);
+
+        using var matcher = new SentImageMatch(data);
+        string? Lookup(string path)
+        {
+            using var input = File.OpenRead(path);
+            return matcher.Find(ResourceIdentityV1.TryRead(input, token)!, input, originals, token);
+        }
+
+        using (var locked = RuntimePrimitives.DirectoryEntries(cache, token).All(entry => entry.Revision is not null)
+            ? File.Open(second, FileMode.Open, FileAccess.Read, FileShare.None) : null)
+            Require(Lookup(red) == a, "An unrelated send cache blocked pixel matching.");
+        Require(Lookup(blue) == b && matcher.FallbackDecodes == 0, "An indexed send was missed or rebuilt.");
+
+        // The sender publishes the GIF before it can acquire the import transaction's write lock.
+        string pending = StaticGifCache.CachePath(third, index.Files["c.png"].Revision, cache);
+        File.Copy(first, pending);
+        Require(Lookup(red) is null, "A newly published send without a database row was ignored.");
+        File.Delete(pending);
+
+        var modified = File.GetLastWriteTimeUtc(second);
+        File.Move(second, second + ".old");
+        File.Copy(first, second);
+        File.SetLastWriteTimeUtc(second, modified);
+        Require(Lookup(red) is null && Lookup(blue) is null,
+            "A replaced cache left a stale or ambiguous pixel match in the batch.");
+        File.Delete(first);
+        Require(Lookup(red) == b, "The remaining unindexed send did not identify its original.");
     }
 
     private static async Task Ambiguous(string root)

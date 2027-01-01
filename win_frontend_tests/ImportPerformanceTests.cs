@@ -69,7 +69,7 @@ internal static class ImportPerformanceTests
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var incomingPng = new MemoryStream(); encoder.Save(incomingPng);
         var pngCandidates = candidates.Where(file => !Path.GetExtension(file.Path).Equals(".gif", StringComparison.OrdinalIgnoreCase)).ToArray();
-        var sentMatcher = new SentImageMatch(data);
+        using var sentMatcher = new SentImageMatch(data);
         string key = ResourceIdentityV1.HashPixels(bitmap, token);
         Measure("sent-pixels-cold", () => sentMatcher.Find(key, incomingPng, pngCandidates, token));
         Measure("sent-pixels-warm", () => sentMatcher.Find(key, incomingPng, pngCandidates, token));

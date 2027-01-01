@@ -73,8 +73,32 @@ internal sealed class LibraryImportIndex
 
     internal static HashSet<string> FindGif(string root, string identity, CancellationToken token) =>
         Query(root, FilesTable, $"SELECT image_path FROM {FilesTable} WHERE gif_md5 = ?", token, identity);
-    internal static HashSet<string> FindSentPixels(string root, string key, CancellationToken token) =>
-        Query(root, SendsTable, $"SELECT image_path FROM {SendsTable} WHERE pixel_key = ?", token, key);
+
+    internal static Dictionary<string, string> SendRevisions(string data, CancellationToken token, out bool complete)
+    {
+        complete = false;
+        var result = new Dictionary<string, string>(LibraryImagePaths.Comparer);
+        var cache = Path.GetFullPath(Path.Combine(data, "cache"));
+        var folder = Path.Combine(cache, "gif_output");
+        try
+        {
+            if (!Directory.Exists(folder) || (File.GetAttributes(cache) & FileAttributes.ReparsePoint) != 0 ||
+                (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) return result;
+            complete = true;
+            foreach (var entry in RuntimePrimitives.DirectoryEntries(folder, token))
+            {
+                token.ThrowIfCancellationRequested();
+                if ((entry.Attributes & FileAttributes.Directory) != 0) continue;
+                if (entry.Revision is not null && (entry.Attributes & FileAttributes.ReparsePoint) == 0)
+                    result[Path.Combine(folder, entry.Name)] = entry.Revision;
+                else complete = false;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { complete = false; }
+        return result;
+    }
+
     private static HashSet<string> Query(string root, string table, string sql, CancellationToken token, params object?[] parameters)
     {
         var result = new HashSet<string>(LibraryImagePaths.Comparer);

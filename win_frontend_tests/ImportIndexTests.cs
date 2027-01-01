@@ -165,7 +165,7 @@ internal static class ImportIndexTests
             "A fresh-process miss hashed the old library again.");
         var index = LibraryImportIndex.Read(data, token);
         var candidates = index.Files.Select(pair => (Path: Path.Combine(data, "images", pair.Key), pair.Value.Revision)).ToArray();
-        var sent = new SentImageMatch(data);
+        using var sent = new SentImageMatch(data);
         using var noPixels = new MemoryStream();
         Require(sent.Find("p:" + new string('0', 32), noPixels, candidates, token) is null && sent.FallbackDecodes == 0,
             "A fresh process decoded old send caches to build an in-memory index.");
