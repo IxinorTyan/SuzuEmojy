@@ -112,8 +112,8 @@ internal static class LibraryEdits
         else
         {
             var lookup = rows.ToDictionary(row => row.Name, StringComparer.Ordinal);
-            foreach (var row in db.Read("SELECT category_name, image_path FROM category_images ORDER BY category_name, image_path", 2, token))
-                if (row[0] is { } group && row[1] is { } path && lookup.TryGetValue(group, out var match))
+            foreach (var (group, path) in db.ReadPairs("SELECT category_name, image_path FROM category_images ORDER BY category_name, image_path", token))
+                if (path is not null && lookup.TryGetValue(group, out var match))
                     match.Members.Add(path);
         }
 
@@ -172,10 +172,10 @@ internal static class LibraryEdits
             case MembershipEdit edit:
                 var source = edit.From is null ? null : Require(edit.From);
                 var destination = edit.To is null ? null : Require(edit.To);
+                var selected = new HashSet<string>(names, FileNames);
                 var affected = new HashSet<string>(FileNames);
                 if (source is not null)
                 {
-                    var selected = new HashSet<string>(names, FileNames);
                     source.Members.RemoveAll(member =>
                     {
                         var name = Name(member);
@@ -187,10 +187,10 @@ internal static class LibraryEdits
                 }
                 if (destination is not null)
                 {
-                    var present = new HashSet<string>(destination.Members.Select(Name), FileNames);
+                    selected.ExceptWith(destination.Members.Select(Name));
                     foreach (var member in names)
                     {
-                        if (!present.Add(member)) continue;
+                        if (!selected.Contains(member)) continue;
                         db.Execute("INSERT OR IGNORE INTO category_images VALUES (?, ?)", token, destination.Name, member);
                         destination.Members.Add(member);
                         affected.Add(member);
@@ -216,14 +216,18 @@ internal static class LibraryEdits
     {
         using var db = Open(root, "metadata.db", token, CreateMetadata);
         var mirror = ReadObject(root, "metadata.json");
-        var legacy = mirror.ToLookup(pair => Name(pair.Key), FileNames);
-        var records = db.Read("SELECT image_path, keywords FROM image_metadata", 2, token)
-            .Where(row => row[0] is not null).ToLookup(row => Name(row[0]), FileNames);
+        // Legacy absolute paths and case aliases must use the same filename comparison as snapshots.
+        var selected = new HashSet<string>(names, FileNames);
+        bool Selected(string path) => selected.Contains(Name(path));
+        var legacy = mirror.Where(pair => Selected(pair.Key)).ToLookup(pair => Name(pair.Key), FileNames);
+        var records = db.ReadPairs("SELECT image_path, keywords FROM image_metadata", token, Selected)
+            .ToLookup(row => Name(row.Key), FileNames);
         var tags = Tags(request.Text).ToArray();
+        bool changed = false;
         foreach (var name in names)
         {
             var existing = records[name].LastOrDefault();
-            var previous = existing is not null ? existing[1] ?? "" : LegacyTag(legacy[name].LastOrDefault().Value);
+            var previous = existing.Key is not null ? existing.Value ?? "" : LegacyTag(legacy[name].LastOrDefault().Value);
             var updated = request.Change switch
             {
                 KeywordChange.Add => string.Join(" ", Tags(previous).Union(tags, StringComparer.Ordinal)),
@@ -231,15 +235,21 @@ internal static class LibraryEdits
                 KeywordChange.Replace => request.Text,
                 _ => throw new ArgumentOutOfRangeException(nameof(request.Change))
             };
+            if (existing.Key is not null && records[name].All(row => row.Value == updated) &&
+                legacy[name].Count() == 1 && mirror.TryGetValue(name, out var value) && Text(value) == updated)
+                continue;
+
+            changed = true;
             foreach (var entry in legacy[name]) mirror.Remove(entry.Key);
             mirror[name] = JsonSerializer.SerializeToElement(updated);
-            if (existing is null)
+            if (existing.Key is null)
                 db.Execute("INSERT INTO image_metadata(image_path, keywords) VALUES (?, ?)", token, name, updated);
             else
                 foreach (var row in records[name]) // Update old case/absolute aliases without replacing other columns.
-                    db.Execute("UPDATE image_metadata SET keywords = ? WHERE image_path = ?", token, updated, row[0]);
+                    if (row.Value != updated)
+                        db.Execute("UPDATE image_metadata SET keywords = ? WHERE image_path = ?", token, updated, row.Key);
         }
-        IndexEditRecovery.Commit(db, root, "metadata.db", token, ("metadata.json", mirror));
+        if (changed) IndexEditRecovery.Commit(db, root, "metadata.db", token, ("metadata.json", mirror));
     }
 
     private static IEnumerable<string> Tags(string value) =>

@@ -47,9 +47,38 @@ internal sealed class WindowsSqlite : IDisposable
 
     internal List<string?[]> Read(string sql, int columns, CancellationToken token, params object?[] parameters)
     {
+        var values = new List<string?[]>();
+        using var statement = Prepare(sql, token, parameters);
+        while (Next(statement, token))
+        {
+            var row = new string?[columns];
+            for (int i = 0; i < columns; i++) row[i] = Column(statement, i);
+            values.Add(row);
+        }
+        return values;
+    }
+
+    // Stream key/value indexes and decode the second column only for selected keys.
+    internal IEnumerable<(string Key, string? Value)> ReadPairs(string sql, CancellationToken token,
+        Func<string, bool>? include = null)
+    {
+        using var statement = Prepare(sql, token, []);
+        while (Next(statement, token))
+            if (Column(statement, 0) is { } key && (include is null || include(key)))
+                yield return (key, Column(statement, 1));
+    }
+
+    private static string? Column(Statement statement, int index)
+    {
+        var text = sqlite3_column_text(statement, index);
+        return text == 0 ? null : ReadUtf8(text, sqlite3_column_bytes(statement, index));
+    }
+
+    private Statement Prepare(string sql, CancellationToken token, object?[] parameters)
+    {
         token.ThrowIfCancellationRequested();
         int prepared = sqlite3_prepare_v2(database, Utf8(sql), -1, out var statement, 0);
-        using (statement)
+        try
         {
             Verify(prepared);
             if (statement.IsInvalid || sqlite3_bind_parameter_count(statement) != parameters.Length)
@@ -64,22 +93,18 @@ internal sealed class WindowsSqlite : IDisposable
                     null => sqlite3_bind_null(statement, i + 1),
                     _ => throw new ArgumentException("Unsupported SQLite parameter type.")
                 });
-            var values = new List<string?[]>();
-            while (true)
-            {
-                token.ThrowIfCancellationRequested();
-                int result = sqlite3_step(statement);
-                if (result == Done) return values;
-                if (result != Row) Verify(result);
-                var row = new string?[columns];
-                for (int i = 0; i < columns; i++)
-                {
-                    var text = sqlite3_column_text(statement, i);
-                    if (text != 0) row[i] = ReadUtf8(text, sqlite3_column_bytes(statement, i));
-                }
-                values.Add(row);
-            }
+            return statement;
         }
+        catch { statement.Dispose(); throw; }
+    }
+
+    private bool Next(Statement statement, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        int result = sqlite3_step(statement);
+        if (result == Done) return false;
+        if (result != Row) Verify(result);
+        return true;
     }
 
     internal void Execute(string sql, CancellationToken token, params object?[] parameters) =>

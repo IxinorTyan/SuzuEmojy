@@ -10,6 +10,7 @@ internal static class NativeEditTests
 {
     internal static async Task Run(string output)
     {
+        await CheckKeywordAliases(output);
         await CheckSparseOrderEdit(output);
         CheckIndexCrashRecovery(output);
         await CheckRecoveryGuards(output);
@@ -168,6 +169,49 @@ internal static class NativeEditTests
         Require(final.Categories.Length == 0 && new[] { first, second, third }.All(file => File.ReadAllBytes(file).SequenceEqual(new byte[] { 1, 2, 3 })) &&
             !LibraryEdits.Handles(new ImageDeletion.WithCategory("另一个")),
             "Removing a folder must not remove image originals or fall back to a stale JSON list.");
+    }
+
+    private static async Task CheckKeywordAliases(string output)
+    {
+        var root = Path.Combine(output, $"keywords-{Guid.NewGuid():N}");
+        var images = Directory.CreateDirectory(Path.Combine(root, "images")).FullName;
+        var first = Path.Combine(images, "Ä.png");
+        var second = Path.Combine(images, "second.png");
+        foreach (var path in new[] { first, second }) File.WriteAllBytes(path, [1]);
+        var commands = new LibraryCommands(root, root);
+        var token = CancellationToken.None;
+        var database = Path.Combine(root, "metadata.db");
+        var mirror = Path.Combine(root, "metadata.json");
+        File.WriteAllText(mirror, """{"Ä.png":"keep","old/ä.PNG":"stale","second.png":"other"}""");
+        using (var db = WindowsSqlite.OpenForWrite(database))
+        {
+            db.Execute(LibraryEdits.CreateMetadata, token);
+            db.Execute("INSERT INTO image_metadata(image_path,keywords) VALUES (?, 'stale'), (?, 'keep'), (?, 'other')",
+                token, @"old\ä.PNG", "Ä.png", "second.png");
+            db.Execute("CREATE TRIGGER reject_rewrite BEFORE UPDATE ON image_metadata WHEN OLD.keywords=NEW.keywords " +
+                "BEGIN SELECT RAISE(ABORT, 'Unchanged keyword'); END", token);
+        }
+
+        var add = new KeywordEdit([first], KeywordChange.Add, "keep");
+        using (File.Open(mirror, FileMode.Open, FileAccess.Read, FileShare.Read))
+            await Fails(() => commands.Run(add, false), io: true);
+        using (var db = WindowsSqlite.OpenIfPresent(database)!)
+            Require(db.Read("SELECT keywords FROM image_metadata WHERE image_path = ?", 1, token, @"old\ä.PNG").Single()[0] == "stale",
+                "A failed keyword mirror publication must roll back the alias edit.");
+
+        await commands.Run(add, false);
+        using (var db = WindowsSqlite.OpenIfPresent(database)!)
+            Require(db.Read("SELECT keywords FROM image_metadata ORDER BY rowid", 1, token).Select(row => row[0]).SequenceEqual(["keep", "keep", "other"]),
+                "Matching the last alias must not hide a stale earlier alias.");
+        var saved = LibrarySnapshotReader.ReadObject(root, "metadata.json");
+        Require(saved.Count == 2 && saved["Ä.png"].GetString() == "keep" && saved["second.png"].GetString() == "other",
+            "The mirror must collapse legacy aliases and preserve unselected keywords.");
+        using (File.Open(mirror, FileMode.Open, FileAccess.Read, FileShare.Read))
+            await commands.Run(add, false);
+
+        var batch = (await commands.Run(new KeywordEdit([first, second], KeywordChange.Add, "keep"), true)).Snapshot!;
+        Require(batch.Images.Single(item => item.Path == second).Keywords == "other keep",
+            "An unchanged selection must not suppress another image's keyword edit.");
     }
 
     private static async Task CheckSparseOrderEdit(string output)
