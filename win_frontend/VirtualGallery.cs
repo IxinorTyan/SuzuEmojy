@@ -37,7 +37,9 @@ internal sealed class VirtualGallery : IDisposable
     private readonly HashSet<string> enteringPaths = new(LibraryImagePaths.Comparer);
     private readonly HashSet<string> exitingPaths = new(LibraryImagePaths.Comparer);
     private readonly List<Card> departing = new();
-    private readonly List<Card> leadingBuffer = new();
+    private readonly List<Card> visible = new();
+    private int nextVisible;
+    private readonly Queue<Card> prefetch = new();
     private readonly GalleryThumbnailCache thumbnails = new();
     private readonly ThumbnailDecoder decoders = new(2);
     private readonly DispatcherTimer exitHold = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(100) };
@@ -45,7 +47,7 @@ internal sealed class VirtualGallery : IDisposable
     internal HashSet<Sticker> Selection { get; } = [];
     private readonly SelectionGesture<Sticker> gesture = new((a, b) => LibraryImagePaths.Comparer.Equals(a.Path, b.Path));
     private GridGeometry? placedGrid;
-    private (int First, int End)? realizedRange;
+    private (int First, int End, int VisibleFirst, int VisibleEnd)? realizedRange;
     private int realizedPixels;
     private ViewAnchor? zoomAnchor;
     private (Point Point, long Time, ViewAnchor Anchor)? wheelGesture;
@@ -274,10 +276,14 @@ internal sealed class VirtualGallery : IDisposable
         int endRow = (int)Math.Ceiling((offset + height - layout.Top) / stride);
         int first = Math.Min(items.Length, Math.Max(0, firstRow - 1) * cols);
         int end = Math.Min(items.Length, (endRow + 1) * cols);
+        // A row can disappear into the gap without changing the buffered range.
+        int visibleFirst = (firstRow + (layout.Top + firstRow * stride + size <= offset ? 1 : 0)) * cols;
+        int visibleEnd = Math.Min(items.Length, endRow * cols);
+        var range = (first, end, visibleFirst, visibleEnd);
         var left = layout.CenterColumns ? Math.Max(layout.Side, (width - (cols * stride - layout.Gap)) / 2) : layout.Side;
         var nextGrid = new GridGeometry(cols, columns.Stride, stride, left, offset, size);
         var pixels = (int)Math.Ceiling((size - 16) * VisualTreeHelper.GetDpi(surface).PixelsPerDip / 48) * 48;
-        if (!resetScroll && !switchingCategory && zoomAnchor is null && realizedRange == (first, end) && realizedPixels == pixels &&
+        if (!resetScroll && !switchingCategory && zoomAnchor is null && realizedRange == range && realizedPixels == pixels &&
             previous is { } stable && (stable with { Offset = offset }) == nextGrid)
         {
             placedGrid = nextGrid;
@@ -304,12 +310,14 @@ internal sealed class VirtualGallery : IDisposable
         // Probe only paths which can be animated, not a copy of the entire library.
         KeepAbsent(enteringPaths, editBaseline);
         KeepAbsent(exitingPaths, items);
+        // Drop old waiting work before cancellations can release a decode slot.
+        visible.Clear();
+        prefetch.Clear();
         foreach (var card in departing)
         {
             if (exitingPaths.Contains(card.Item.Path)) AddExit(card, ExitBounds(card), switchingCategory);
             Remove(card);
         }
-        int visibleFirst = Math.Min(end, firstRow * cols);
         for (int index = first; index < end; index++)
         {
             var item = items[index];
@@ -322,19 +330,19 @@ internal sealed class VirtualGallery : IDisposable
             }
             else UpdateCard(card, item);
             Place(card, Bounds(index), offset - oldOffset, animateLayout, zooming);
-            if (index < visibleFirst) leadingBuffer.Add(card);
-            else EnsureThumbnail(card, pixels);
+            QueueThumbnail(card, pixels, index >= visibleFirst && index < visibleEnd);
         }
-        // Fill what is already on screen before spending a decode slot above it.
-        foreach (var card in leadingBuffer) EnsureThumbnail(card, pixels);
-        leadingBuffer.Clear();
         realizedPaths.Clear();
         enteringPaths.Clear();
         exitingPaths.Clear();
         departing.Clear();
         placedGrid = nextGrid;
-        realizedRange = (first, end);
+        realizedRange = range;
         realizedPixels = pixels;
+        // Start at the entering edge so fast scrolling doesn't spend both slots on the departing row.
+        if (!resetScroll && !zooming && offset > oldOffset) visible.Reverse();
+        nextVisible = 0;
+        StartDecodes();
         if (switchingCategory && exits!.HasHeld)
         {
             if (Items.Count == 0 || LoadedThumbnails > 0) StartExit();
@@ -507,7 +515,7 @@ internal sealed class VirtualGallery : IDisposable
         }
     }
 
-    private void EnsureThumbnail(Card card, int pixels)
+    private void QueueThumbnail(Card card, int pixels, bool inView)
     {
         if (card.RequestedPixels == 0 && thumbnails.TryGet(card.Item.Path, out var bitmap, out int cachedPixels))
         {
@@ -515,11 +523,22 @@ internal sealed class VirtualGallery : IDisposable
             SetThumbnail(card, bitmap);
         }
         if (pixels <= card.RequestedPixels) return;
-        card.RequestedPixels = pixels;
-        card.Request?.Cancel();
-        var request = new CancellationTokenSource();
-        card.Request = request;
-        _ = Decode(card, pixels, request);
+        if (inView) visible.Add(card);
+        else prefetch.Enqueue(card);
+    }
+
+    private void StartDecodes()
+    {
+        while (decoders.HasCapacity && (nextVisible < visible.Count || prefetch.Count > 0))
+        {
+            var card = nextVisible < visible.Count ? visible[nextVisible++] : prefetch.Dequeue();
+            // A smaller decode may have reached the original size while this upgrade waited.
+            if (realizedPixels <= card.RequestedPixels) continue;
+            card.RequestedPixels = realizedPixels;
+            card.Request?.Cancel();
+            card.Request = new CancellationTokenSource();
+            _ = Decode(card, realizedPixels, card.Request);
+        }
     }
 
     private void SetThumbnail(Card card, BitmapSource source)
@@ -553,6 +572,7 @@ internal sealed class VirtualGallery : IDisposable
         {
             if (card.Request == request) card.Request = null;
             request.Dispose();
+            StartDecodes();
         }
     }
 
@@ -566,6 +586,8 @@ internal sealed class VirtualGallery : IDisposable
     private void Clear()
     {
         insertionCue?.Reset();
+        visible.Clear();
+        prefetch.Clear();
         foreach (var card in live.Values) card.Request?.Cancel();
         surface.Children.Clear();
         live.Clear();

@@ -50,6 +50,7 @@ internal readonly record struct ImageDetails(int Width, int Height, long Bytes)
 internal sealed class ThumbnailDecoder(int concurrency)
 {
     private readonly SemaphoreSlim slots = new(concurrency);
+    internal bool HasCapacity => slots.CurrentCount > 0;
 
     internal async Task<BitmapSource?> LoadAsync(string path, int size, CancellationToken token,
         Action<ImageDetails>? details = null)
