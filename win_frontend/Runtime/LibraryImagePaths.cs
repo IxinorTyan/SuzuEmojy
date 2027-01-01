@@ -13,13 +13,14 @@ internal static class LibraryImagePaths
     {
         var sources = new List<string>();
         var seen = new HashSet<string>(Comparer);
+        var buffer = RuntimePrimitives.CreatePathBuffer();
         foreach (var path in paths)
         {
             cancellation.ThrowIfCancellationRequested();
-            var resolved = RuntimePrimitives.ExistingPath(path);
+            var resolved = RuntimePrimitives.ExistingPath(path, buffer);
             if (!Comparer.Equals(Path.GetDirectoryName(resolved), images) ||
                 (File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0 ||
-                !Comparer.Equals(RuntimePrimitives.ExistingPath(Path.GetDirectoryName(path)!), images))
+                !Comparer.Equals(RuntimePrimitives.ExistingPath(Path.GetDirectoryName(path)!, buffer), images))
                 throw new ArgumentException("图片不存在或不在当前图库");
             if (seen.Add(resolved)) sources.Add(resolved);
         }

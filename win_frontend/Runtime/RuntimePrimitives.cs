@@ -189,14 +189,17 @@ internal static class RuntimePrimitives
         catch (DirectoryNotFoundException) { }
     }
 
+    internal static StringBuilder CreatePathBuffer() => new(32768);
+    internal static string ExistingPath(string path) => ExistingPath(path, CreatePathBuffer());
+
     // Resolve junctions and aliases before deciding whether a path is in the library.
-    internal static string ExistingPath(string path)
+    internal static string ExistingPath(string path, StringBuilder buffer)
     {
         if (!IsAbsolutePath(path)) throw new ArgumentException("路径必须是绝对路径。");
         var full = Path.GetFullPath(path);
         using var file = CreateFileW(full, 0, 7, 0, 3, 0x02000000, 0); // Open existing, including a directory.
         if (file.IsInvalid) throw new IOException(new Win32Exception(Marshal.GetLastWin32Error()).Message);
-        var buffer = new StringBuilder(32768);
+        buffer.Clear();
         uint length = GetFinalPathNameByHandleW(file, buffer, (uint)buffer.Capacity, 0);
         if (length == 0 || length >= buffer.Capacity) throw new IOException("无法解析路径。");
         var resolved = buffer.ToString();

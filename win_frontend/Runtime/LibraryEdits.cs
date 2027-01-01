@@ -258,7 +258,8 @@ internal static class LibraryEdits
     private static void EditOrder(string root, ImageOrderEdit command, string[] names, CancellationToken token)
     {
         using var db = Open(root, "order.db", token, CreateOrder);
-        var current = OrderedImages(root, token, db).Select(item => item.Name).ToArray();
+        var saved = db.Read("SELECT image_path, sort_order FROM item_orders ORDER BY sort_order", 2, token);
+        var current = ApplyOrder(root, token, saved, out _).Select(item => item.Name).ToArray();
         var known = new HashSet<string>(current, FileNames);
         var selected = new HashSet<string>(names, FileNames);
         if (!selected.IsSubsetOf(known)) throw new ArgumentException("图片不存在或不在当前图库");
@@ -273,10 +274,34 @@ internal static class LibraryEdits
         // If the full order already satisfies the move, do not rewrite its index or mirror.
         if (command is not ImageOrderEdit.Subset && ordered.SequenceEqual(current, FileNames))
             return;
-        db.Execute("DELETE FROM item_orders", token);
-        for (int i = 0; i < ordered.Length; i++)
-            db.Execute("INSERT INTO item_orders(image_path, sort_order) VALUES (?, ?)", token, ordered[i], i);
+        SaveOrder(db, saved, ordered, token);
         IndexEditRecovery.Commit(db, root, "order.db", token, ("order.json", ordered));
+    }
+
+    internal static void SaveOrder(WindowsSqlite db, List<string?[]> saved, IReadOnlyList<string> order,
+        CancellationToken token, bool attached = false)
+    {
+        var table = attached ? "gallery_order.item_orders" : "item_orders";
+        // Only a dense index has one saved row per slot. A legacy or incomplete
+        // index still needs a full rewrite to remove stale paths and close gaps.
+        var changed = new List<int>();
+        bool rebuild = saved.Count != order.Count;
+        for (int i = 0; !rebuild && i < order.Count; i++)
+        {
+            if (saved[i][1] != i.ToString(CultureInfo.InvariantCulture)) rebuild = true;
+            else if (saved[i][0] != order[i]) changed.Add(i);
+        }
+        if (rebuild || changed.Count == order.Count)
+            db.Execute($"DELETE FROM {table}", token);
+        else if (changed.Count == 0) return;
+        else
+            // Only locally generated slot numbers enter the SQL. Delete all
+            // moved paths before reinserting so swaps cannot collide.
+            db.Execute($"DELETE FROM {table} WHERE CAST(sort_order AS INTEGER) IN ({string.Join(",", changed)})", token);
+
+        var insert = $"INSERT INTO {table}(image_path, sort_order) VALUES (?, ?)";
+        foreach (int i in rebuild ? Enumerable.Range(0, order.Count) : changed)
+            db.Execute(insert, token, order[i], i);
     }
 
     private const string RecentSchema = " (id INTEGER PRIMARY KEY AUTOINCREMENT, image_path TEXT UNIQUE NOT NULL, " +

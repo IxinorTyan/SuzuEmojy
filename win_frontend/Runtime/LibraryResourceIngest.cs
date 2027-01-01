@@ -243,7 +243,7 @@ internal static class LibraryResourceIngest
             if (plan.Promote)
             {
                 order = promoted.Concat(order).Distinct(FileNames).ToList();
-                SavePromotedOrder(db, orders, order, persist);
+                LibraryEdits.SaveOrder(db, orders, order, persist, attached: true);
             }
             LibraryEdits.Commit(db, root, persist, ("metadata.json", metadata), ("order.json", order),
                 ("category_icons.json", categories.Where(group => group.Icon is not null).ToDictionary(group => group.Name, group => group.Icon)),
@@ -329,26 +329,6 @@ internal static class LibraryResourceIngest
             }
             finally { RuntimePrimitives.DiscardTemporaryFile(temp); }
         }
-    }
-
-    private static void SavePromotedOrder(WindowsSqlite db, List<string?[]> saved, List<string> order, CancellationToken token)
-    {
-        // Moving existing items to the front leaves a suffix at the same positions.
-        int end = order.Count;
-        if (saved.Count == order.Count)
-        {
-            end = 0;
-            for (int i = 0; i < order.Count; i++)
-            {
-                if (saved[i][1] != i.ToString(CultureInfo.InvariantCulture)) { end = order.Count; break; }
-                if (saved[i][0] != order[i]) end = i + 1;
-            }
-            if (end == 0) return;
-        }
-        if (end == order.Count) db.Execute("DELETE FROM gallery_order.item_orders", token);
-        else db.Execute("DELETE FROM gallery_order.item_orders WHERE CAST(sort_order AS INTEGER) < ?", token, end);
-        for (int i = 0; i < end; i++)
-            db.Execute("INSERT INTO gallery_order.item_orders VALUES (?, ?)", token, order[i], i);
     }
 
     private const string KeyFormat = "^[pf]:[0-9a-f]{32}$";

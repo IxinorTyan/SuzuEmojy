@@ -10,6 +10,7 @@ internal static class NativeEditTests
 {
     internal static async Task Run(string output)
     {
+        await CheckSparseOrderEdit(output);
         CheckIndexCrashRecovery(output);
         await CheckRecoveryGuards(output);
         var root = Path.Combine(output, $"原生图库写入-{Guid.NewGuid():N}");
@@ -167,6 +168,44 @@ internal static class NativeEditTests
         Require(final.Categories.Length == 0 && new[] { first, second, third }.All(file => File.ReadAllBytes(file).SequenceEqual(new byte[] { 1, 2, 3 })) &&
             !LibraryEdits.Handles(new ImageDeletion.WithCategory("另一个")),
             "Removing a folder must not remove image originals or fall back to a stale JSON list.");
+    }
+
+    private static async Task CheckSparseOrderEdit(string output)
+    {
+        var root = Path.Combine(output, $"order-{Guid.NewGuid():N}");
+        var images = Directory.CreateDirectory(Path.Combine(root, "images")).FullName;
+        var paths = Enumerable.Range(0, 5).Select(i => Path.Combine(images, $"{i}.png")).ToArray();
+        foreach (var path in paths) File.WriteAllBytes(path, [1]);
+        var commands = new LibraryCommands(root, root);
+        await commands.Run(new ImageOrderEdit.Subset(paths), false);
+        var database = Path.Combine(root, "order.db");
+        var mirror = Path.Combine(root, "order.json");
+        var token = CancellationToken.None;
+        using (var db = WindowsSqlite.OpenForWrite(database))
+            db.Execute("CREATE TRIGGER keep_slots BEFORE DELETE ON item_orders WHEN OLD.sort_order IN (0,2,4) " +
+                "BEGIN SELECT RAISE(ABORT, 'Rewrote unselected slot'); END", token);
+
+        var swap = new ImageOrderEdit.Subset([paths[3], paths[1]]);
+        using (File.Open(mirror, FileMode.Open, FileAccess.Read, FileShare.Read))
+            await Fails(() => commands.Run(swap, false), io: true);
+        Require((await LibrarySnapshot.ReadAsync(root)).Images.Select(item => item.Path).SequenceEqual(paths),
+            "A failed order mirror publication must roll back the changed slots.");
+        var edited = (await commands.Run(swap, true)).Snapshot!;
+        string[] expected = ["0.png", "3.png", "2.png", "1.png", "4.png"];
+        Require(edited.Images.Select(item => item.Name).SequenceEqual(expected) &&
+            JsonSerializer.Deserialize<string[]>(File.ReadAllText(mirror))!.SequenceEqual(expected),
+            "A filtered swap must preserve unselected positions in both indexes.");
+
+        using (var db = WindowsSqlite.OpenForWrite(database))
+        {
+            db.Execute("DROP TRIGGER keep_slots", token);
+            db.Execute("UPDATE item_orders SET sort_order = 12 WHERE sort_order = 4", token);
+        }
+        await commands.Run(new ImageOrderEdit.Anchor(paths[1], paths[2], after: false), false);
+        using var check = WindowsSqlite.OpenIfPresent(database)!;
+        Require(check.Read("SELECT sort_order FROM item_orders ORDER BY sort_order", 1, token)
+            .Select(row => row[0]).SequenceEqual(["0", "1", "2", "3", "4"]),
+            "A real move must normalize gaps in legacy order indexes.");
     }
 
     private static async Task CheckLegacyRecentLimit(string output)

@@ -45,7 +45,7 @@ internal static class LibrarySnapshotReader
     internal static Sticker[] ReadImages(string root, List<(string Name, string? Icon, List<string> Members)> groups,
         CancellationToken token, out Dictionary<string, (string Path, string Name)> byName)
     {
-        var paths = OrderedImages(root, token, null, out byName);
+        var paths = OrderedImages(root, token, out byName);
         var membership = new Dictionary<string, List<string>>(FileNames);
         foreach (var group in groups)
         {
@@ -120,14 +120,14 @@ internal static class LibrarySnapshotReader
     private static bool IsStoredImage(FileInfo file) => IsImageName(file.Name) &&
         ((file.Attributes & FileAttributes.ReparsePoint) == 0 || File.Exists(file.FullName));
 
-    internal static List<(string Path, string Name)> OrderedImages(string root, CancellationToken token, WindowsSqlite? db = null) =>
-        OrderedImages(root, token, db, out _);
+    internal static List<(string Path, string Name)> OrderedImages(string root, CancellationToken token) =>
+        OrderedImages(root, token, out _);
 
-    private static List<(string Path, string Name)> OrderedImages(string root, CancellationToken token, WindowsSqlite? db,
+    private static List<(string Path, string Name)> OrderedImages(string root, CancellationToken token,
         out Dictionary<string, (string Path, string Name)> byName)
     {
         const string query = "SELECT image_path FROM item_orders ORDER BY sort_order ASC";
-        var order = db?.Read(query, 1, token) ?? Rows(root, "order.db", query, 1, token);
+        var order = Rows(root, "order.db", query, 1, token);
         return ApplyOrder(root, token, order, out byName);
     }
 
