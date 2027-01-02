@@ -33,7 +33,7 @@ internal static class CloudSyncTests
             var token = CancellationToken.None;
             var automatic = new CloudAction(Automatic: true);
             var scheduler = new LibraryCommandScheduler();
-            string Sync(string data, CloudAction? action = null) =>
+            CloudResult Sync(string data, CloudAction? action = null) =>
                 CloudSync.Run(data, new GitHubStore(origin), null, token, action, scheduler);
             var peer = new GitHubStore(origin).Peer;
             LanSyncWindowsLibrary.Capture Capture(string data)
@@ -54,7 +54,10 @@ internal static class CloudSyncTests
             File.WriteAllBytes(broken, "GIF89a"u8.ToArray());
             try { Sync(a, automatic); throw new Exception("Unconfirmed automatic upload"); }
             catch (CloudConflictException) { }
-            if (!Sync(a).Contains("跳过 1") || !File.Exists(broken)) throw new Exception("Broken GIF blocked first upload");
+            var upload = Sync(a);
+            if (!upload.Message.Contains("跳过 1") || !File.Exists(broken)) throw new Exception("Broken GIF blocked first upload");
+            if (upload.Recent is not { Uploaded: 1, Downloaded: 0, UploadFiles: ["emoji.png"] })
+                throw new Exception("Upload summary included skipped file or category icon");
             // Commit the Git push, then abort the local transaction. Retrying must reuse that publication.
             using (var db = WindowsSqlite.OpenForWrite(Path.Combine(b, "features.db")))
             {
@@ -71,7 +74,10 @@ internal static class CloudSyncTests
             string published = File.ReadAllText(branch);
             Sync(b);
             if (File.ReadAllText(branch) != published) throw new Exception("Recovery repeated the push");
-            Sync(a, automatic);
+            var download = Sync(a, automatic).Recent;
+            if (download is not { Uploaded: 0, Downloaded: 1, DownloadFiles.Length: 1 } ||
+                !File.Exists(Path.Combine(a, "images", download.DownloadFiles[0])))
+                throw new Exception("Missing local preview for downloaded GIF");
             var first = Capture(a);
             if (first.Library.Resources.Length != 2 || first.Library.Categories.Single().Icon?.Type != "image" ||
                 Capture(b).Library.Categories.Single().Id != first.Library.Categories.Single().Id)
@@ -81,7 +87,8 @@ internal static class CloudSyncTests
             var original = File.ReadAllBytes(gif);
             File.WriteAllBytes(gif, original.Take(20).ToArray());
             LibraryEdits.Run(b, new KeywordEdit([Png(b)], KeywordChange.Add, "B"), token);
-            if (!Sync(b).Contains("跳过 1") || File.ReadAllBytes(gif).Length != 20)
+            var skipped = Sync(b);
+            if (skipped.Recent != null || !skipped.Message.Contains("跳过 1") || File.ReadAllBytes(gif).Length != 20)
                 throw new Exception("Local corrupt image was replaced or deleted");
             Sync(a);
             if (Capture(a).Library.Resources.Length != 2) throw new Exception("A corrupt file deleted a remote image");
@@ -121,6 +128,19 @@ internal static class CloudSyncTests
             Sync(b, new CloudAction(marker.Generation));
             Sync(b);
             if (!File.Exists(Png(b))) throw new Exception("Reconnection did not merge");
+            // Both devices go offline with the same PNG and GIF. Each removes a different
+            // sticker, and A also adds a new one. Neither full library should win.
+            File.Delete(otherGif);
+            var incoming = Path.Combine(a, "images", "new.gif");
+            File.WriteAllBytes(incoming, Convert.FromBase64String("R0lGODdhAgACAIEAAP8AAAAAAAAAAAAAACwAAAAAAgACAAAIBgABCAQQEAA7"));
+            File.Delete(Png(b));
+            if (Sync(a).Recent is not { Uploaded: 1, RemovedCloud: 1, RemovedLocal: 0 } ||
+                Sync(b, automatic).Recent is not { Downloaded: 1, RemovedCloud: 1, RemovedLocal: 1 } ||
+                Sync(a).Recent is not { RemovedCloud: 0, RemovedLocal: 1 } || Sync(b).Recent != null)
+                throw new Exception("Independent offline changes counted in the wrong direction");
+            var survivor = Capture(a).Library.Resources.Single().Key;
+            if (Capture(b).Library.Resources.Single().Key != survivor || !File.Exists(incoming))
+                throw new Exception("Independent deletions resurrected a sticker or lost the new one");
             CheckBucketReset();
         }
         finally { CloudSync.Clear(root.FullName); }
@@ -140,7 +160,8 @@ internal static class CloudSyncTests
         }
         try
         {
-            vault.Save(session with { Hours = 2, LastSync = now - 7300 });
+            vault.Save(session with { Hours = 2, LastSync = now - 7300,
+                Recent = new(now - 7300, 1, 0, 0, 0, ["example.png"], []) });
             var snapshot = LibrarySnapshotReader.Read(path, CancellationToken.None);
             var owner = new MainWindow(snapshot, offscreen: true);
             int calls = 0;
@@ -148,11 +169,12 @@ internal static class CloudSyncTests
             {
                 if (!action.Automatic || action.Clearing) throw new Exception("Unexpected action");
                 calls++;
-                return Task.FromResult("图库已是最新。");
+                return Task.FromResult(new CloudResult("图库已是最新。"));
             }, (_, _) => { });
             panel.RunIfDue();
             panel.RunIfDue();
             if (calls != 1 || vault.Read()!.LastSync < now) throw new Exception("Missed or duplicated silent sync");
+            if (vault.Read()!.Recent?.Time != now - 7300) throw new Exception("Empty sync replaced recent changes");
             if (Environment.GetEnvironmentVariable("SUZU_PANEL_TEST") == "1")
             {
                 owner.Left = -12000;
@@ -160,7 +182,7 @@ internal static class CloudSyncTests
                 owner.ShowInTaskbar = false;
                 owner.ShowActivated = false;
                 owner.Show();
-                var waiting = new TaskCompletionSource<string>();
+                var waiting = new TaskCompletionSource<CloudResult>();
                 CancellationToken request = default;
                 int count = 0;
                 var ui = new CloudSyncDialog(owner, snapshot, vault, (_, action, _, token) =>
@@ -175,7 +197,7 @@ internal static class CloudSyncTests
                 if (!ui.Running || request.IsCancellationRequested || child.IsVisible) throw new Exception("Did not minimize sync");
                 ui.Show(true, snapshot);
                 if (!child.IsVisible || count != 1) throw new Exception("Double sync from quick action");
-                waiting.SetResult("图库已是最新。");
+                waiting.SetResult(new("图库已是最新。"));
                 ui.Stop();
                 child.Close();
             }

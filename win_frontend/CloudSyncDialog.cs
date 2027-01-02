@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using SuzuEmojy.Windows.Controls;
 using SuzuEmojy.Windows.Desktop;
 
@@ -25,7 +26,7 @@ internal sealed class CloudSyncDialog
     private readonly ProgressBar bar = new() { Height = 4, Margin = new Thickness(0, 12, 0, 0) };
     private readonly Button start, advanced, cancelTransfer, link, create, close;
     private readonly CloudCredentials credentials;
-    private readonly Func<Func<ICloudStore>, CloudAction, IProgress<CloudProgress>, CancellationToken, Task<string>> synchronize;
+    private readonly Func<Func<ICloudStore>, CloudAction, IProgress<CloudProgress>, CancellationToken, Task<CloudResult>> synchronize;
     private CloudAccount? saved;
     private CancellationTokenSource? operation;
     private Action? open;
@@ -34,6 +35,8 @@ internal sealed class CloudSyncDialog
     private readonly Action<string, string> notify;
     private readonly StackPanel schedule = new() { Margin = new Thickness(0, 14, 0, 0) };
     private readonly TextBlock last = new() { Margin = new Thickness(0, 9, 0, 0) };
+    private readonly StackPanel recent = new() { Margin = new Thickness(0, 14, 0, 0) };
+    private readonly ThumbnailDecoder thumbnails = new(2);
     private readonly Button manage;
     private long retryAfter;
     private bool stopped, authenticating;
@@ -42,7 +45,7 @@ internal sealed class CloudSyncDialog
     internal void Cancel() => operation?.Cancel();
 
     internal CloudSyncDialog(MainWindow owner, LibrarySnapshot library, CloudCredentials credentials,
-        Func<Func<ICloudStore>, CloudAction, IProgress<CloudProgress>, CancellationToken, Task<string>> synchronize,
+        Func<Func<ICloudStore>, CloudAction, IProgress<CloudProgress>, CancellationToken, Task<CloudResult>> synchronize,
         Action<string, string> notify)
     {
         this.owner = owner;
@@ -58,6 +61,8 @@ internal sealed class CloudSyncDialog
         System.Windows.Automation.AutomationProperties.SetLabeledBy(bar, status);
         dialog.Add(bar);
         dialog.Add(last);
+        dialog.Add(recent);
+        recent.IsVisibleChanged += (_, _) => ShowRecent();
         dialog.Add(schedule);
         schedule.Children.Add(new TextBlock { Text = UiLanguage.T("静默同步"), FontWeight = FontWeights.SemiBold });
         var options = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
@@ -155,6 +160,42 @@ internal sealed class CloudSyncDialog
         dialog.Activate();
     }
 
+    private void ShowRecent()
+    {
+        recent.Children.Clear();
+        if (!recent.IsVisible || saved?.Recent is not { } change) return;
+        var time = DateTimeOffset.FromUnixTimeSeconds(change.Time).LocalDateTime.ToString("MM-dd HH:mm");
+        recent.Children.Add(new TextBlock { Text = UiLanguage.T("最近变动") + "   " + time, FontWeight = FontWeights.SemiBold });
+        void Counts(string left, string right)
+        {
+            var row = new UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 0) };
+            row.Children.Add(new TextBlock { Text = left, TextWrapping = TextWrapping.Wrap });
+            row.Children.Add(new TextBlock { Text = right, TextWrapping = TextWrapping.Wrap });
+            recent.Children.Add(row);
+        }
+        Counts(UiLanguage.F("上传 {0} 张", change.Uploaded), UiLanguage.F("下载 {0} 张", change.Downloaded));
+        var previews = new UniformGrid { Columns = 2 };
+        recent.Children.Add(previews);
+        foreach (var files in new[] { change.UploadFiles, change.DownloadFiles })
+        {
+            var strip = new StackPanel { Orientation = Orientation.Horizontal };
+            previews.Children.Add(strip);
+            _ = ShowSamples(strip, files);
+        }
+        Counts(UiLanguage.F("云端移除 {0} 张", change.RemovedCloud), UiLanguage.F("本机移除 {0} 张", change.RemovedLocal));
+    }
+
+    private async Task ShowSamples(StackPanel strip, string[] files)
+    {
+        foreach (var name in files)
+        {
+            var source = await thumbnails.LoadAsync(Path.Combine(credentials.Images, name), 96, CancellationToken.None);
+            if (!strip.IsVisible) return;
+            if (source != null) strip.Children.Add(new Image { Width = 42, Height = 42,
+                Margin = new Thickness(0, 6, 6, 0), Source = source, ToolTip = name });
+        }
+    }
+
     private void Ready()
     {
         account.Text = saved?.S3?.ToString() ?? (saved?.GitHub is { } git ? $"{git.Login} / {GitHubSignIn.Name}" : "GitHub");
@@ -163,6 +204,7 @@ internal sealed class CloudSyncDialog
         advanced.Visibility = saved is null ? Visibility.Visible : Visibility.Collapsed;
         start.Content = saved is null ? UiLanguage.T("连接 GitHub") : UiLanguage.T("立即同步");
         manage.Visibility = saved is null ? Visibility.Collapsed : Visibility.Visible;
+        recent.Visibility = saved?.Recent == null ? Visibility.Collapsed : Visibility.Visible;
         schedule.Visibility = last.Visibility = saved is { LastSync: > 0 } ? Visibility.Visible : Visibility.Collapsed;
         if (saved is { LastSync: > 0 })
         {
@@ -312,7 +354,7 @@ internal sealed class CloudSyncDialog
         using var cancel = new CancellationTokenSource();
         bool connecting = saved is null;
         operation = cancel;
-        start.Visibility = advanced.Visibility = link.Visibility = manage.Visibility = schedule.Visibility = Visibility.Collapsed;
+        start.Visibility = advanced.Visibility = link.Visibility = manage.Visibility = schedule.Visibility = recent.Visibility = Visibility.Collapsed;
         bar.Visibility = Visibility.Visible;
         cancelTransfer.Visibility = connecting ? Visibility.Collapsed : Visibility.Visible;
         authenticating = connecting;
@@ -323,7 +365,7 @@ internal sealed class CloudSyncDialog
         try
         {
             if (action.Clearing && saved != null)
-                Save(saved with { Hours = 0, LastSync = 0 });
+                Save(saved with { Hours = 0, LastSync = 0, Recent = null });
             var progress = new Progress<CloudProgress>(update =>
             {
                 if (operation == cancel) Report(update);
@@ -349,16 +391,18 @@ internal sealed class CloudSyncDialog
             link.Visibility = create.Visibility = Visibility.Collapsed;
             close.Content = UiLanguage.T("后台运行");
             Report(new(action.Clearing ? "正在清空云端图库…" : "正在同步…"));
-            try { message = await synchronize(connect, action, progress, cancel.Token); }
+            CloudResult result;
+            try { result = await synchronize(connect, action, progress, cancel.Token); }
             catch (CloudResetException reset)
             {
-                Save(saved! with { Hours = 0, LastSync = 0 });
+                Save(saved! with { Hours = 0, LastSync = 0, Recent = null });
                 if (silent || !dialog.IsVisible || !FluentDialog.Confirm(dialog, library, UiLanguage.T("重新同步"),
                     UiLanguage.T("云图库已被清空。继续同步会把本机图片重新上传，是否继续？")))
                     throw;
-                message = await synchronize(connect, new CloudAction(reset.Generation), progress, cancel.Token);
+                result = await synchronize(connect, new CloudAction(reset.Generation), progress, cancel.Token);
             }
-            if (!action.Clearing) Save(saved! with { LastSync = Now });
+            message = result.Message;
+            if (!action.Clearing) Save(saved! with { LastSync = Now, Recent = result.Recent ?? saved!.Recent });
             retryAfter = 0;
             success = true;
         }

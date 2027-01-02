@@ -60,7 +60,7 @@ public partial class MainWindow
         Cloud().Show(quick, library);
     }
 
-    private async Task<string> Synchronize(Func<ICloudStore> connect, CloudAction action,
+    private async Task<CloudResult> Synchronize(Func<ICloudStore> connect, CloudAction action,
         IProgress<CloudProgress> progress, CancellationToken token)
     {
         var runner = commands!;

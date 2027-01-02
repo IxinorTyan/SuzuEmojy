@@ -12,6 +12,30 @@ using System.Threading;
 namespace SuzuEmojy.Windows;
 
 internal sealed record CloudProgress(string Message, int Done = 0, int Total = 0);
+internal sealed record CloudResult(string Message, CloudRecent? Recent = null);
+internal sealed record CloudRecent(long Time, int Uploaded, int Downloaded, int RemovedCloud, int RemovedLocal,
+    string[] UploadFiles, string[] DownloadFiles)
+{
+    internal static CloudRecent? Changes(SyncLibrary remote, SyncLibrary published, SyncLibrary local,
+        SyncLibrary applied, Dictionary<string, string> names)
+    {
+        static HashSet<string> Keys(SyncLibrary library) => library.Resources.Select(r => r.Key).ToHashSet();
+        var cloud = Keys(remote);
+        var device = Keys(local);
+        var up = Keys(published);
+        var down = Keys(applied);
+        int removedCloud = cloud.Count(key => !up.Contains(key));
+        int removedLocal = device.Count(key => !down.Contains(key));
+        up.ExceptWith(cloud);
+        down.ExceptWith(device);
+        if (up.Count + down.Count + removedCloud + removedLocal == 0) return null;
+        // Several local files may represent the same sticker. Show only one per key.
+        string[] Samples(HashSet<string> keys) => names.Where(pair => keys.Contains(pair.Value))
+            .GroupBy(pair => pair.Value).Take(4).Select(group => group.First().Key).ToArray();
+        return new(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), up.Count, down.Count, removedCloud, removedLocal,
+            Samples(up), Samples(down));
+    }
+}
 internal sealed record CloudAction(string? Generation = null, bool Clearing = false, bool Automatic = false)
 {
     public static readonly CloudAction Sync = new();
@@ -79,7 +103,7 @@ internal static class CloudSync
         }
     }
 
-    internal static string Run(string data, ICloudStore store, IProgress<CloudProgress>? progress, CancellationToken token,
+    internal static CloudResult Run(string data, ICloudStore store, IProgress<CloudProgress>? progress, CancellationToken token,
         CloudAction? action = null, LibraryCommandScheduler? scheduler = null, Action? applied = null)
     {
         var scratch = Path.Combine(Path.GetTempPath(), "SuzuEmojy-cloud-" + Peer(Path.GetFullPath(data).ToUpperInvariant()));
@@ -94,7 +118,7 @@ internal static class CloudSync
                     progress?.Report(new("正在清空云端图库…"));
                     var id = Guid.NewGuid().ToString("N");
                     store.ClearCloud(scratch, new(2, id, null, SyncLibrary.Empty, new(), new(), id), progress, token);
-                    return "云端图库已清空，本机图片已保留。";
+                    return new("云端图库已清空，本机图片已保留。");
                 }
                 return Sync(data, scratch, store, progress, token, action ?? CloudAction.Sync, scheduler, applied);
             }
@@ -116,7 +140,7 @@ internal static class CloudSync
         Directory.Delete(path);
     }
 
-    private static string Sync(string data, string scratch, ICloudStore store, IProgress<CloudProgress>? progress,
+    private static CloudResult Sync(string data, string scratch, ICloudStore store, IProgress<CloudProgress>? progress,
         CancellationToken token, CloudAction action, LibraryCommandScheduler? scheduler, Action? applied)
     {
         T Local<T>(Func<T> read) => scheduler == null ? read() : scheduler.WithLibrary(read, token);
@@ -185,7 +209,7 @@ internal static class CloudSync
         if (!changed && history?.Revision == old!.Revision && Same(before.Library, target))
         {
             if (pending != null) Local(() => { Record(data, pendingKey, null, token); return true; });
-            return Complete("图库已是最新。");
+            return new(Complete("图库已是最新。"));
         }
         var bindings = merge.OtherBindings.Where(p => aliases == null || aliases.ContainsKey(p.Value))
             .ToDictionary(p => p.Key, p => aliases == null ? p.Value : aliases[p.Value]);
@@ -251,6 +275,7 @@ internal static class CloudSync
             if (changed || pending != null) Record(data, pendingKey, null, CancellationToken.None);
             return true;
         });
+        var recent = CloudRecent.Changes(remote, published, before.Library, target, names);
         var retired = before.Paths.Where(item => !files.ContainsKey(item.Key)).SelectMany(item => item.Value).ToArray();
         if (retired.Length != 0)
         {
@@ -262,9 +287,9 @@ internal static class CloudSync
                     WindowsRecycleBin.Recycle(trash);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
-            { return $"同步完成，{retired.Length} 张已删除图片保留在图库回收目录。"; }
+            { return new(Complete($"同步完成，{retired.Length} 张已删除图片保留在图库回收目录。"), recent); }
         }
-        return Complete($"同步完成，共 {target.Resources.Length} 张图片。");
+        return new(Complete($"同步完成，共 {target.Resources.Length} 张图片。"), recent);
     }
 
     private static SyncMerge Merge(SyncLibrary? baseline, SyncLibrary remote, SyncLibrary local,

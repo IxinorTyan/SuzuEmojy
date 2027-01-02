@@ -12,7 +12,8 @@ internal sealed record S3Login(string Endpoint, string Region, string Bucket, st
     public override string ToString() => $"{new Uri(Endpoint).Host} / {Bucket}";
 }
 
-internal sealed record CloudAccount(GitHubLogin? GitHub, S3Login? S3, int Hours = 0, long LastSync = 0)
+internal sealed record CloudAccount(GitHubLogin? GitHub, S3Login? S3, int Hours = 0, long LastSync = 0,
+    CloudRecent? Recent = null)
 {
     internal bool Due(long now) => Hours is 2 or 24 && LastSync > 0 && now - LastSync >= Hours * 3600L;
 }
@@ -23,9 +24,11 @@ internal sealed class CloudCredentials
     private readonly string path;
     private readonly byte[] scope;
     internal bool Exists => File.Exists(path);
+    internal string Images { get; }
 
     internal CloudCredentials(string library)
     {
+        Images = Path.Combine(library, "images");
         using var hash = SHA256.Create();
         scope = hash.ComputeHash(Encoding.UTF8.GetBytes(Path.GetFullPath(library).TrimEnd('\\').ToUpperInvariant()));
         path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
