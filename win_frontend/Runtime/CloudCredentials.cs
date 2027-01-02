@@ -12,13 +12,17 @@ internal sealed record S3Login(string Endpoint, string Region, string Bucket, st
     public override string ToString() => $"{new Uri(Endpoint).Host} / {Bucket}";
 }
 
-internal sealed record CloudAccount(GitHubLogin? GitHub, S3Login? S3);
+internal sealed record CloudAccount(GitHubLogin? GitHub, S3Login? S3, int Hours = 0, long LastSync = 0)
+{
+    internal bool Due(long now) => Hours is 2 or 24 && LastSync > 0 && now - LastSync >= Hours * 3600L;
+}
 
 // Isolate each library's connection even when several installations share a Windows account.
 internal sealed class CloudCredentials
 {
     private readonly string path;
     private readonly byte[] scope;
+    internal bool Exists => File.Exists(path);
 
     internal CloudCredentials(string library)
     {

@@ -599,6 +599,13 @@ internal sealed class DesktopSession : IDisposable
     {
         placement.Flush();
         window.FlushSettings();
+        if (tray is null && !exiting && window.CloudRunning)
+        {
+            e.Cancel = true;
+            window.CancelCloud();
+            closeTimer.Start();
+            return;
+        }
         if (!exiting && window.Refurbishing)
         {
             e.Cancel = true;
@@ -629,6 +636,7 @@ internal sealed class DesktopSession : IDisposable
 
     private void FinishClosing(object? sender, EventArgs e)
     {
+        if ((exitRequested || tray is null) && window.CloudRunning) return;
         if (DefersWindowClose(exiting, window.HasPendingWrite, pendingRecents)) return;
         closeTimer.Stop();
         if (exitRequested) Exit();
@@ -639,6 +647,13 @@ internal sealed class DesktopSession : IDisposable
     {
         placement.Flush();
         window.FlushSettings();
+        if (window.CloudRunning)
+        {
+            exitRequested = true;
+            window.CancelCloud();
+            closeTimer.Start();
+            return;
+        }
         if (window.Refurbishing)
         {
             exitRequested = true;
@@ -656,7 +671,7 @@ internal sealed class DesktopSession : IDisposable
     {
         placement.Flush();
         window.FlushSettings();
-        bool CanExit() => !window.HasPendingWrite && pendingRecents == 0 && warmup.IsCompleted;
+        bool CanExit() => !window.CloudRunning && !window.HasPendingWrite && pendingRecents == 0 && warmup.IsCompleted;
         if (!CanExit()) throw new InvalidOperationException("图库仍在写入，请稍后重试。");
         window.IsEnabled = false;
         try

@@ -139,6 +139,7 @@ public partial class MainWindow : Window
         tools.AddItem(UiLanguage.T("调整图片尺寸"), ShowResizePage);
         imageToolsButton.ContextMenu = tools;
         imageToolsButton.Click += (_, _) => tools.IsOpen = true;
+        if (commands != null && !offscreen) SetupCloudSync();
         exchangeButton = AddTool("share", UiLanguage.T("导入导出"), commands is null ? null : ShowExchange);
         settingsButton = AddTool("settings", UiLanguage.T("设置"), commands is null ? null : ShowSettings);
         settingsButton.Visibility =

@@ -29,9 +29,12 @@ internal static class CloudSyncTests
             Git("config uploadpack.allowReachableSHA1InWant true");
             var a = root.CreateSubdirectory("A").FullName;
             var b = root.CreateSubdirectory("B").FullName;
+            CheckSchedule(a);
             var token = CancellationToken.None;
+            var automatic = new CloudAction(Automatic: true);
+            var scheduler = new LibraryCommandScheduler();
             string Sync(string data, CloudAction? action = null) =>
-                CloudSync.Run(data, new GitHubStore(origin), null, token, action);
+                CloudSync.Run(data, new GitHubStore(origin), null, token, action, scheduler);
             var peer = new GitHubStore(origin).Peer;
             LanSyncWindowsLibrary.Capture Capture(string data)
             {
@@ -49,6 +52,8 @@ internal static class CloudSyncTests
             File.WriteAllText(Path.Combine(a, "category_icons.json"), "{\"收藏\":\"emoji.png\"}");
             var broken = Path.Combine(a, "images", "broken.gif");
             File.WriteAllBytes(broken, "GIF89a"u8.ToArray());
+            try { Sync(a, automatic); throw new Exception("Unconfirmed automatic upload"); }
+            catch (CloudConflictException) { }
             if (!Sync(a).Contains("跳过 1") || !File.Exists(broken)) throw new Exception("Broken GIF blocked first upload");
             // Commit the Git push, then abort the local transaction. Retrying must reuse that publication.
             using (var db = WindowsSqlite.OpenForWrite(Path.Combine(b, "features.db")))
@@ -66,7 +71,7 @@ internal static class CloudSyncTests
             string published = File.ReadAllText(branch);
             Sync(b);
             if (File.ReadAllText(branch) != published) throw new Exception("Recovery repeated the push");
-            Sync(a);
+            Sync(a, automatic);
             var first = Capture(a);
             if (first.Library.Resources.Length != 2 || first.Library.Categories.Single().Icon?.Type != "image" ||
                 Capture(b).Library.Categories.Single().Id != first.Library.Categories.Single().Id)
@@ -107,7 +112,7 @@ internal static class CloudSyncTests
             var marker = new GitHubStore(origin).Read(check.FullName, token)!;
             if (marker.Version != 2 || marker.Paths().Count != 0 || marker.Parent != null || marker.Generation == null)
                 throw new Exception("Reset did not empty the branch");
-            try { Sync(a); throw new Exception("Automatic sync after reset"); }
+            try { Sync(a, automatic); throw new Exception("Automatic sync after reset"); }
             catch (CloudResetException) { }
             if (!File.Exists(Png(a)) || !File.Exists(broken)) throw new Exception("Reset deleted a local file");
             Sync(a, new CloudAction(marker.Generation));
@@ -119,6 +124,75 @@ internal static class CloudSyncTests
             CheckBucketReset();
         }
         finally { CloudSync.Clear(root.FullName); }
+    }
+
+    private static void CheckSchedule(string path)
+    {
+        var vault = new CloudCredentials(path);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var session = new CloudAccount(null, new S3Login("https://storage.example", "auto", "test", "id", "secret"));
+        if ((session with { Hours = 2 }).Due(now) || (session with { LastSync = 1 }).Due(now))
+            throw new Exception("Scheduling without consent or first sync");
+        foreach (var hours in new[] { 2, 24 })
+        {
+            var configured = session with { Hours = hours, LastSync = now - 3600 * hours };
+            if (configured.Due(now - 1) || !configured.Due(now)) throw new Exception("Wrong sync interval");
+        }
+        try
+        {
+            vault.Save(session with { Hours = 2, LastSync = now - 7300 });
+            var snapshot = LibrarySnapshotReader.Read(path, CancellationToken.None);
+            var owner = new MainWindow(snapshot, offscreen: true);
+            int calls = 0;
+            var panel = new CloudSyncDialog(owner, snapshot, vault, (connect, action, progress, token) =>
+            {
+                if (!action.Automatic || action.Clearing) throw new Exception("Unexpected action");
+                calls++;
+                return Task.FromResult("图库已是最新。");
+            }, (_, _) => { });
+            panel.RunIfDue();
+            panel.RunIfDue();
+            if (calls != 1 || vault.Read()!.LastSync < now) throw new Exception("Missed or duplicated silent sync");
+            if (Environment.GetEnvironmentVariable("SUZU_PANEL_TEST") == "1")
+            {
+                owner.Left = -12000;
+                owner.Top = -12000;
+                owner.ShowInTaskbar = false;
+                owner.ShowActivated = false;
+                owner.Show();
+                var waiting = new TaskCompletionSource<string>();
+                CancellationToken request = default;
+                int count = 0;
+                var ui = new CloudSyncDialog(owner, snapshot, vault, (_, action, _, token) =>
+                {
+                    count++;
+                    request = token;
+                    return waiting.Task;
+                }, (_, _) => { });
+                ui.Show(true, snapshot);
+                var child = owner.OwnedWindows.Cast<System.Windows.Window>().Single();
+                child.Close();
+                if (!ui.Running || request.IsCancellationRequested || child.IsVisible) throw new Exception("Did not minimize sync");
+                ui.Show(true, snapshot);
+                if (!child.IsVisible || count != 1) throw new Exception("Double sync from quick action");
+                waiting.SetResult("图库已是最新。");
+                ui.Stop();
+                child.Close();
+            }
+            panel.Stop();
+            owner.Close();
+            using var http = new HttpClient(new Bucket());
+            var expired = new GitHubLogin("test", 1, 2, "", "", 0, 0);
+            try
+            {
+                new GitHubSignIn(http).Connect(expired, _ => throw new Exception("Interactive prompt"),
+                    (_, _) => throw new Exception("Installation prompt"), _ => { }, CancellationToken.None,
+                    interactive: false).GetAwaiter().GetResult();
+                throw new Exception("Expired credentials accepted");
+            }
+            catch (GitHubSignIn.LoginRequired) { }
+        }
+        finally { vault.Disconnect(); }
     }
 
     private static void CheckBucketReset()

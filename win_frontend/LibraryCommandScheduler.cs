@@ -34,6 +34,15 @@ internal sealed class LibraryCommandScheduler
     internal Task<T> Run<T>(CommandLane lane, Func<T> execute, CancellationToken token) =>
         Run(lane, () => Task.FromResult(execute()), token);
 
+    // The cloud worker holds the library lane only for a local snapshot or transaction, never for network I/O.
+    internal T WithLibrary<T>(Func<T> execute, CancellationToken token)
+    {
+        var gate = lanes[(int)CommandLane.Library];
+        gate.Wait(token);
+        try { return execute(); }
+        finally { gate.Release(); }
+    }
+
     internal async Task Drain(Action release)
     {
         int acquired = 0;

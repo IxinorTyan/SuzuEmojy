@@ -27,7 +27,7 @@ internal sealed class GitHubSignIn(HttpClient http)
     private const long AppId = 6496441;
     private static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-    private sealed class LoginRequired() : Exception("登录已过期，请重新登录。") { }
+    internal sealed class LoginRequired() : Exception("登录已过期，请重新登录。") { }
     internal sealed class PermissionRequired(long id) : IOException("请在 GitHub 安装设置中授权读写 SuzuEmojy-Library。")
     {
         internal string Settings => $"https://github.com/settings/installations/{id}";
@@ -100,8 +100,13 @@ internal sealed class GitHubSignIn(HttpClient http)
     }
 
     internal async Task<GitHubLogin> Connect(GitHubLogin? saved, Action<string> prompt, Action<string, string> install,
-        Action<GitHubLogin> persist, CancellationToken token)
+        Action<GitHubLogin> persist, CancellationToken token, bool interactive = true)
     {
+        if (!interactive)
+        {
+            if (saved == null || saved.RepoId == 0) throw new LoginRequired();
+            install = (_, _) => throw new LoginRequired();
+        }
         if (saved is not null)
         {
             if (saved.Expires > Now + 60)
@@ -124,6 +129,7 @@ internal sealed class GitHubSignIn(HttpClient http)
                     throw new IOException("暂时无法续期，请稍后重试。");
             }
         }
+        if (!interactive) throw new LoginRequired();
         var login = await Bind(await Login(saved, prompt, token), install, token);
         persist(login);
         return login;

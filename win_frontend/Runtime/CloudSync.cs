@@ -12,11 +12,13 @@ using System.Threading;
 namespace SuzuEmojy.Windows;
 
 internal sealed record CloudProgress(string Message, int Done = 0, int Total = 0);
-internal sealed record CloudAction(string? Generation = null, bool Clearing = false)
+internal sealed record CloudAction(string? Generation = null, bool Clearing = false, bool Automatic = false)
 {
     public static readonly CloudAction Sync = new();
     public static readonly CloudAction Clear = new(Clearing: true);
 }
+
+internal sealed class CloudConflictException(string message) : IOException(message);
 
 internal sealed class CloudResetException(string generation) : IOException("云图库已被清空，需要重新确认同步。")
 {
@@ -78,7 +80,7 @@ internal static class CloudSync
     }
 
     internal static string Run(string data, ICloudStore store, IProgress<CloudProgress>? progress, CancellationToken token,
-        CloudAction? action = null)
+        CloudAction? action = null, LibraryCommandScheduler? scheduler = null, Action? applied = null)
     {
         var scratch = Path.Combine(Path.GetTempPath(), "SuzuEmojy-cloud-" + Peer(Path.GetFullPath(data).ToUpperInvariant()));
         try
@@ -94,7 +96,7 @@ internal static class CloudSync
                     store.ClearCloud(scratch, new(2, id, null, SyncLibrary.Empty, new(), new(), id), progress, token);
                     return "云端图库已清空，本机图片已保留。";
                 }
-                return Sync(data, scratch, store, progress, token, action?.Generation);
+                return Sync(data, scratch, store, progress, token, action ?? CloudAction.Sync, scheduler, applied);
             }
         }
         finally { Clear(scratch); }
@@ -115,21 +117,27 @@ internal static class CloudSync
     }
 
     private static string Sync(string data, string scratch, ICloudStore store, IProgress<CloudProgress>? progress,
-        CancellationToken token, string? confirmed)
+        CancellationToken token, CloudAction action, LibraryCommandScheduler? scheduler, Action? applied)
     {
+        T Local<T>(Func<T> read) => scheduler == null ? read() : scheduler.WithLibrary(read, token);
         progress?.Report(new("正在读取云端图库…"));
         var old = store.Read(scratch, token);
         var gallery = new LanSyncWindowsLibrary(data);
-        var device = gallery.Device(token);
+        var confirmed = action.Generation;
         var peer = old?.Generation is string generation ? Peer(store.Peer + ":" + generation) : store.Peer;
-        var saved = gallery.History(peer, token);
+        var (device, saved) = Local(() =>
+        {
+            IndexEditRecovery.Recover(data);
+            return (gallery.Device(token), gallery.History(peer, token));
+        });
         if (saved == null && old?.Generation is string reset && reset != confirmed)
             throw new CloudResetException(reset);
         if (confirmed != null && confirmed != old?.Generation) throw new IOException("云图库已变更，请重新同步。");
+        if (action.Automatic && (saved == null || old == null)) throw new CloudConflictException("请先手动同步一次。");
         var history = saved?.Latest;
         var pendingKey = "cloud.pending:" + peer;
         progress?.Report(new("正在检查图库…"));
-        var before = gallery.Read(device, peer, token, progress);
+        var before = Local(() => gallery.Read(device, peer, token, progress));
         var skipped = before.Skipped.Length;
         string Complete(string message) => skipped == 0 ? message : $"{message}已跳过 {skipped} 张无法校验的图片。";
         if (history != null && old == null) throw new IOException("未找到原云图库，请检查账号和存储位置。");
@@ -176,7 +184,7 @@ internal static class CloudSync
         var changed = old == null || !Same(remote, published);
         if (!changed && history?.Revision == old!.Revision && Same(before.Library, target))
         {
-            if (pending != null) Record(data, pendingKey, null, token);
+            if (pending != null) Local(() => { Record(data, pendingKey, null, token); return true; });
             return Complete("图库已是最新。");
         }
         var bindings = merge.OtherBindings.Where(p => aliases == null || aliases.ContainsKey(p.Value))
@@ -224,16 +232,25 @@ internal static class CloudSync
         if (changed)
         {
             progress?.Report(new("正在更新云图库…"));
-            Record(data, pendingKey, new(history?.Revision, before.Library, next.Revision, retained,
-                recovered == null ? null : recovered with { Confirmed = null }), token);
+            Local(() =>
+            {
+                Record(data, pendingKey, new(history?.Revision, before.Library, next.Revision, retained,
+                    recovered == null ? null : recovered with { Confirmed = null }), token);
+                return true;
+            });
             store.Publish(next, additions, token);
         }
         progress?.Report(new("正在更新本机图库…"));
         // Repairing a skipped image can apply the same cloud revision twice. Recovery needs a unique local commit ID.
         var applyId = Guid.NewGuid().ToString("N");
         var checkpoint = new SyncHistory(new(next.Revision, retained, held.ToArray()), history, names, applyId);
-        gallery.Apply(device, new(before, target, bindings, peer, checkpoint, held), null, token, verified);
-        if (changed || pending != null) Record(data, pendingKey, null, CancellationToken.None);
+        Local(() =>
+        {
+            gallery.Apply(device, new(before, target, bindings, peer, checkpoint, held), null, token, verified);
+            applied?.Invoke();
+            if (changed || pending != null) Record(data, pendingKey, null, CancellationToken.None);
+            return true;
+        });
         var retired = before.Paths.Where(item => !files.ContainsKey(item.Key)).SelectMany(item => item.Value).ToArray();
         if (retired.Length != 0)
         {
@@ -270,7 +287,7 @@ internal static class CloudSync
                 var ids = a == null ? rightIds : leftIds;
                 if (!kept.Keywords.ToHashSet().SetEquals(prior.Keywords) ||
                     !kept.Categories.ToHashSet().SetEquals(prior.Categories.Where(ids.Contains)))
-                    throw new IOException("同一张图片在一端被删除、另一端被修改，已暂停同步。");
+                    throw new CloudConflictException("同一张图片在一端被删除、另一端被修改，已暂停同步。");
             }
         }
         return SyncMerge.Reconcile(baseline, remote, local, held: held, incomplete: incomplete);

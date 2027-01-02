@@ -165,12 +165,9 @@ internal sealed class LibraryCommands(string repository, string data, WeChat.WeC
 
     internal CloudCredentials CloudCredentials => new(data);
 
-    internal Task<string> SynchronizeCloud(Func<ICloudStore> connect, CloudAction action, IProgress<CloudProgress> progress, CancellationToken token) =>
-        scheduler.Run(CommandLane.Library, () =>
-        {
-            if (!action.Clearing) IndexEditRecovery.Recover(data);
-            return CloudSync.Run(data, connect(), progress, token, action);
-        }, token);
+    internal Task<string> SynchronizeCloud(Func<ICloudStore> connect, CloudAction action, IProgress<CloudProgress> progress,
+        CancellationToken token, Action applied) =>
+        Task.Run(() => CloudSync.Run(data, connect(), progress, token, action, scheduler, applied), token);
 
     internal Task<LibrarySnapshot?> RefurbishOnStartup(CancellationToken token)
     {
