@@ -2,7 +2,11 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using SuzuEmojy.Windows;
 
 internal static class CloudSyncTests
@@ -26,7 +30,8 @@ internal static class CloudSyncTests
             var a = root.CreateSubdirectory("A").FullName;
             var b = root.CreateSubdirectory("B").FullName;
             var token = CancellationToken.None;
-            void Sync(string data) => CloudSync.Run(data, new GitHubStore(origin), null, token);
+            string Sync(string data, CloudAction? action = null) =>
+                CloudSync.Run(data, new GitHubStore(origin), null, token, action);
             var peer = new GitHubStore(origin).Peer;
             LanSyncWindowsLibrary.Capture Capture(string data)
             {
@@ -42,7 +47,9 @@ internal static class CloudSyncTests
             Seed(a, "emoji.png", NativeIdentityTests.Rgba);
             Seed(b, "另一张.gif", "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==");
             File.WriteAllText(Path.Combine(a, "category_icons.json"), "{\"收藏\":\"emoji.png\"}");
-            Sync(a);
+            var broken = Path.Combine(a, "images", "broken.gif");
+            File.WriteAllBytes(broken, "GIF89a"u8.ToArray());
+            if (!Sync(a).Contains("跳过 1") || !File.Exists(broken)) throw new Exception("Broken GIF blocked first upload");
             // Commit the Git push, then abort the local transaction. Retrying must reuse that publication.
             using (var db = WindowsSqlite.OpenForWrite(Path.Combine(b, "features.db")))
             {
@@ -65,6 +72,23 @@ internal static class CloudSyncTests
                 Capture(b).Library.Categories.Single().Id != first.Library.Categories.Single().Id)
                 throw new Exception("Merging two nonempty galleries lost a resource or group binding");
             string Png(string dir) => Directory.GetFiles(Path.Combine(dir, "images"), "*.png").Single();
+            var gif = Directory.GetFiles(b + "/images", "*.gif").Single();
+            var original = File.ReadAllBytes(gif);
+            File.WriteAllBytes(gif, original.Take(20).ToArray());
+            LibraryEdits.Run(b, new KeywordEdit([Png(b)], KeywordChange.Add, "B"), token);
+            if (!Sync(b).Contains("跳过 1") || File.ReadAllBytes(gif).Length != 20)
+                throw new Exception("Local corrupt image was replaced or deleted");
+            Sync(a);
+            if (Capture(a).Library.Resources.Length != 2) throw new Exception("A corrupt file deleted a remote image");
+            var otherGif = Directory.GetFiles(Path.Combine(a, "images"), "*.gif").Single(f => Path.GetFileName(f) != "broken.gif");
+            LibraryEdits.Run(a, new KeywordEdit([otherGif], KeywordChange.Add, "edited"), token);
+            Sync(a);
+            Sync(b);
+            Sync(b);
+            File.WriteAllBytes(gif, original);
+            Sync(b);
+            if (!Capture(b).Library.Resources.Single(x => x.Key.StartsWith("f:")).Keywords.Contains("edited"))
+                throw new Exception("Repair lost a remote edit");
             foreach (var dir in new[] { a, b })
                 LibraryEdits.Run(dir, new KeywordEdit([Png(dir)], KeywordChange.Add, Path.GetFileName(dir)), token);
             Sync(a);
@@ -78,7 +102,85 @@ internal static class CloudSyncTests
             try { Sync(a); throw new Exception("Delete/edit conflict ignored"); }
             catch (IOException e) when (e.Message.Contains("暂停同步")) { }
             if (!File.Exists(Png(a))) throw new Exception("Conflict deleted edited local file");
+            Sync(b, CloudAction.Clear);
+            var check = root.CreateSubdirectory("check");
+            var marker = new GitHubStore(origin).Read(check.FullName, token)!;
+            if (marker.Version != 2 || marker.Paths().Count != 0 || marker.Parent != null || marker.Generation == null)
+                throw new Exception("Reset did not empty the branch");
+            try { Sync(a); throw new Exception("Automatic sync after reset"); }
+            catch (CloudResetException) { }
+            if (!File.Exists(Png(a)) || !File.Exists(broken)) throw new Exception("Reset deleted a local file");
+            Sync(a, new CloudAction(marker.Generation));
+            try { Sync(b); throw new Exception("Stale device bypassed reset"); }
+            catch (CloudResetException) { }
+            Sync(b, new CloudAction(marker.Generation));
+            Sync(b);
+            if (!File.Exists(Png(b))) throw new Exception("Reconnection did not merge");
+            CheckBucketReset();
         }
         finally { CloudSync.Clear(root.FullName); }
+    }
+
+    private static void CheckBucketReset()
+    {
+        var bucket = new Bucket();
+        using var store = new CloudS3Store("https://storage.example", "auto", "gallery", "test", "test", bucket);
+        var id = Guid.NewGuid().ToString("N");
+        var marker = new CloudManifest(2, id, null, SyncLibrary.Empty, new(), new(), id);
+        void Clear() => store.ClearCloud("", marker, null, CancellationToken.None);
+        try { Clear(); throw new Exception("Interrupted cleanup unexpectedly succeeded"); }
+        catch (IOException e) when (e.Message.Contains("503")) { }
+        try { store.Read("", CancellationToken.None); throw new Exception("Read a partially cleared library"); }
+        catch (IOException e) when (e.Message.Contains("清空尚未完成")) { }
+        Clear();
+        if (store.Read("", CancellationToken.None)?.Generation != id || bucket.Removed != 2)
+            throw new Exception("Bucket reset did not delete both pages");
+    }
+
+    private sealed class Bucket : HttpMessageHandler
+    {
+        private const string Prefix = "suzuemojy/v1/";
+        private const string Manifest = "/gallery/" + Prefix + CloudManifest.Path;
+        private readonly string first = Prefix + "data/images/aa/" + new string('a', 64) + ".gif";
+        private readonly string last = Prefix + new string('f', 32) + "/data/category_icons/bb/" + new string('b', 64) + ".png";
+        private bool interrupt = true;
+        private byte[] body = [];
+        private int version;
+        public int Removed { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var url = request.RequestUri!;
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            string Tag() => $"\"v{version}\"";
+            if (url.AbsolutePath == Manifest)
+            {
+                if (request.Method == HttpMethod.Put)
+                {
+                    if (request.Headers.IfMatch.Single().Tag != Tag()) throw new Exception("Missing version check");
+                    body = await request.Content!.ReadAsByteArrayAsync();
+                    version++;
+                }
+                response.Headers.ETag = new(Tag());
+                response.Content = new ByteArrayContent(body);
+            }
+            else if (request.Method == HttpMethod.Get && url.AbsolutePath == "/gallery/")
+            {
+                bool next = url.Query.Contains("continuation-token=page%2B2%3D");
+                string key = next ? last : Removed == 0 ? first : Prefix + "notes.txt";
+                string cursor = next ? "" : "<NextContinuationToken>page+2=</NextContinuationToken>";
+                response.Content = new StringContent($"<ListBucketResult><IsTruncated>{(next ? "false" : "true")}</IsTruncated>" +
+                    $"<Contents><Key>{key}</Key></Contents><Contents><Key>{Prefix}data/images/private.png</Key></Contents>{cursor}</ListBucketResult>");
+            }
+            else if (request.Method == HttpMethod.Delete && url.AbsolutePath == "/gallery/" + (Removed == 0 ? first : last))
+            {
+                using var json = JsonDocument.Parse(body);
+                if (!json.RootElement.GetProperty("clearing").GetBoolean()) throw new Exception("Missing clear marker");
+                if (Removed == 1 && interrupt) { interrupt = false; response.StatusCode = HttpStatusCode.ServiceUnavailable; }
+                else Removed++;
+            }
+            else throw new Exception("Unexpected request to " + url);
+            return response;
+        }
     }
 }

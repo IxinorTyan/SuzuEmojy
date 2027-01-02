@@ -6,7 +6,8 @@ using System.Linq;
 namespace SuzuEmojy.Windows;
 
 internal sealed record SyncCheckpoint(string Revision, SyncLibrary Library, string[]? Held = null);
-internal sealed record SyncHistory(SyncCheckpoint Latest, SyncCheckpoint? Previous)
+internal sealed record SyncHistory(SyncCheckpoint Latest, SyncCheckpoint? Previous,
+    Dictionary<string, string>? CloudNames = null, string? ApplyId = null)
 {
     internal static SyncLibrary RetainBaseline(SyncLibrary committed, SyncLibrary? baseline, HashSet<string> held)
     {

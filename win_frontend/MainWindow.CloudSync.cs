@@ -11,13 +11,16 @@ public partial class MainWindow
         if (offscreen || LibraryBusy || commands is not { } runner) return;
         new CloudSyncDialog(this, library, runner.CloudCredentials, Sync).Show();
 
-        async Task<string> Sync(Func<ICloudStore> connect, IProgress<string> progress, CancellationToken token)
+        async Task<string> Sync(Func<ICloudStore> connect, CloudAction action, IProgress<CloudProgress> progress, CancellationToken token)
         {
-            try { return await runner.SynchronizeCloud(connect, progress, token); }
+            try { return await runner.SynchronizeCloud(connect, action, progress, token); }
             finally
             {
-                var snapshot = await runner.ReadForLanSync();
-                AcceptSnapshot(snapshot, current?.Name, updateSettings: false, preserveSelection: true);
+                if (!action.Clearing)
+                {
+                    var snapshot = await runner.ReadForLanSync();
+                    AcceptSnapshot(snapshot, current?.Name, updateSettings: false, preserveSelection: true);
+                }
             }
         }
     }

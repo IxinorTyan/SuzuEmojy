@@ -22,25 +22,36 @@ internal sealed class CloudSyncDialog
     private readonly LibrarySnapshot library;
     private readonly TextBlock account = new() { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
-    private readonly Button start, advanced, disconnect, link, create, close;
+    private readonly ProgressBar bar = new() { Height = 4, Margin = new Thickness(0, 12, 0, 0) };
+    private readonly Button start, advanced, disconnect, clear, link, create, close;
     private readonly CloudCredentials credentials;
-    private readonly Func<Func<ICloudStore>, IProgress<string>, CancellationToken, Task<string>> synchronize;
+    private readonly Func<Func<ICloudStore>, CloudAction, IProgress<CloudProgress>, CancellationToken, Task<string>> synchronize;
     private CloudAccount? saved;
     private CancellationTokenSource? operation;
     private Action? open;
 
     internal CloudSyncDialog(Window owner, LibrarySnapshot library, CloudCredentials credentials,
-        Func<Func<ICloudStore>, IProgress<string>, CancellationToken, Task<string>> synchronize)
+        Func<Func<ICloudStore>, CloudAction, IProgress<CloudProgress>, CancellationToken, Task<string>> synchronize)
     {
         this.library = library;
         this.credentials = credentials;
         this.synchronize = synchronize;
-        dialog = new(owner, library, UiLanguage.T("云端同步"), width: 480);
+        dialog = new(owner, library, UiLanguage.T("云端同步"), width: 544);
         dialog.Add(account);
         dialog.Add(status);
-        start = dialog.Button("", () => _ = Run(), primary: true);
+        bar.SetResourceReference(ProgressBar.ForegroundProperty, "Accent");
+        bar.SetResourceReference(ProgressBar.BackgroundProperty, "Divider");
+        System.Windows.Automation.AutomationProperties.SetLabeledBy(bar, status);
+        dialog.Add(bar);
+        start = dialog.Button("", () => _ = Run(CloudAction.Sync), primary: true);
         advanced = dialog.Button(UiLanguage.T("S3（高级）"), ConfigureS3);
         disconnect = dialog.Button(UiLanguage.T("断开连接"), Disconnect);
+        clear = dialog.Button(UiLanguage.T("清空云端"), () =>
+        {
+            if (FluentDialog.Confirm(dialog, library, UiLanguage.T("清空云端图库"),
+                UiLanguage.F("确定清空 {0} 中的云图库？本机图片会保留，此操作无法撤销。", account.Text)))
+                _ = Run(CloudAction.Clear);
+        });
         create = dialog.Button(UiLanguage.T("创建私有图库"), () => Open(GitHubSignIn.Create));
         link = dialog.Button("", () => open?.Invoke());
         close = dialog.Button(UiLanguage.T("关闭"), dialog.Close);
@@ -73,9 +84,10 @@ internal sealed class CloudSyncDialog
     {
         account.Text = saved?.S3?.ToString() ?? (saved?.GitHub is { } git ? $"{git.Login} / {GitHubSignIn.Name}" : "GitHub");
         start.Visibility = Visibility.Visible;
+        bar.Visibility = Visibility.Collapsed;
         advanced.Visibility = saved is null ? Visibility.Visible : Visibility.Collapsed;
         start.Content = saved is null ? UiLanguage.T("连接 GitHub") : UiLanguage.T("立即同步");
-        disconnect.Visibility = saved is null ? Visibility.Collapsed : Visibility.Visible;
+        clear.Visibility = disconnect.Visibility = saved is null ? Visibility.Collapsed : Visibility.Visible;
         link.Visibility = create.Visibility = Visibility.Collapsed;
         open = null;
         close.Content = UiLanguage.T("关闭");
@@ -188,20 +200,38 @@ internal sealed class CloudSyncDialog
         open();
     }
 
-    private async Task Run()
+    private void Report(CloudProgress update)
+    {
+        string message = UiLanguage.T(update.Message);
+        bar.IsIndeterminate = update.Total <= 0;
+        if (update.Total > 0)
+        {
+            bar.Maximum = update.Total;
+            bar.Value = update.Done;
+            int percent = (int)(100L * update.Done / update.Total);
+            message += update.Message == "正在上传到 GitHub" ? $"  {percent}%" : $"  {update.Done} / {update.Total}  ({percent}%)";
+        }
+        status.Text = message;
+    }
+
+    private async Task Run(CloudAction action)
     {
         using var cancel = new CancellationTokenSource();
         bool connecting = saved is null;
         operation = cancel;
-        start.Visibility = advanced.Visibility = link.Visibility = disconnect.Visibility = Visibility.Collapsed;
+        start.Visibility = advanced.Visibility = link.Visibility = clear.Visibility = disconnect.Visibility = Visibility.Collapsed;
         close.Content = UiLanguage.T("取消");
         status.Text = saved?.S3 is null ? UiLanguage.T("正在连接 GitHub…") : UiLanguage.T("正在同步…");
         string message;
         try
         {
+            var progress = new Progress<CloudProgress>(update =>
+            {
+                if (operation == cancel) Report(update);
+            });
             Func<ICloudStore> connect;
             if (saved?.S3 is { } s3)
-                connect = () => new CloudS3Store(s3.Endpoint, s3.Region, s3.Bucket, s3.AccessKey, s3.SecretKey);
+                connect = () => new CloudS3Store(s3.Endpoint, s3.Region, s3.Bucket, s3.AccessKey, s3.SecretKey, progress: progress);
             else
             {
                 var login = await new GitHubSignIn(Http).Connect(saved?.GitHub, Login, Install, value =>
@@ -217,15 +247,23 @@ internal sealed class CloudSyncDialog
                     return;
                 }
                 account.Text = $"{login.Login} / {GitHubSignIn.Name}";
-                connect = () => new GitHubStore(login.Login, login.RepoId, login.AccessToken);
+                connect = () => new GitHubStore(login.Login, login.RepoId, login.AccessToken, progress);
             }
             link.Visibility = create.Visibility = Visibility.Collapsed;
-            status.Text = UiLanguage.T("正在同步…");
-            var progress = new Progress<string>(text =>
+            bar.Visibility = Visibility.Visible;
+            Report(new(action.Clearing ? "正在清空云端图库…" : "正在同步…"));
+            try { message = await synchronize(connect, action, progress, cancel.Token); }
+            catch (CloudResetException reset)
             {
-                if (operation == cancel) status.Text = text;
-            });
-            message = await synchronize(connect, progress, cancel.Token);
+                if (!FluentDialog.Confirm(dialog, library, UiLanguage.T("重新同步"),
+                    UiLanguage.T("云图库已被清空。继续同步会把本机图片重新上传，是否继续？")))
+                {
+                    operation = null;
+                    Ready();
+                    return;
+                }
+                message = await synchronize(connect, new CloudAction(reset.Generation), progress, cancel.Token);
+            }
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
@@ -240,7 +278,7 @@ internal sealed class CloudSyncDialog
             operation = null;
             Ready();
             status.Text = permission.Message;
-            advanced.Visibility = Visibility.Collapsed;
+            clear.Visibility = advanced.Visibility = Visibility.Collapsed;
             link.Content = UiLanguage.T("授权设置");
             link.Visibility = Visibility.Visible;
             open = () => Open(permission.Settings);
@@ -251,6 +289,6 @@ internal sealed class CloudSyncDialog
         catch (Exception error) { message = error.Message; }
         operation = null;
         Ready();
-        status.Text = message;
+        status.Text = UiLanguage.T(message);
     }
 }

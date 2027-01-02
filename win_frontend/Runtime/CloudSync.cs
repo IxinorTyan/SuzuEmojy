@@ -11,8 +11,20 @@ using System.Threading;
 
 namespace SuzuEmojy.Windows;
 
+internal sealed record CloudProgress(string Message, int Done = 0, int Total = 0);
+internal sealed record CloudAction(string? Generation = null, bool Clearing = false)
+{
+    public static readonly CloudAction Sync = new();
+    public static readonly CloudAction Clear = new(Clearing: true);
+}
+
+internal sealed class CloudResetException(string generation) : IOException("云图库已被清空，需要重新确认同步。")
+{
+    public string Generation => generation;
+}
+
 internal sealed record CloudManifest(int Version, string Revision, string? Parent, SyncLibrary Library,
-    Dictionary<string, string> Files, Dictionary<string, string> Receipts)
+    Dictionary<string, string> Files, Dictionary<string, string> Receipts, string? Generation = null, bool Clearing = false)
 {
     internal const string Path = "data/manifest.json";
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -24,8 +36,10 @@ internal sealed record CloudManifest(int Version, string Revision, string? Paren
     internal static CloudManifest Parse(byte[] data)
     {
         var doc = JsonSerializer.Deserialize<CloudManifest>(data, Json);
-        if (doc?.Version != 1 || !SyncLibrary.IsId(doc.Revision) || doc.Files == null || doc.Receipts == null)
+        if (doc == null || (doc.Version == 1 ? doc.Generation != null : doc.Version != 2 || !SyncLibrary.IsId(doc.Generation!))
+            || !SyncLibrary.IsId(doc.Revision) || doc.Files == null || doc.Receipts == null)
             throw new InvalidDataException("云图库清单格式不正确。");
+        if (doc.Clearing) throw new IOException("云端清空尚未完成，请稍后重试或重新清空。");
         SyncLibrary.Validate(doc.Library);
         if (doc.Library.Resources.Length != doc.Files.Count || doc.Library.Resources.Any(r =>
             !doc.Files.TryGetValue(r.Key, out var name) || !Regex.IsMatch(name, @"\A[a-f0-9]{64}\.(png|gif)\z") ||
@@ -38,6 +52,7 @@ internal sealed record CloudManifest(int Version, string Revision, string? Paren
 internal interface ICloudStore : IDisposable
 {
     string Peer { get; }
+    void ClearCloud(string scratch, CloudManifest marker, IProgress<CloudProgress>? progress, CancellationToken token);
     CloudManifest? Read(string scratch, CancellationToken token);
     void Download(IEnumerable<string> paths, Action<string, Stream> receive, CancellationToken token);
     void Publish(CloudManifest doc, Dictionary<string, string> additions, CancellationToken token);
@@ -62,7 +77,8 @@ internal static class CloudSync
         }
     }
 
-    internal static string Run(string data, ICloudStore store, IProgress<string>? progress, CancellationToken token)
+    internal static string Run(string data, ICloudStore store, IProgress<CloudProgress>? progress, CancellationToken token,
+        CloudAction? action = null)
     {
         var scratch = Path.Combine(Path.GetTempPath(), "SuzuEmojy-cloud-" + Peer(Path.GetFullPath(data).ToUpperInvariant()));
         try
@@ -71,7 +87,14 @@ internal static class CloudSync
             {
                 Clear(scratch);
                 Directory.CreateDirectory(scratch);
-                return Sync(data, scratch, store, progress, token);
+                if (action?.Clearing == true)
+                {
+                    progress?.Report(new("正在清空云端图库…"));
+                    var id = Guid.NewGuid().ToString("N");
+                    store.ClearCloud(scratch, new(2, id, null, SyncLibrary.Empty, new(), new(), id), progress, token);
+                    return "云端图库已清空，本机图片已保留。";
+                }
+                return Sync(data, scratch, store, progress, token, action?.Generation);
             }
         }
         finally { Clear(scratch); }
@@ -91,17 +114,24 @@ internal static class CloudSync
         Directory.Delete(path);
     }
 
-    private static string Sync(string data, string scratch, ICloudStore store, IProgress<string>? progress, CancellationToken token)
+    private static string Sync(string data, string scratch, ICloudStore store, IProgress<CloudProgress>? progress,
+        CancellationToken token, string? confirmed)
     {
+        progress?.Report(new("正在读取云端图库…"));
+        var old = store.Read(scratch, token);
         var gallery = new LanSyncWindowsLibrary(data);
         var device = gallery.Device(token);
-        var peer = store.Peer;
-        var history = gallery.History(peer, token)?.Latest;
+        var peer = old?.Generation is string generation ? Peer(store.Peer + ":" + generation) : store.Peer;
+        var saved = gallery.History(peer, token);
+        if (saved == null && old?.Generation is string reset && reset != confirmed)
+            throw new CloudResetException(reset);
+        if (confirmed != null && confirmed != old?.Generation) throw new IOException("云图库已变更，请重新同步。");
+        var history = saved?.Latest;
         var pendingKey = "cloud.pending:" + peer;
-        progress?.Report("正在检查图库…");
-        var before = gallery.Read(device, peer, token);
-        if (before.Skipped.Length != 0) throw new IOException("有图片无法校验，已暂停同步：" + before.Skipped[0]);
-        var old = store.Read(scratch, token);
+        progress?.Report(new("正在检查图库…"));
+        var before = gallery.Read(device, peer, token, progress);
+        var skipped = before.Skipped.Length;
+        string Complete(string message) => skipped == 0 ? message : $"{message}已跳过 {skipped} 张无法校验的图片。";
         if (history != null && old == null) throw new IOException("未找到原云图库，请检查账号和存储位置。");
         var remote = old?.Library ?? SyncLibrary.Empty;
         var local = before.Library;
@@ -114,27 +144,46 @@ internal static class CloudSync
         var recovered = pending != null && pending.Base == history?.Revision
             ? old?.Receipts.GetValueOrDefault(device) == pending.Revision ? pending : pending.Confirmed
             : null;
+        var names = new Dictionary<string, string>(LibraryImagePaths.Comparer);
+        var held = new HashSet<string>();
+        if (skipped != 0)
+        {
+            var prior = new Dictionary<string, string>(saved?.CloudNames ?? new(), LibraryImagePaths.Comparer);
+            foreach (var name in before.Skipped)
+                if (prior.TryGetValue(name, out var key) && !before.Paths.ContainsKey(key))
+                {
+                    names[name] = key;
+                    held.Add(key);
+                }
+            // Older checkpoints and interrupted first uploads have no committed filename mapping.
+            var uncertain = recovered?.Before ?? (saved?.CloudNames == null ? baseline : null);
+            if (uncertain != null)
+                held.UnionWith(uncertain.Resources.Select(r => r.Key).Except(before.Paths.Keys));
+            if (history?.Held != null) held.UnionWith(history.Held.Except(before.Paths.Keys));
+        }
         if (recovered != null)
         {
             // The remote accepted our last push, but local apply did not finish.
-            var restored = Merge(recovered.Before, recovered.Target, local);
+            var restored = Merge(recovered.Before, recovered.Target, local, held, skipped != 0);
             local = restored.Library;
             aliases = restored.OtherBindings;
             baseline = recovered.Target;
         }
-        var merge = Merge(baseline, remote, local);
+        var merge = Merge(baseline, remote, local, held, skipped != 0);
         var target = merge.Library;
-        var changed = old == null || !Same(remote, target);
+        // A skipped file has no local vote. Preserve the cloud copy, including any edits made elsewhere.
+        var published = SyncHistory.RetainBaseline(target, remote, held);
+        var changed = old == null || !Same(remote, published);
         if (!changed && history?.Revision == old!.Revision && Same(before.Library, target))
         {
             if (pending != null) Record(data, pendingKey, null, token);
-            return "图库已是最新。";
+            return Complete("图库已是最新。");
         }
         var bindings = merge.OtherBindings.Where(p => aliases == null || aliases.ContainsKey(p.Value))
             .ToDictionary(p => p.Key, p => aliases == null ? p.Value : aliases[p.Value]);
         var additions = new Dictionary<string, string>();
         var files = new Dictionary<string, string>();
-        foreach (var row in target.Resources)
+        foreach (var row in published.Resources)
         {
             token.ThrowIfCancellationRequested();
             if (old != null && old.Files.TryGetValue(row.Key, out var name)) files[row.Key] = name;
@@ -146,6 +195,8 @@ internal static class CloudSync
                 files[row.Key] = file;
                 additions[CloudManifest.Image(file)] = source;
             }
+            if (files.Count % 16 == 0 || files.Count == published.Resources.Length)
+                progress?.Report(new("正在准备图片", files.Count, published.Resources.Length));
         }
         foreach (var icon in SyncAssets.Needed(remote, target).Icons)
             additions[CloudManifest.Icon(icon)] = before.Icons[icon];
@@ -155,32 +206,39 @@ internal static class CloudSync
             var revision = Guid.NewGuid().ToString("N");
             var receipts = old?.Receipts ?? new();
             receipts[device] = revision;
-            next = new(1, revision, old?.Revision, target, files, receipts);
+            next = new(old?.Version ?? 1, revision, old?.Revision, published, files, receipts, old?.Generation);
         }
         var needed = SyncAssets.Needed(before.Library, target);
-        if (needed.Any) progress?.Report($"正在下载 {needed.Keys.Length + needed.Icons.Length} 个文件…");
         var path = Path.Combine(scratch, "incoming.zip");
-        if (needed.Any) Receive(store, needed, files, path, token);
+        if (needed.Any) Receive(store, needed, files, path, token, progress);
         using var incoming = needed.Any ? File.OpenRead(path) : null;
         using var zip = incoming == null ? null : new ZipArchive(incoming, ZipArchiveMode.Read);
-        var verified = zip == null ? null : ExchangeV1Archive.Read(zip, token, null, streamingSync: true)
+        var rejected = new HashSet<string>();
+        if (zip != null) progress?.Report(new("正在校验下载的图片…"));
+        var verified = zip == null ? null : ExchangeV1Archive.Read(zip, token, null, streamingSync: true, skipped: rejected)
             ?? throw new IOException("下载的图片校验失败。");
+        held.UnionWith(rejected);
+        skipped += rejected.Count;
+        target = target.Without(rejected);
+        var retained = SyncHistory.RetainBaseline(target, baseline, held);
         if (changed)
         {
-            progress?.Report($"正在更新云图库（{additions.Count} 个文件）…");
-            Record(data, pendingKey, new(history?.Revision, before.Library, next.Revision, target,
+            progress?.Report(new("正在更新云图库…"));
+            Record(data, pendingKey, new(history?.Revision, before.Library, next.Revision, retained,
                 recovered == null ? null : recovered with { Confirmed = null }), token);
             store.Publish(next, additions, token);
         }
-        progress?.Report("正在更新本机图库…");
-        var checkpoint = new SyncHistory(new(next.Revision, target), history);
-        gallery.Apply(device, new(before, target, bindings, peer, checkpoint), null, token, verified);
+        progress?.Report(new("正在更新本机图库…"));
+        // Repairing a skipped image can apply the same cloud revision twice. Recovery needs a unique local commit ID.
+        var applyId = Guid.NewGuid().ToString("N");
+        var checkpoint = new SyncHistory(new(next.Revision, retained, held.ToArray()), history, names, applyId);
+        gallery.Apply(device, new(before, target, bindings, peer, checkpoint, held), null, token, verified);
         if (changed || pending != null) Record(data, pendingKey, null, CancellationToken.None);
         var retired = before.Paths.Where(item => !files.ContainsKey(item.Key)).SelectMany(item => item.Value).ToArray();
         if (retired.Length != 0)
         {
             // Only the just-committed revision belongs to this transfer. A failed shell handoff leaves it recoverable.
-            var trash = Path.Combine(data, "lan-sync-trash", next.Revision);
+            var trash = Path.Combine(data, "lan-sync-trash", applyId);
             try
             {
                 if (Directory.GetFileSystemEntries(trash).Select(Path.GetFileName).ToHashSet().SetEquals(retired))
@@ -189,10 +247,11 @@ internal static class CloudSync
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
             { return $"同步完成，{retired.Length} 张已删除图片保留在图库回收目录。"; }
         }
-        return $"同步完成，共 {target.Resources.Length} 张图片。";
+        return Complete($"同步完成，共 {target.Resources.Length} 张图片。");
     }
 
-    private static SyncMerge Merge(SyncLibrary? baseline, SyncLibrary remote, SyncLibrary local)
+    private static SyncMerge Merge(SyncLibrary? baseline, SyncLibrary remote, SyncLibrary local,
+        HashSet<string> held, bool incomplete)
     {
         // The LAN caller can choose a side. Cloud sync must not silently prefer a deletion.
         if (baseline != null)
@@ -203,6 +262,7 @@ internal static class CloudSync
             var rightIds = local.Categories.Select(c => c.Id).ToHashSet();
             foreach (var prior in baseline.Resources)
             {
+                if (held.Contains(prior.Key)) continue;
                 var a = left.GetValueOrDefault(prior.Key);
                 var b = right.GetValueOrDefault(prior.Key);
                 if ((a == null) == (b == null)) continue;
@@ -213,11 +273,11 @@ internal static class CloudSync
                     throw new IOException("同一张图片在一端被删除、另一端被修改，已暂停同步。");
             }
         }
-        return SyncMerge.Reconcile(baseline, remote, local);
+        return SyncMerge.Reconcile(baseline, remote, local, held: held, incomplete: incomplete);
     }
 
     private static void Receive(ICloudStore store, SyncAssets needed, Dictionary<string, string> files,
-        string path, CancellationToken token)
+        string path, CancellationToken token, IProgress<CloudProgress>? progress)
     {
         var images = needed.Keys.ToDictionary(k => CloudManifest.Image(files[k]));
         var icons = needed.Icons.ToDictionary(CloudManifest.Icon);
@@ -225,6 +285,8 @@ internal static class CloudSync
         var categories = new List<object>();
         using var output = File.Create(path);
         using var zip = new ZipArchive(output, ZipArchiveMode.Create);
+        int count = 0, total = images.Count + icons.Count;
+        progress?.Report(new("正在下载", count, total));
         store.Download(images.Keys.Concat(icons.Keys), (name, input) =>
         {
             var icon = icons.TryGetValue(name, out var asset);
@@ -247,6 +309,7 @@ internal static class CloudSync
             sha.TransformFinalBlock([], 0, 0);
             md5.TransformFinalBlock([], 0, 0);
             if (LanSyncHost.Hex(sha.Hash!) != hash) throw new InvalidDataException("云端图片校验失败。");
+            progress?.Report(new("正在下载", ++count, total));
             if (icon)
                 categories.Add(new { @ref = categories.Count + 1, name = hash,
                     icon = new { type = "image", asset_path = archivePath, asset_size = size, asset_sha256 = hash } });

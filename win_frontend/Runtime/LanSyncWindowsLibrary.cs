@@ -83,7 +83,7 @@ internal sealed class LanSyncWindowsLibrary(string data)
         return keys;
     }
 
-    internal Capture Read(string device, string peer, CancellationToken token)
+    internal Capture Read(string device, string peer, CancellationToken token, IProgress<CloudProgress>? progress = null)
     {
         RuntimePrimitives.EnsureNotReparse(Images);
         // The standard reader tolerates a corrupt legacy file for browsing.
@@ -133,8 +133,17 @@ internal sealed class LanSyncWindowsLibrary(string data)
         var paths = new Dictionary<string, List<string>>();
         var resources = new Dictionary<string, SyncResource>();
         var skipped = new List<string>();
+        int done = 0;
         var checkedImages = LanSyncWorkers.Map(images.Length, i =>
-            ReadImage(images[i], token), token);
+        {
+            var result = ReadImage(images[i], token);
+            if (progress != null)
+            {
+                var count = Interlocked.Increment(ref done);
+                if (count % 16 == 0 || count == images.Length) progress.Report(new("正在检查图库", count, images.Length));
+            }
+            return result;
+        }, token);
         for (int i = 0; i < checkedImages.Length; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -212,7 +221,7 @@ internal sealed class LanSyncWindowsLibrary(string data)
         if (!resources.Keys.ToHashSet().SetEquals(needs.Keys) || !icons.Keys.ToHashSet().SetEquals(needs.Icons))
             throw new IOException("收到的资源包与同步清单不符。");
 
-        var revision = plan.History.Latest.Revision;
+        var revision = plan.History.ApplyId ?? plan.History.Latest.Revision;
         var stage = Path.Combine(Staging, revision);
         var removedDir = Path.Combine(Trash, revision);
         var additions = Path.Combine(stage, "add");
@@ -349,6 +358,8 @@ internal sealed class LanSyncWindowsLibrary(string data)
             var tags = string.Join(" ", row.Keywords);
             foreach (var name in namesByKey[row.Key])
             {
+                // Only cloud checkpoints need to identify an unreadable file by its last committed name.
+                plan.History.CloudNames?.Add(name, row.Key);
                 metadata[name] = JsonSerializer.SerializeToElement(tags);
                 if (!existingMeta.Contains(name)) db.Execute("INSERT INTO meta.image_metadata(image_path, keywords) VALUES (?, ?)", token, name, tags);
                 else foreach (var alias in existingMeta[name])
@@ -406,7 +417,8 @@ internal sealed class LanSyncWindowsLibrary(string data)
             changes.ExistingMirrors is null || changes.ExistingMirrors.Any(name => !MirrorFiles.Contains(name)) ||
             changes.Adding.Concat(changes.Removing).Any(name => !LibraryResourceIngest.ValidName(name) || Name(name) != name))
             throw new IOException("上次同步的恢复记录无效。");
-        if (History(changes.Peer, token)?.Latest.Revision == changes.Revision) return;
+        var committed = History(changes.Peer, token);
+        if ((committed?.ApplyId ?? committed?.Latest.Revision) == changes.Revision) return;
         var removed = Path.Combine(Trash, changes.Revision);
         RuntimePrimitives.EnsureNotReparse(Trash);
         RuntimePrimitives.EnsureNotReparse(removed);
