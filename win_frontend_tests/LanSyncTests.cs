@@ -22,6 +22,7 @@ internal static class LanSyncTests
             "7ffe81c74fe822411040290bd5572399577bffec5474b33a7973945177358cc0", "Commitment vector differs.");
         CheckReconciliation();
         CheckRepeatedPartialSync();
+        if (Environment.GetEnvironmentVariable("SUZU_TEST_CLOUD") == "1") CloudSyncTests.Run(output);
         CheckDiskRecovery(output);
         CheckImageIdentities(output);
         CheckAboutContents();

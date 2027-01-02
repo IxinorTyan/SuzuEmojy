@@ -14,7 +14,7 @@ public partial class MainWindow
     {
         if (!OnGalleryPage || LibraryBusy || commands is null) return;
         var page = new ExchangePage(ImportPackage, () => ExportZip(null), ExportSelected, ExportSeparately, SplitPackage,
-            OpenLanSync, PickImportFiles, PickImportFolder, () => OpenSource(false), () => OpenSource(true), library.Categories.Length > 0, () => OpenSource(false, wechat: true));
+            OpenLanSync, OpenCloudSync, PickImportFiles, PickImportFolder, () => OpenSource(false), () => OpenSource(true), library.Categories.Length > 0, () => OpenSource(false, wechat: true));
         OpenPage(new(UiLanguage.T("导入导出"), page, Resume: () => page.SetCanExportSelected(library.Categories.Length > 0),
             Work: galleryWork, Tool: new(UiLanguage.T("前往资源站"), "external-link",
                 () => { if (!offscreen) DesktopLinks.Open(DesktopLinks.ResourceSite, error =>

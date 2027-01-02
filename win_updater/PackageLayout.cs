@@ -20,6 +20,10 @@ internal static class PackageLayout
     }.Select(name => Bin + name)];
     private static readonly HashSet<string> Files = new(Required.Concat(new[] {
         "suzu_resize.dll",
+        "git/git.exe", "git/git-remote-https.exe", "git/LICENSE.txt", "git/libiconv-2.dll", "git/libintl-8.dll",
+        "git/libpcre2-8-0.dll", "git/libwinpthread-1.dll", "git/zlib1.dll", "git/libcurl-4.dll",
+        "git/libbrotlidec.dll", "git/libbrotlicommon.dll", "git/libidn2-0.dll", "git/libpsl-5.dll",
+        "git/libssh2-1.dll", "git/libzstd.dll", "git/libunistring-5.dll",
         "LICENSE", "Windows-README.md", "rlottie-LICENSE.txt", "libwebp-COPYING.txt", "libwebp-PATENTS.txt",
         "Pillow-LICENSE.txt", "ffmpeg/THIRD_PARTY.txt", "QRCoder-LICENSE.txt", "QRCoder.dll",
         "suzu-jbig.dll", "JBIG-KIT-COPYING.txt", "jbigkit-2.1.tar.gz",

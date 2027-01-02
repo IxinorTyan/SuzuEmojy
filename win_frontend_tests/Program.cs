@@ -3323,7 +3323,7 @@ internal static class Program
             .SelectMany(group => group.Children.OfType<SettingCard>()).ToArray();
         var actions = cards.Select(card => ((Grid)card.Child).Children.OfType<Button>().Single()).ToArray();
         Require(actions.All(action => action.IsEnabled) && actions.Select(System.Windows.Automation.AutomationProperties.GetName)
-            .SequenceEqual(new[] { "导入资源包", "导出全部资源包", "导出指定分组", "按分组分别导出", "资源包切割分卷", "局域网同步", "导入图片", "导入目录",
+            .SequenceEqual(new[] { "导入资源包", "导出全部资源包", "导出指定分组", "按分组分别导出", "资源包切割分卷", "局域网同步", "云端同步", "导入图片", "导入目录",
                 "扫描 QQ 聊天表情", "扫描微信聊天表情", "下载 TG 贴纸" }),
             "The exchange page lost a package, local file, or external source entry point.");
         SavePng(window.Root, 860, 640, Path.Combine(output, "wpf-exchange-page.png"));
